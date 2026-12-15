@@ -216,11 +216,23 @@ describe('ledger integrity', () => {
   it.each([
     ['a zero amount', { amount_minor: 0 }],
     ['a negative converted amount', { group_amount_minor: -1 }],
-    ['a lowercase currency', { currency: 'usd', fx_quote_ccy: 'usd' }],
+    [
+      'an amount past the transaction bound',
+      { amount_minor: '1000000000000000', group_amount_minor: 1000 },
+    ],
+    [
+      'a converted amount past the bound',
+      { group_amount_minor: '1000000000000000' },
+    ],
     ['a same-currency rate other than 1', { fx_rate: 1.1 }],
     ['a zero rate', { currency: 'EUR', fx_rate: 0 }],
     ['a NaN rate', { currency: 'EUR', fx_rate: 'NaN' }],
     ['an infinite rate', { currency: 'EUR', fx_rate: 'Infinity' }],
+    ['a rate above 1e9', { currency: 'EUR', fx_rate: '1000000000.5' }],
+    [
+      'a rate with 13 decimals',
+      { currency: 'EUR', fx_rate: '0.0000000000001' },
+    ],
     ['an unknown split type', { split_type: 'itemized' }],
     ['an unknown rate source', { fx_source: 'guess' }],
     ['a blank description', { description: '  ' }],
@@ -245,6 +257,128 @@ describe('ledger integrity', () => {
     expect((await settle(ids.payer, ids.payer, 100))?.code).toBe('23514')
     expect((await settle(ids.payer, ids.member, 0))?.code).toBe('23514')
     expect((await settle(ids.payer, ids.foreign, 100))?.code).toBe('23503')
+  })
+
+  it.each([
+    ['a lowercase code', { currency: 'usd' }],
+    ['an unknown code', { currency: 'ZZZ' }],
+    ['an unknown quote currency', { currency: 'EUR', fx_quote_ccy: 'ZZZ' }],
+  ])('rejects an unsupported currency: %s', async (_label, over) => {
+    const err = await attempt(async (c) => {
+      await insertExpense(c, over)
+    })
+    expect(err?.message).toBe('UNSUPPORTED_CURRENCY')
+  })
+
+  it('accepts the largest amount and rate the bounds allow (control)', async () => {
+    let id = ''
+    const err = await attempt(
+      async (c) => {
+        id = await insertExpense(c, {
+          amount_minor: '999999999999999',
+          group_amount_minor: '999999999999999',
+          currency: 'EUR',
+          fx_rate: '0.000000000001',
+        })
+        await insertSplit(c, id, ids.payer, 999999999999999)
+      },
+      deleteExpense(() => id),
+    )
+    expect(err).toBeNull()
+  })
+
+  it('rejects a split past the transaction bound', async () => {
+    const err = await attempt(async (c) => {
+      const id = await insertExpense(c)
+      await insertSplit(c, id, ids.payer, 1000000000000000)
+    })
+    expect(err?.code).toBe('23514')
+  })
+
+  it('rejects moving a split to another expense (the source would be underallocated)', async () => {
+    const err = await attempt(async (c) => {
+      const { rows } = await c.query(
+        `select id from public.expenses
+          where group_id = $1 and id <> $2 limit 1`,
+        [ids.group, ids.expense],
+      )
+      await c.query(
+        `update public.expense_splits set expense_id = $1
+          where ctid = (select ctid from public.expense_splits
+                         where expense_id = $2 limit 1)`,
+        [rows[0].id, ids.expense],
+      )
+    })
+    expect(err?.message).toBe('IMMUTABLE_COLUMN')
+  })
+
+  it.each([
+    ['a split', 'expense_splits', 'group_id', 'expense_id'],
+    ['an expense', 'expenses', 'group_id', 'id'],
+    ['a member', 'members', 'group_id', 'id'],
+  ])('rejects moving %s to another group', async (_label, table, column) => {
+    const err = await attempt(async (c) => {
+      await c.query(
+        `update public.${table} set ${column} = $1
+          where ctid = (select ctid from public.${table}
+                         where group_id = $2 limit 1)`,
+        [ids.other, ids.group],
+      )
+    })
+    expect(err?.message).toBe('IMMUTABLE_COLUMN')
+  })
+
+  it("rejects changing a referenced category's group", async () => {
+    const err = await attempt(async (c) => {
+      const { rows } = await c.query(
+        `insert into public.categories (group_id, name, icon)
+         values ($1, 'Onsen', 'droplets') returning id`,
+        [ids.group],
+      )
+      await c.query(
+        'update public.expenses set category_id = $1 where id = $2',
+        [rows[0].id, ids.expense],
+      )
+      await c.query(
+        'update public.categories set group_id = $1 where id = $2',
+        [ids.other, rows[0].id],
+      )
+    })
+    expect(err?.message).toBe('IMMUTABLE_COLUMN')
+  })
+
+  it('deleting a custom category moves its expenses to Other, in the same transaction', async () => {
+    const c = await pool.connect()
+    try {
+      await c.query('begin')
+      const { rows } = await c.query(
+        `insert into public.categories (group_id, name, icon)
+         values ($1, 'Karaoke', 'mic') returning id`,
+        [ids.group],
+      )
+      await c.query(
+        'update public.expenses set category_id = $1 where id = $2',
+        [rows[0].id, ids.expense],
+      )
+      await c.query('delete from public.categories where id = $1', [rows[0].id])
+      const after = await c.query(
+        `select c.name, c.group_id from public.expenses e
+           join public.categories c on c.id = e.category_id
+          where e.id = $1`,
+        [ids.expense],
+      )
+      expect(after.rows).toEqual([{ name: 'Other', group_id: null }])
+    } finally {
+      await c.query('rollback')
+      c.release()
+    }
+  })
+
+  it('rejects deleting a predefined category', async () => {
+    const err = await attempt(async (c) => {
+      await c.query('delete from public.categories where id = $1', [ids.food])
+    })
+    expect(err?.message).toBe('PREDEFINED_CATEGORY')
   })
 
   it('rejects a second member row for the same user in a group', async () => {

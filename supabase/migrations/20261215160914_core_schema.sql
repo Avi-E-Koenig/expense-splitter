@@ -5,7 +5,12 @@
 -- - Composite FKs: every row that names a member or an expense also names
 --   the group, and the FK is on (group_id, id). A split, payer or
 --   settlement party from another group cannot be stored.
--- - CHECKs on every amount, currency code, rate, enum and length.
+-- - CHECKs on every amount (money's transaction bound, |x| <=
+--   999,999,999,999,999 minor units), currency (the supported set:
+--   money.minor_units), rate (positive, at most 1e9, at most 12 decimals),
+--   enum and length.
+-- - Identity is immutable where a check depends on it: a split can't move
+--   to another expense or group, a category can't change group.
 -- - A deferred constraint trigger: at commit, each expense's splits sum
 --   exactly to its amount (share_minor, original currency) and to its
 --   converted amount (owed_minor, group currency), and it has at least one
@@ -26,7 +31,8 @@ create table public.groups (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(btrim(name)) between 1 and 100),
   description text check (char_length(description) <= 500),
-  default_currency text not null check (default_currency ~ '^[A-Z]{3}$'),
+  default_currency text not null
+    check (money.minor_units(default_currency) >= 0),
   currency_epoch integer not null default 0 check (currency_epoch >= 0),
   -- Bumped by every financial write (stale-preview checks, #20).
   ledger_revision bigint not null default 0 check (ledger_revision >= 0),
@@ -97,18 +103,23 @@ create table public.expenses (
   notes text check (char_length(notes) <= 1000),
   occurred_on date not null,
   -- Original currency.
-  amount_minor bigint not null check (amount_minor > 0),
-  currency text not null check (currency ~ '^[A-Z]{3}$'),
+  amount_minor bigint not null
+    check (amount_minor between 1 and 999999999999999),
+  currency text not null check (money.minor_units(currency) >= 0),
   -- 1 currency = fx_rate fx_quote_ccy (the group currency at fx_epoch).
+  -- A stored snapshot: positive, at most 1e9, at most 12 decimals (NaN
+  -- by name: it sorts above every number, and scale(NaN) is NULL).
   fx_rate numeric not null
-    check (fx_rate > 0 and fx_rate < 'Infinity' and fx_rate <> 'NaN'),
-  fx_quote_ccy text not null check (fx_quote_ccy ~ '^[A-Z]{3}$'),
+    check (fx_rate <> 'NaN' and fx_rate > 0 and fx_rate <= 1000000000
+           and scale(fx_rate) <= 12),
+  fx_quote_ccy text not null check (money.minor_units(fx_quote_ccy) >= 0),
   fx_epoch integer not null default 0 check (fx_epoch >= 0),
   fx_source text not null check (fx_source in ('market', 'manual', 'seed')),
   fx_provider_ts timestamptz,
   -- Converted to the group currency. 0 only for seeded history: live RPCs
   -- reject a positive amount that converts to 0.
-  group_amount_minor bigint not null check (group_amount_minor >= 0),
+  group_amount_minor bigint not null
+    check (group_amount_minor between 0 and 999999999999999),
   split_type text not null
     check (split_type in ('equal', 'exact', 'percentage', 'shares')),
   recurring_badge text
@@ -159,10 +170,12 @@ create table public.expense_splits (
   -- What the user entered: an exact amount (major units, original
   -- currency), a percentage or a share count. NULL for equal splits.
   input_value numeric
-    check (input_value >= 0 and input_value < 'Infinity'
-           and input_value <> 'NaN'),
-  share_minor bigint not null check (share_minor >= 0),
-  owed_minor bigint not null check (owed_minor >= 0),
+    check (input_value <> 'NaN' and input_value >= 0
+           and input_value <= 999999999999999),
+  share_minor bigint not null
+    check (share_minor between 0 and 999999999999999),
+  owed_minor bigint not null
+    check (owed_minor between 0 and 999999999999999),
   primary key (expense_id, member_id),
   foreign key (group_id, expense_id)
     references public.expenses (group_id, id) on delete cascade,
@@ -177,15 +190,20 @@ create table public.settlements (
   group_id uuid not null references public.groups (id) on delete cascade,
   from_member uuid not null,
   to_member uuid not null,
-  amount_minor bigint not null check (amount_minor > 0),
-  currency text not null check (currency ~ '^[A-Z]{3}$'),
+  amount_minor bigint not null
+    check (amount_minor between 1 and 999999999999999),
+  currency text not null check (money.minor_units(currency) >= 0),
+  -- A stored snapshot: positive, at most 1e9, at most 12 decimals (NaN
+  -- by name: it sorts above every number, and scale(NaN) is NULL).
   fx_rate numeric not null
-    check (fx_rate > 0 and fx_rate < 'Infinity' and fx_rate <> 'NaN'),
-  fx_quote_ccy text not null check (fx_quote_ccy ~ '^[A-Z]{3}$'),
+    check (fx_rate <> 'NaN' and fx_rate > 0 and fx_rate <= 1000000000
+           and scale(fx_rate) <= 12),
+  fx_quote_ccy text not null check (money.minor_units(fx_quote_ccy) >= 0),
   fx_epoch integer not null default 0 check (fx_epoch >= 0),
   fx_source text not null check (fx_source in ('market', 'manual', 'seed')),
   fx_provider_ts timestamptz,
-  group_amount_minor bigint not null check (group_amount_minor >= 0),
+  group_amount_minor bigint not null
+    check (group_amount_minor between 0 and 999999999999999),
   occurred_on date not null,
   note text check (char_length(note) <= 500),
   client_request_id uuid,
@@ -209,6 +227,65 @@ create table public.guest_seeds (
   user_id uuid primary key references auth.users (id),
   seeded_at timestamptz not null default now()
 );
+
+-- Identity columns that checks and FKs rely on never change: a split
+-- can't move to another expense (the split-sum check would see only the
+-- new one), nothing changes group, a category can't change owner. The
+-- columns to guard are the trigger's arguments.
+create function public.forbid_identity_change()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  col text;
+begin
+  foreach col in array tg_argv loop
+    if (to_jsonb(old) -> col) is distinct from (to_jsonb(new) -> col) then
+      raise exception 'IMMUTABLE_COLUMN' using errcode = '55000',
+        detail = format('%s.%s', tg_table_name, col);
+    end if;
+  end loop;
+  return new;
+end
+$$;
+create trigger expense_splits_identity before update on public.expense_splits
+  for each row execute function public.forbid_identity_change('expense_id', 'group_id', 'member_id');
+create trigger expenses_identity before update on public.expenses
+  for each row execute function public.forbid_identity_change('id', 'group_id');
+create trigger settlements_identity before update on public.settlements
+  for each row execute function public.forbid_identity_change('id', 'group_id');
+create trigger members_identity before update on public.members
+  for each row execute function public.forbid_identity_change('id', 'group_id');
+create trigger categories_identity before update on public.categories
+  for each row execute function public.forbid_identity_change('id', 'group_id');
+
+-- Deleting a group's own category moves its expenses to the predefined
+-- "Other" (the agreed rule), in the same transaction. Predefined
+-- categories can't be deleted.
+create function public.reassign_deleted_category()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  other uuid;
+begin
+  if old.group_id is null then
+    raise exception 'PREDEFINED_CATEGORY' using errcode = '55000',
+      detail = old.name;
+  end if;
+  select c.id into strict other from public.categories c
+   where c.group_id is null and c.name = 'Other';
+  update public.expenses set category_id = other
+   where category_id = old.id;
+  return old;
+end
+$$;
+create trigger categories_reassign before delete on public.categories
+  for each row execute function public.reassign_deleted_category();
 
 -- The split-sum invariant, checked at commit for every expense touched.
 create function public.check_expense_split_sums()
@@ -254,9 +331,8 @@ begin
   return null;
 end
 $$;
--- Splits: inserted, changed or removed. An UPDATE moving a split to
--- another expense is checked for the new one only; no RPC does that, and
--- expense_id is part of the primary key.
+-- Splits: inserted, changed or removed. (A split can't move to another
+-- expense: forbid_identity_change.)
 create constraint trigger expense_splits_sum
   after insert or update or delete on public.expense_splits
   deferrable initially deferred
@@ -276,5 +352,6 @@ revoke all on public.groups, public.members, public.categories,
   public.guest_seeds
   from public, anon, authenticated, service_role;
 revoke all on function public.expenses_category_in_group(),
-  public.check_expense_split_sums()
+  public.check_expense_split_sums(), public.forbid_identity_change(),
+  public.reassign_deleted_category()
   from public, anon, authenticated, service_role;
