@@ -18,6 +18,7 @@ import {
   LOCAL_HOSTS,
   MAX_PORT,
   MIN_PORT,
+  assertLocalHttpOrigin,
   isLocalStackPort,
 } from '../local-stack'
 
@@ -54,39 +55,9 @@ export function assertLocalDbUrl(raw: string | undefined): string {
 }
 
 /**
- * The same rule for the local stack's HTTP API (GoTrue + PostgREST), which
- * the RLS tests call as real users: http: on a local host, a port in the
- * local range, and nothing after the origin. Returns the origin.
+ * The local stack's HTTP API (GoTrue + PostgREST), which the RLS tests
+ * call as real users: the shared local-origin rule (test/local-stack.ts).
  */
 export function assertLocalApiUrl(raw: string | undefined): string {
-  if (!raw) {
-    throw new Error(
-      'API_URL is not set: run `npm run test:db`, which reads it from `supabase status`',
-    )
-  }
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Error('API_URL is not a URL')
-  }
-  const port = Number(url.port)
-  if (
-    url.protocol !== 'http:' ||
-    !LOCAL_HOSTS.has(url.hostname) ||
-    !Number.isInteger(port) ||
-    port < MIN_PORT ||
-    port > MAX_PORT ||
-    url.username !== '' ||
-    url.password !== '' ||
-    !['', '/'].includes(url.pathname) ||
-    url.search !== '' ||
-    url.hash !== '' ||
-    /[?#]/.test(raw)
-  ) {
-    throw new Error(
-      `API_URL must be a local Supabase stack's origin (http://127.0.0.1|localhost|[::1]:${MIN_PORT}–${MAX_PORT}); refusing to call it`,
-    )
-  }
-  return url.origin
+  return assertLocalHttpOrigin(raw, 'API_URL')
 }
