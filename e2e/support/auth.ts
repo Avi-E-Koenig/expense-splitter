@@ -120,14 +120,21 @@ export async function emailTokenHash(to: string) {
  */
 export async function signedInAccount(
   tag: string,
-  password = randomPassword(),
+  {
+    password = randomPassword(),
+    data,
+  }: {
+    password?: string
+    /** user_metadata: it rides in the JWT, so a large one chunks the cookie. */
+    data?: Record<string, unknown>
+  } = {},
 ) {
   const email = uniqueEmail(tag)
   const { client, cookies } = cookieJarClient()
   const { error } = await client.auth.signUp({
     email,
     password,
-    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN, data },
   })
   expect(error).toBeNull()
   const verified = await client.auth.verifyOtp({
@@ -190,10 +197,30 @@ export function expiredSessionCookies(cookies: Cookie[]) {
 }
 
 /** Who Auth (not the cookie) says a set of session cookies belongs to. */
-export async function userOf(cookies: Cookie[]) {
+export async function identityOf(cookies: Cookie[]) {
   const { client } = cookieJarClient(cookies)
   const { data, error } = await client.auth.getUser()
-  return error ? null : (data.user?.email ?? null)
+  if (error || !data.user) return null
+  return {
+    id: data.user.id,
+    email: data.user.email ?? null,
+    guest: data.user.is_anonymous ?? false,
+  }
+}
+
+/** The account's email per Auth, or null (signed out, or a guest). */
+export async function userOf(cookies: Cookie[]) {
+  return (await identityOf(cookies))?.email ?? null
+}
+
+/** A guest (anonymous) session's cookies and user id. */
+export async function guestSession() {
+  const { client, cookies } = cookieJarClient()
+  const { data, error } = await client.auth.signInAnonymously({
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+  })
+  expect(error).toBeNull()
+  return { id: data.user!.id, cookies: cookies() }
 }
 
 /**

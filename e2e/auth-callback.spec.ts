@@ -8,6 +8,7 @@ import {
   randomPassword,
   supabaseVerifyUrl,
   uniqueEmail,
+  userOf,
 } from './support/auth'
 
 // The auth spec runs in Chromium only: it checks server behaviour, not
@@ -65,7 +66,7 @@ test.describe('/auth/callback with Supabase', () => {
     // /auth/callback?token_hash=<hash>&type=signup.
     const link = await appEmailLink(email, 'signup')
     const tokenHash = new URL(link, baseURL).searchParams.get('token_hash')!
-    return { link, tokenHash, cookies: cookies() }
+    return { email, link, tokenHash, cookies: cookies() }
   }
 
   test('same browser: the PKCE code is exchanged server-side', async ({
@@ -73,7 +74,7 @@ test.describe('/auth/callback with Supabase', () => {
     context,
     baseURL,
   }) => {
-    const { tokenHash, cookies } = await signUp(baseURL!)
+    const { email, tokenHash, cookies } = await signUp(baseURL!)
     // The browser that signed up holds the code verifier cookies
     // (supabase-js keeps one per flow plus an index).
     expect(cookies.some((c) => c.name.endsWith('-code-verifier'))).toBe(true)
@@ -91,6 +92,8 @@ test.describe('/auth/callback with Supabase', () => {
     await expect(page).toHaveURL(`${baseURL}/`)
     expect(new URL(callbacks[0]).searchParams.has('code')).toBe(true)
     expect(sessionCookie(await context.cookies())).toBeTruthy()
+    // Auth, not just the cookie, says it's this user.
+    expect(await userOf(await context.cookies())).toBe(email)
 
     // A code is single-use.
     await page.goto(callbacks[0])
@@ -102,7 +105,7 @@ test.describe('/auth/callback with Supabase', () => {
     context,
     baseURL,
   }) => {
-    const { link: callback } = await signUp(baseURL!)
+    const { email, link: callback } = await signUp(baseURL!)
 
     // Opening the link (a mail scanner, a forwarded link) signs no one in.
     await page.goto(callback)
@@ -119,6 +122,8 @@ test.describe('/auth/callback with Supabase', () => {
     await page.getByRole('button', { name: 'Confirm and sign in' }).click()
     await expect(page).toHaveURL(`${baseURL}/`)
     expect(sessionCookie(await context.cookies())).toBeTruthy()
+    // Auth, not just the cookie, says it's this user.
+    expect(await userOf(await context.cookies())).toBe(email)
 
     // Signed in now: a second link shows a choice, and the used token fails.
     await page.goto(callback)
