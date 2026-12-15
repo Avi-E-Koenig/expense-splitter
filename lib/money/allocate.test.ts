@@ -1,7 +1,7 @@
 // allocate + the split-type reductions, specified test-first.
 // Names follow issue #5's acceptance criteria. FM inputs: ./fixtures.ts.
 import fc from 'fast-check'
-import { allocate } from './allocate'
+import { allocate, compareLeftoverPriority } from './allocate'
 import {
   coffeeRun,
   coolerAndIce,
@@ -296,6 +296,70 @@ describe('allocate: properties (fast-check)', () => {
     )
     expect(result.get(A)).toBe(4503599627370496n)
     expect(result.get(B)).toBe(4503599627370497n)
+  })
+})
+
+describe('allocate: tie-break regressions (deterministic)', () => {
+  const part = (id: string, order: number, weight = 1n) => ({
+    id,
+    order,
+    weight,
+  })
+
+  it('the payer wins an equal-remainder tie', () => {
+    // 100 / 3: remainders all equal; C is last by order and id but pays.
+    const result = allocate(100n, [part(A, 0), part(B, 1), part(C, 2)], C)
+    expect(asRecord(result)).toEqual({ [A]: 33n, [B]: 33n, [C]: 34n })
+  })
+
+  it('a larger remainder beats payer preference', () => {
+    // 1 unit at 2:1 → exact 0.67 / 0.33: A's remainder is larger, so A
+    // gets the unit although B pays.
+    const result = allocate(1n, [part(A, 0, 2n), part(B, 1, 1n)], B)
+    expect(asRecord(result)).toEqual({ [A]: 1n, [B]: 0n })
+  })
+
+  it('member order beats id', () => {
+    // B's id sorts after A's, but B comes first in the group.
+    const result = allocate(1n, [part(A, 1), part(B, 0)], null)
+    expect(asRecord(result)).toEqual({ [A]: 0n, [B]: 1n })
+  })
+
+  it('id breaks equal member order', () => {
+    const result = allocate(1n, [part(B, 0), part(A, 0)], null)
+    expect(asRecord(result)).toEqual({ [A]: 1n, [B]: 0n })
+  })
+})
+
+describe('compareLeftoverPriority (the sort comparator)', () => {
+  const share = (id: string, order: number, remainder: bigint) => ({
+    part: { id, order, weight: 1n },
+    remainder,
+  })
+  const shareArb = fc.record({
+    id: fc.uuid(),
+    order: fc.nat({ max: 3 }),
+    remainder: fc.bigInt({ min: 0n, max: 3n }),
+  })
+  const payerArb = fc.oneof(fc.uuid(), fc.constant(null))
+
+  it('returns 0 for the same share (reflexive)', () => {
+    const x = share(A, 0, 1n)
+    expect(compareLeftoverPriority(x, x, null)).toBe(0)
+    expect(compareLeftoverPriority(x, x, A)).toBe(0)
+  })
+
+  it('is reflexive and antisymmetric (property)', () => {
+    fc.assert(
+      fc.property(shareArb, shareArb, payerArb, (a, b, payer) => {
+        const x = share(a.id, a.order, a.remainder)
+        const y = share(b.id, b.order, b.remainder)
+        expect(compareLeftoverPriority(x, x, payer)).toBe(0)
+        expect(Math.sign(compareLeftoverPriority(x, y, payer))).toBe(
+          -Math.sign(compareLeftoverPriority(y, x, payer)),
+        )
+      }),
+    )
   })
 })
 

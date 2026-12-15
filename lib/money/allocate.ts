@@ -30,6 +30,36 @@ function validate(totalMinor: bigint, parts: readonly AllocationPart[]) {
   return totalWeight
 }
 
+/** A part with the numerator of its exact share's fractional part. */
+export interface RankedShare {
+  readonly part: AllocationPart
+  readonly remainder: bigint
+}
+
+/**
+ * The sort comparator for handing out leftover units (negative = `a` first):
+ * larger remainder; then, for equal remainders, the payer (only if in the
+ * split with weight > 0n); then lower order; then id by code units.
+ *
+ * A proper comparator: compare(x, x) === 0 and the sign flips when the
+ * arguments swap. Ids are unique within a call, so this is a total order:
+ * the result does not depend on the input order, and sort stability
+ * doesn't matter. Exported for its tests.
+ */
+export function compareLeftoverPriority(
+  a: RankedShare,
+  b: RankedShare,
+  payerId: string | null,
+): number {
+  if (a.remainder !== b.remainder) return a.remainder > b.remainder ? -1 : 1
+  const isPayer = (p: AllocationPart) => p.id === payerId && p.weight > 0n
+  const payerA = isPayer(a.part)
+  if (payerA !== isPayer(b.part)) return payerA ? -1 : 1
+  if (a.part.order !== b.part.order) return a.part.order - b.part.order
+  if (a.part.id === b.part.id) return 0
+  return a.part.id < b.part.id ? -1 : 1
+}
+
 /**
  * Largest-remainder allocation. Contract and tie-break rules: see types.ts.
  *
@@ -57,18 +87,10 @@ export const allocate: Allocate = (totalMinor, parts, payerId) => {
   let leftover = totalMinor
   for (const share of shares) leftover -= share.amount
 
-  // 3. Rank: larger remainder; then, for equal remainders, the payer (only
-  //    if in the split with weight > 0n); then lower order; then id by code
-  //    units. Ids are unique, so this is a total order: the result does not
-  //    depend on the input order, and sort stability doesn't matter.
-  const isPayer = (p: AllocationPart) => p.id === payerId && p.weight > 0n
-  const ranked = [...shares].sort((a, b) => {
-    if (a.remainder !== b.remainder) return a.remainder > b.remainder ? -1 : 1
-    const payerA = isPayer(a.part)
-    if (payerA !== isPayer(b.part)) return payerA ? -1 : 1
-    if (a.part.order !== b.part.order) return a.part.order - b.part.order
-    return a.part.id < b.part.id ? -1 : 1
-  })
+  // 3. Rank who gets the leftover units (see compareLeftoverPriority).
+  const ranked = [...shares].sort((a, b) =>
+    compareLeftoverPriority(a, b, payerId),
+  )
 
   // 4. One unit each, down the ranking. A zero-weight part has remainder 0
   //    and ranks below every part that can still take a unit.
