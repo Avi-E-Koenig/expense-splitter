@@ -17,7 +17,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function validateMembers(members: readonly SettleMember[]) {
   const seen = new Set<string>()
   for (const { id, order } of members) {
-    if (!UUID.test(id)) throw new SimplifyError('INVALID_ID', id)
+    // typeof first: RegExp.test would stringify a non-string id.
+    if (typeof id !== 'string' || !UUID.test(id)) {
+      throw new SimplifyError('INVALID_ID', String(id))
+    }
     if (seen.has(id)) throw new SimplifyError('DUPLICATE_ID', id)
     seen.add(id)
     // isSafeInteger rejects NaN, ±Infinity, fractions and > 2^53 − 1.
@@ -39,6 +42,13 @@ function compareMembers(a: SettleMember, b: SettleMember): number {
 
 const abs = (x: bigint) => (x < 0n ? -x : x)
 
+/** Reject a non-bigint amount before any bigint arithmetic touches it. */
+function checkAmountType(amount: unknown) {
+  if (typeof amount !== 'bigint') {
+    throw new SimplifyError('INVALID_AMOUNT', String(amount))
+  }
+}
+
 /**
  * Greedy settle-up. Contract and tie-break rules: settle-types.ts.
  *
@@ -52,6 +62,7 @@ export const simplify: Simplify = (nets) => {
   validateMembers(nets)
   let sum = 0n
   for (const { net } of nets) {
+    checkAmountType(net)
     checkRange(net, 'aggregate')
     sum += net
   }
@@ -98,6 +109,7 @@ export const directDebts: DirectDebts = (members, edges) => {
   for (const { from, to, amount } of edges) {
     if (!byId.has(from)) throw new SimplifyError('UNKNOWN_MEMBER', from)
     if (!byId.has(to)) throw new SimplifyError('UNKNOWN_MEMBER', to)
+    checkAmountType(amount)
     if (amount < 0n) throw new SimplifyError('NEGATIVE_AMOUNT', `${amount}`)
     checkRange(amount, 'aggregate')
     if (from === to || amount === 0n) continue // changes nobody's net
