@@ -28,7 +28,12 @@ import {
   writeLastCategory,
   writeUnconfirmed,
 } from '@/lib/expenses/storage'
-import { planNew, planSend, type SendPlan } from '@/lib/expenses/submission'
+import {
+  planNew,
+  planSend,
+  settles,
+  type SendPlan,
+} from '@/lib/expenses/submission'
 import {
   DETAIL_FIELDS,
   type Draft,
@@ -251,18 +256,28 @@ export function ExpenseEntryProvider({
       args: SaveExpenseArgs,
       outcome: SaveOutcome,
       previewed: ReturnType<typeof equalPreview>,
+      retry: boolean,
     ) => {
-      if (outcome.status === 'unknown') {
+      if (outcome.status === 'unknown' || !settles(outcome, retry)) {
+        // Still unconfirmed: keep the request (and its record) for a retry.
         setPending((rows) =>
           rows.map((r) =>
             r.requestId === args.p_request_id ? { ...r, state: 'unknown' } : r,
           ),
         )
         setNotice({ kind: 'unknown' })
-        setFormMessage(
-          "We couldn't confirm the save. Try again: it sends the same expense, so it won't be added twice.",
-        )
-        setAnnouncement('The save could not be confirmed.')
+        if (outcome.status === 'rejected') {
+          // A refused retry: the first send may still have gone through.
+          setFormMessage(
+            `${outcome.message} Your earlier save may still have gone through, so it's kept: try again once that's sorted, or discard it.`,
+          )
+          setAnnouncement(`Not saved. ${outcome.message}`)
+        } else {
+          setFormMessage(
+            "We couldn't confirm the save. Try again: it sends the same expense, so it won't be added twice.",
+          )
+          setAnnouncement('The save could not be confirmed.')
+        }
         return
       }
       clearUnconfirmed(ctx.userId, ctx.groupId, args.p_request_id)
@@ -347,7 +362,7 @@ export function ExpenseEntryProvider({
       }
       inFlight.current = false
       setSaving(false)
-      settle(args, outcome, previewed)
+      settle(args, outcome, previewed, plan.retry)
       // Closed while saving: the user is elsewhere, leave focus alone.
       if (outcome.status === 'saved' && openRef.current) close()
     },

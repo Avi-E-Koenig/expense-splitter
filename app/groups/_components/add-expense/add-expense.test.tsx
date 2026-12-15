@@ -286,6 +286,38 @@ describe('add expense', () => {
       expect(a2.p_amount_minor).toBe('100500')
     })
 
+    it('a retry refused before the RPC keeps the request', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      const [, first] = action.mock.calls[0] as [
+        string,
+        { p_request_id: string },
+      ]
+      action.mockResolvedValueOnce({
+        status: 'rejected',
+        code: 'SESSION_CHANGED',
+        message: 'You signed in as someone else in another tab.',
+      })
+      await user.click(save())
+      expect(
+        await screen.findByText(/earlier save may still have gone through/),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+      expect(
+        localStorage.getItem(
+          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}:${first.p_request_id}`,
+        ),
+      ).not.toBeNull()
+      // The next try is still the same request.
+      action.mockResolvedValueOnce(saved())
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(action.mock.calls[2]![1]).toEqual(first)
+    })
+
     it('restores an unconfirmed save after a reload, for the same user and group only', async () => {
       action.mockResolvedValueOnce({ status: 'unknown' })
       const user = userEvent.setup()

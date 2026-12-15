@@ -7,7 +7,7 @@ import {
   writeLastCategory,
   writeUnconfirmed,
 } from './storage'
-import { planNew, planSend, staysUnconfirmed } from './submission'
+import { planNew, planSend, settles } from './submission'
 import type { Draft, EntryContext } from './types'
 
 const id = (n: number) =>
@@ -133,11 +133,24 @@ describe('planSend', () => {
     expect(plan.kind === 'send' && plan.args.p_request_id).toBe(id(10))
   })
 
-  it('only an unknown outcome stays unconfirmed', () => {
-    expect(staysUnconfirmed({ status: 'unknown' })).toBe(true)
+  it('a first send settles on any definite answer, never on unknown', () => {
+    const rejected = { status: 'rejected', code: 'X', message: 'x' } as const
+    expect(settles({ status: 'unknown' }, false)).toBe(false)
+    expect(settles(rejected, false)).toBe(true)
+  })
+
+  it.each([
+    ['SESSION_CHANGED', undefined, false],
+    ['HTTP_429', undefined, false],
+    ['NOT_A_MEMBER', undefined, false],
+    ['PARTICIPANTS_INVALID', undefined, false],
+    ['PARTICIPANTS_INVALID', true, true],
+    ['PAYER_NOT_MEMBER', true, true],
+    ['EXPENSE_LIMIT', undefined, true],
+  ])('a retry refused with %s (stale %s) settles: %s', (code, stale, ok) => {
     expect(
-      staysUnconfirmed({ status: 'rejected', code: 'X', message: 'x' }),
-    ).toBe(false)
+      settles({ status: 'rejected', code, message: 'x', stale }, true),
+    ).toBe(ok)
   })
 })
 
