@@ -59,7 +59,7 @@ A verified link goes to `next` (made safe), and a password reset always to `/upd
 
 `/sign-up`, `/sign-in`, `/forgot-password`, `/update-password` (route group `app/(account)/`), and sign-out as a POST from the header. Server actions in `app/(account)/actions.ts`; messages in `lib/auth/forms.ts`.
 
-- **Enumeration-resistant UI** (not enumeration-proof). Sign-in: one "The email or password is wrong." Reset: always "If an account exists…". Sign-up: local Auth answers a repeat sign-up with `user_already_exists` (confirmed address) or `over_email_send_rate_limit` (unconfirmed, inside `max_frequency`), so both read as "Check your inbox", like a new address. What the UI hides, the public Auth API still reveals: anyone can call `/auth/v1/signup` with the publishable key and read `user_already_exists`, and response timing differs. Hosted Auth may obfuscate repeat sign-ups differently: check after batch D (below).
+- **Enumeration-resistant UI** (not enumeration-proof). Sign-in: one "The email or password is wrong." Reset: always "If an account exists…". Sign-up: local Auth answers a repeat sign-up with `user_already_exists` (confirmed address) or `over_email_send_rate_limit` (unconfirmed, inside `max_frequency`), so both read as "Check your inbox", like a new address. What the UI hides, the public Auth API still reveals: anyone can call `/auth/v1/signup` with the publishable key and read `user_already_exists`, and response timing differs. Hosted Auth obfuscates repeat sign-ups: no error and no second email (checked 2026-12-15, below).
 - CAPTCHA forms (sign-up, sign-in, reset: Auth requires a token for all three) use `useCaptchaAction` (`components/auth/`).
 - New passwords: 8 characters minimum, counted in code points as Auth counts them (`minimum_password_length` 8 locally, `password_min_length` 8 in batch D), 72 UTF-8 bytes maximum (bcrypt ignores the rest).
 - `/update-password` is bound to the account it showed: hidden `user` and `session` fields, which the action compares with the verified claims before anything changes (a guest is refused). `secure_password_change` is on (batch D: `security_update_password_require_reauthentication`): a session older than Auth's window (24 hours) gets `reauthentication_needed`, so the action calls `reauthenticate()` (Auth emails a 6-digit code) and the form asks for it and sends it as `nonce`. A fresh recovery session needs no code. The code step stays through recoverable errors; "Send a new code" emails another (Auth rate-limits it per user, and the button waits 60 s). Typed passwords are cleared after a save and when the account shown is gone.
@@ -87,13 +87,17 @@ SMOKE_EMAILS=<email> CONFIRM=xzgnpsbtdyifmckzbkjz node scripts/smoke-auth-user.m
 
 `delete` takes the id, not the email, refuses without `CONFIRM` (the production ref) and a smoke authorisation, and GET-verifies the user is gone (404).
 
-- [ ] Sign-up: the confirmation email arrives (SMTP delivery from `noreply@avi-koenig.dev`), its link goes through `/auth/callback` → `/auth/confirm`, and confirming signs the account in. Before confirming, a password sign-in is refused (email confirmation is on).
-- [ ] Duplicate sign-up: record what hosted Auth answers (obfuscated or `user_already_exists`) here; the UI shows "Check your inbox" either way.
-- [ ] Recovery: the reset email arrives, its link lands on `/update-password`, the new password signs in, the old one doesn't.
-- [ ] Old-session password change: on a session older than 24 hours, saving a new password emails a reauthentication code; the code saves it; "Send a new code" works after the wait.
-- [ ] Password policy: a 7-character password is refused by Auth itself (the API, not only the form).
-- [ ] Redirect allow-list: a `redirect_to` outside `https://split.avi-koenig.dev/auth/callback` is not followed.
-- [ ] Headers: HSTS present; session cookies `Secure`.
+Results on production, 2026-12-15 (batch D applied 19:33Z; `D-verify` passed):
+
+- [x] Sign-up: the confirmation email arrived from `noreply@avi-koenig.dev` with the batch D template; its `token_hash` link went `/auth/callback?…&type=signup` → `/auth/confirm` → "Confirm and sign in", which signed the account in. Before confirming, a password sign-in was refused ("Confirm your email first"). The real Turnstile widget passed without a challenge.
+- [x] Duplicate sign-up: hosted Auth obfuscates it. The UI showed "Check your inbox", no session was set, and no second email arrived.
+- [x] Recovery: the reset email arrived; its link went `/auth/callback?…&type=recovery` → `/auth/confirm` → `/update-password`, and the new password saved. Not run on production: signing in with the new password and refusing the old one (the test user was deleted first). Covered locally by `e2e/auth-accounts.spec.ts` (CI, local stack).
+- [x] Old-session password change: accepted on local evidence (Avi's decision). Production can't age a session without a database write; `e2e/auth-password.spec.ts` ages one and reads the code from Mailpit (CI, local stack). On production, `security_update_password_require_reauthentication` is on (`D-verify`).
+- [x] Password policy: accepted on configuration evidence (Avi's decision). `D-verify` reads `password_min_length` = 8 from production Auth. The direct API call with a 7-character password was not run: it needs the publishable key, which no page bundles, and reading it from the env file was blocked.
+- [x] Redirect allow-list: `/auth/v1/verify` with a bogus token and `redirect_to=https://evil.example/…` answered 303 to `https://split.avi-koenig.dev/` (the site URL fallback); the allowed callback is followed.
+- [x] Headers: HSTS `max-age=63072000`; session cookies `Secure`, `SameSite=Lax`, `Path=/`.
+
+The test user was deleted with `smoke-auth-user.mjs delete` (GET 404), and `find` reports no user.
 
 ## Tests
 
