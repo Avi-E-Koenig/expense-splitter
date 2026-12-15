@@ -37,6 +37,24 @@ describe('providerRateToDecimal', () => {
     expect(providerRateToDecimal('0.30000000000000004')).toBe('0.3')
   })
 
+  it('rejects a rate that rounding carries up to 1e9', () => {
+    expect(providerRateToDecimal('999999999.9999999999994')).toBe(
+      '999999999.999999999999',
+    )
+    expect(code(() => providerRateToDecimal('999999999.9999999999995'))).toBe(
+      'INVALID_RATE',
+    )
+  })
+
+  it('quantizes extremely small rates: bounded absolute, large relative error', () => {
+    expect(providerRateToDecimal('1e-12')).toBe('0.000000000001')
+    expect(providerRateToDecimal('5.000001e-13')).toBe('0.000000000001')
+    expect(providerRateToDecimal('1.5e-12')).toBe('0.000000000002') // half-even up
+    expect(providerRateToDecimal('2.5e-12')).toBe('0.000000000002') // 20% off
+    expect(code(() => providerRateToDecimal('5e-13'))).toBe('INVALID_RATE') // → 0
+    expect(code(() => providerRateToDecimal('4.9e-13'))).toBe('INVALID_RATE')
+  })
+
   it.each([
     ['zero', '0'],
     ['zero with decimals', '0.000'],
