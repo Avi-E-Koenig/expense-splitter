@@ -20,7 +20,9 @@ describe('post-migrate checks', () => {
       command: string
       rows: { result?: string }[]
     }[]
-    const select = results.find((r) => r.command === 'SELECT')
+    // The last SELECT is the OK line (the smoke's set_config calls are
+    // SELECTs too).
+    const select = results.filter((r) => r.command === 'SELECT').at(-1)
     expect(select?.rows).toEqual([{ result: 'post-migrate checks: OK' }])
   })
 
@@ -184,6 +186,31 @@ describe('post-migrate checks', () => {
        grant create on schema seed to post_migrate_test_owner;
        alter table seed.sample_data owner to post_migrate_test_owner`,
       /sample_data not owned/,
+    ],
+    [
+      'is_group_member answering true for anyone',
+      `create or replace function public.is_group_member(target_group uuid)
+       returns boolean language sql stable security definer
+       set search_path = '' as $$ select true $$`,
+      /a stranger is a member/,
+    ],
+    [
+      'a membership check that ignores the user',
+      `create or replace function public.is_group_member(target_group uuid)
+       returns boolean language sql stable security definer
+       set search_path = '' as $$
+         select exists (select 1 from public.groups g where g.id = target_group
+                        and target_group <> current_setting('post_migrate.group')::uuid)
+       $$;
+       -- Two groups, so one is readable besides the one the smoke asks
+       -- about (a fresh CI database has none).
+       insert into auth.users (id, is_anonymous)
+         values ('00000000-0000-4000-8000-00000000beef', true);
+       select set_config('request.jwt.claims',
+         '{"sub": "00000000-0000-4000-8000-00000000beef", "is_anonymous": true}',
+         true);
+       select public.seed_guest()`,
+      /a stranger can read/,
     ],
     [
       'a group that does not net to zero',

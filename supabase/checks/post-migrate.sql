@@ -12,6 +12,14 @@
 -- Extending: a later migration that adds objects appends its own DO block
 -- below the last one, before the final OK line. Check existence, owner,
 -- attributes and privileges, plus one cheap behavioural smoke case.
+--
+-- Allow-list policy for the public schema (#7): the ledger block lists
+-- every policy and trigger it expects, word for word, and every function
+-- in public and seed is checked for owner, pinned search_path, definer
+-- flag and EXECUTE grants against named lists. Anything not listed fails
+-- the check. A later migration that adds a policy, trigger or function
+-- there extends those lists in the same PR (and its own DO block covers
+-- the rest).
 begin read only;
 -- A hung check fails instead of holding the release job.
 set local statement_timeout = '30s';
@@ -303,6 +311,50 @@ begin
   raise notice 'ledger: 7 tables, 6 policies, 9 triggers, view, seed locked down, smoke OK';
 end
 $$;
+
+-- #7 behavioural smoke, as a real API caller would run it: role
+-- authenticated with a JWT for a user who exists nowhere. They must not be
+-- a member of an existing group, and every RLS'd table and the balance
+-- view must look empty. Read-only (SET ROLE and set_config only), scoped
+-- to this transaction, and run as the migrating role, which Supabase makes
+-- a member of authenticated (if not, SET ROLE fails and so does the check).
+-- In a DO block so psql prints nothing (no group id in a release log).
+do $$
+begin
+  perform set_config('post_migrate.group',
+                     coalesce((select g.id::text from public.groups g limit 1),
+                              gen_random_uuid()::text),
+                     true);
+  perform set_config('request.jwt.claims',
+                     json_build_object('sub', gen_random_uuid(),
+                                       'role', 'authenticated',
+                                       'is_anonymous', false)::text,
+                     true);
+end
+$$;
+set local role authenticated;
+do $$
+declare
+  n bigint;
+begin
+  if public.is_group_member(current_setting('post_migrate.group')::uuid) then
+    raise exception 'ledger smoke: a stranger is a member of an existing group';
+  end if;
+  select (select count(*) from public.groups)
+       + (select count(*) from public.members)
+       + (select count(*) from public.expenses)
+       + (select count(*) from public.expense_splits)
+       + (select count(*) from public.settlements)
+       + (select count(*) from public.group_balances)
+       + (select count(*) from public.categories where group_id is not null)
+    into n;
+  if n <> 0 then
+    raise exception 'ledger smoke: a stranger can read % ledger rows', n;
+  end if;
+  raise notice 'ledger smoke: a stranger sees nothing';
+end
+$$;
+reset role;
 
 select 'post-migrate checks: OK' as result;
 rollback;
