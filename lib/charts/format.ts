@@ -169,24 +169,36 @@ export function expenseCount(count: number): string {
 
 /**
  * Member names short enough for the bar chart's label column, and always
- * distinct: names cut to the same prefix are numbered ("Maximiliana W… 1",
- * "… 2"), so a PNG, which has no tooltips, still tells them apart. The
- * full names go into the export's key.
+ * distinct, so a PNG, which has no tooltips, still tells members apart.
+ * A label only one member would get is kept, and reserved. Members whose
+ * labels collide (names cut to the same prefix, or the same name) are
+ * numbered, each taking the next number whose label is still free
+ * ("Maximiliana… 1", "… 2"), so a member literally named "Maximiliana… 1"
+ * keeps that and the others skip it. The full names go into the export's
+ * key.
  */
 export function memberLabels(names: readonly string[], max = 14): string[] {
   const cut = (name: string, room: number) => {
     const chars = [...name]
     return chars.length > room ? `${chars.slice(0, room - 1).join('')}…` : name
   }
-  const labels = names.map((name) => cut(name, max))
-  const seen = new Map<string, number[]>()
-  labels.forEach((label, i) => seen.set(label, [...(seen.get(label) ?? []), i]))
-  for (const [, indexes] of seen) {
-    if (indexes.length < 2) continue
-    indexes.forEach((index, n) => {
-      const suffix = ` ${n + 1}`
-      labels[index] = `${cut(names[index], max - suffix.length)}${suffix}`
-    })
-  }
-  return labels
+  const plain = names.map((name) => cut(name, max))
+  const uses = new Map<string, number>()
+  for (const label of plain) uses.set(label, (uses.get(label) ?? 0) + 1)
+
+  const taken = new Set(plain.filter((label) => uses.get(label) === 1))
+  // The next number to try for each colliding label.
+  const next = new Map<string, number>()
+  return names.map((name, i) => {
+    if (uses.get(plain[i]) === 1) return plain[i]
+    let n = next.get(plain[i]) ?? 1
+    let label: string
+    do {
+      const suffix = ` ${n++}`
+      label = `${cut(name, max - [...suffix].length)}${suffix}`
+    } while (taken.has(label))
+    next.set(plain[i], n)
+    taken.add(label)
+    return label
+  })
 }

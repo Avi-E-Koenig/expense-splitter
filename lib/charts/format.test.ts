@@ -155,26 +155,74 @@ describe('chart formatting', () => {
     ).toEqual(['Maximiliana… 1', 'Maximiliana… 2', 'Maximiliana W'])
   })
 
-  it('never gives two members the same label', () => {
+  it('never reuses a label a member already has as their name', () => {
+    // A member literally named like a numbered label keeps it; the cut
+    // names take the next free numbers.
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegel',
+        'Maximiliana Wolfe-Park',
+        'Maximiliana… 1',
+      ]),
+    ).toEqual(['Maximiliana… 2', 'Maximiliana… 3', 'Maximiliana… 1'])
+  })
+
+  it('numbers several colliding groups apart, and same-named members', () => {
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegel',
+        'Samantha Rivera-Lopez',
+        'Maximiliana Wolfe-Park',
+        'Samantha Rivera-Ortiz',
+        'Bo',
+        'Bo',
+      ]),
+    ).toEqual([
+      'Maximiliana… 1',
+      'Samantha Ri… 1',
+      'Maximiliana… 2',
+      'Samantha Ri… 2',
+      'Bo 1',
+      'Bo 2',
+    ])
+  })
+
+  it('never gives two members the same label, even adversarial names', () => {
+    // Shared prefixes, names shaped like numbered labels, exact
+    // duplicates, and suffixes that look like the counter.
+    const piece = fc.constantFrom(
+      'Sam ',
+      'Samantha Rivera-',
+      'Maximiliana',
+      'Maximiliana…',
+      '…',
+      ' ',
+      ' 1',
+      ' 2',
+      ' 10',
+      'X',
+      'Wolfeschlegelsteinhausen',
+    )
+    const name = fc.oneof(
+      // Whole labels the function itself would make.
+      fc.constantFrom('Maximiliana… 1', 'Maximiliana… 2', 'Bo 1', 'Sam R… 10'),
+      fc
+        .array(fc.oneof(piece, fc.string({ maxLength: 3 })), {
+          minLength: 1,
+          maxLength: 4,
+        })
+        .map((parts) => parts.join('')),
+    )
     fc.assert(
-      fc.property(
-        fc.uniqueArray(
-          fc
-            .tuple(
-              fc.constantFrom('Sam ', 'Samantha Rivera-', 'X'),
-              fc.string(),
-            )
-            .map(([a, b]) => a + b),
-          { maxLength: 12 },
-        ),
-        (names) => {
-          const labels = memberLabels(names)
-          expect(new Set(labels).size).toBe(labels.length)
-          for (const label of labels) {
-            expect([...label].length).toBeLessThanOrEqual(14)
-          }
-        },
-      ),
+      fc.property(fc.array(name, { maxLength: 15 }), (names) => {
+        const labels = memberLabels(names)
+        expect(labels).toHaveLength(names.length)
+        expect(new Set(labels).size).toBe(labels.length)
+        for (const label of labels) {
+          expect([...label].length).toBeLessThanOrEqual(14)
+        }
+      }),
+      { numRuns: 500 },
     )
   })
 
