@@ -239,6 +239,11 @@ describe('post-migrate checks', () => {
       /definer\/EXECUTE wrong/,
     ],
     [
+      'a STABLE group lock (it could be skipped or cached)',
+      'alter function public.lock_group_ledger(uuid) stable',
+      /volatility or security mode changed/,
+    ],
+    [
       'the group lock callable by authenticated',
       'grant execute on function public.lock_group_ledger(uuid) to authenticated',
       /definer\/EXECUTE wrong/,

@@ -349,6 +349,7 @@ begin
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = snap)
      or (select p.provolatile from pg_catalog.pg_proc p where p.oid = list) <> 's'
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = list)
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = lock_fn) <> 'v'
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = lock_fn) then
     raise exception 'ledger writes: volatility or security mode changed';
   end if;
