@@ -7,6 +7,8 @@ import { defineConfig } from 'vitest/config'
 // - dom:   UI + browser-API tests (jsdom, with test/setup.ts).
 // - money: the pure money domain (lib/money/**) in plain Node, so no browser
 //          globals or DOM setup can leak into it.
+// - scripts: operational scripts (scripts/**) in plain Node, every provider
+//          mocked: no test touches the network.
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -30,6 +32,7 @@ export default defineConfig({
             '.next/**',
             'e2e/**',
             'lib/money/**',
+            'scripts/**',
             'test/db/**',
           ],
         },
@@ -40,6 +43,14 @@ export default defineConfig({
           name: 'money',
           environment: 'node',
           include: ['lib/money/**/*.test.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'scripts',
+          environment: 'node',
+          include: ['scripts/**/*.test.ts'],
         },
       },
     ],
