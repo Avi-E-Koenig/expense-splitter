@@ -39,9 +39,14 @@ import type {
   SettleOutcome,
 } from '@/lib/settlements/types'
 
-/** ?add=settlement opens the form; from/to pick the pair (optional). */
+/**
+ * ?add=settlement opens the form; settleFrom/settleTo pick the pair
+ * (optional). Not from/to: those are the dashboard's date filters (#14).
+ */
 export const SETTLE_VALUE = 'settlement'
 const ADD_PARAM = 'add'
+export const FROM_PARAM = 'settleFrom'
+export const TO_PARAM = 'settleTo'
 /** The always-present "Record a payment" button: focus falls back to it. */
 export const RECORD_BUTTON_ID = 'record-payment-button'
 
@@ -139,8 +144,8 @@ function SettleState({
   const pathname = usePathname()
   const params = useSearchParams()
   const isOpen = params.get(ADD_PARAM) === SETTLE_VALUE
-  const urlFrom = params.get('from') ?? ''
-  const urlTo = params.get('to') ?? ''
+  const urlFrom = params.get(FROM_PARAM) ?? ''
+  const urlTo = params.get(TO_PARAM) ?? ''
   const openRef = useRef(isOpen)
   useEffect(() => {
     openRef.current = isOpen
@@ -155,6 +160,10 @@ function SettleState({
   const [unconfirmed, setUnconfirmed] = useState<RecordSettlementArgs | null>(
     null,
   )
+  const unconfirmedRef = useRef(unconfirmed)
+  useEffect(() => {
+    unconfirmedRef.current = unconfirmed
+  }, [unconfirmed])
   const [confirmingNew, setConfirmingNew] = useState(false)
   const [stale, setStale] = useState(false)
   const [focusRequest, setFocusRequest] =
@@ -209,9 +218,10 @@ function SettleState({
   // an unconfirmed payment: that has to be retried or discarded first.
   const pair = isOpen && (urlFrom || urlTo) ? `${urlFrom}|${urlTo}` : null
   useEffect(() => {
-    if (pair === null || inFlight.current) return
-    if (readUnconfirmedSettlement(ctx.userId, ctx.groupId)) return
-    /* eslint-disable react-hooks/set-state-in-effect -- the URL picked a pair */
+    // The in-memory state, not storage: storage may be unavailable (private
+    // mode) or cleared by another tab while this one still holds the
+    // request its Try again would send.
+    if (pair === null || inFlight.current || unconfirmedRef.current) return
     setDraft(defaultSettleDraft(ctx, urlFrom, urlTo))
     amountEdited.current = false
     dateDefaulted.current = true
@@ -219,7 +229,6 @@ function SettleState({
     setErrors({})
     setFormMessage(null)
     setConfirmingNew(false)
-    /* eslint-enable react-hooks/set-state-in-effect */
     // Only when the pair (or open state) changes, not on every ctx render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pair])
@@ -271,15 +280,15 @@ function SettleState({
   const urlWith = useCallback(
     (pairTo: { fromId: string; toId: string } | null | false) => {
       const next = new URLSearchParams(params.toString())
-      next.delete('from')
-      next.delete('to')
+      next.delete(FROM_PARAM)
+      next.delete(TO_PARAM)
       if (pairTo === false) {
         next.delete(ADD_PARAM)
       } else {
         next.set(ADD_PARAM, SETTLE_VALUE)
         if (pairTo) {
-          next.set('from', pairTo.fromId)
-          next.set('to', pairTo.toId)
+          next.set(FROM_PARAM, pairTo.fromId)
+          next.set(TO_PARAM, pairTo.toId)
         }
       }
       const q = next.toString()

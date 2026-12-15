@@ -97,7 +97,7 @@ const amount = () => screen.getByLabelText('Amount')
 const submit = () =>
   screen.getByRole('button', { name: /^(record payment|try again)$/i })
 const pair = (from: string, to: string) =>
-  `add=settlement&from=${from}&to=${to}`
+  `add=settlement&settleFrom=${from}&settleTo=${to}`
 
 beforeEach(() => {
   nav.search = ''
@@ -248,6 +248,61 @@ describe('settle up', () => {
     await screen.findByRole('button', { name: /Refresh the balances/ })
     expect(screen.getByLabelText('From (who paid)')).toHaveFocus()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('another shortcut never replaces an unconfirmed payment, even with no storage', async () => {
+    // Storage unavailable (private mode, quota): the guard must be the
+    // in-memory state, not localStorage.
+    const get = vi
+      .spyOn(Storage.prototype, 'getItem')
+      .mockImplementation(() => {
+        throw new Error('unavailable')
+      })
+    const set = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('unavailable')
+      })
+    try {
+      nav.search = pair(ME, ALEX)
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      const { rerender } = render(<Page />)
+      await user.click(submit())
+      await screen.findByText(/couldn't confirm the payment/)
+      // A different row's shortcut: the URL now names Sam.
+      nav.search = pair(ME, SAM)
+      rerender(<Page />)
+      // The draft still shows the unconfirmed payment…
+      expect(screen.getByLabelText('To (who was paid)')).toHaveValue(ALEX)
+      expect(amount()).toHaveValue('30.00')
+      expect(submit()).toHaveTextContent('Try again')
+      // …and Try again resends exactly that one.
+      action.mockResolvedValueOnce(recorded('3000', '0'))
+      await user.click(submit())
+      const [first, second] = action.mock.calls.map((c) => c[1])
+      expect(second).toEqual(first)
+    } finally {
+      get.mockRestore()
+      set.mockRestore()
+    }
+  })
+
+  it('a replay confirms the payment without claiming balances', async () => {
+    nav.search = pair(ME, ALEX)
+    const replay = recorded('3000', '0')
+    if (replay.status === 'saved') replay.result.replayed = true
+    action.mockResolvedValue(replay)
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(submit())
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(
+          'Settlement recorded: you paid Alex $30.00. It had already gone through; the balances show where things stand now.',
+        ),
+      ).toHaveLength(2),
+    )
   })
 
   it('without a member of your own, labels each shortcut by its pair', () => {
