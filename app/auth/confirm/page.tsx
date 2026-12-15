@@ -89,7 +89,7 @@ async function Confirm({
         <input type="hidden" name="seen" value={claims?.sub ?? NOBODY} />
         <button
           type="submit"
-          className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover"
+          className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover dark:text-bg-primary"
         >
           {copy.action}
         </button>
