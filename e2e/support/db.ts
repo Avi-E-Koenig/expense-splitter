@@ -33,3 +33,19 @@ export async function seedRowsOf(userId: string) {
   )
   return row
 }
+
+/**
+ * Whether save_expense takes split types yet (#10's migration, L1): the
+ * split specs skip until then, so this PR and the DB PR can merge in
+ * either order.
+ */
+export async function hasSplitTypes(): Promise<boolean> {
+  const [row] = await query<{ n: number }>(
+    `select count(*)::int as n from pg_proc p
+       join pg_namespace s on s.oid = p.pronamespace
+      where s.nspname = 'public' and p.proname = 'save_expense'
+        and 'p_split_values' = any (p.proargnames)`,
+    [],
+  )
+  return row.n === 1
+}
