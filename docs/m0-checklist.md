@@ -24,7 +24,7 @@ Production auth infrastructure, proven without any app UI. Project: Supabase pro
 | 6   | Production HTTPS                                                                           | `split.avi-koenig.dev` served over HTTPS; `*.vercel.app` fallback 301s to it (#3)                                                   | PASS (#3)                                                                                                                                       |
 | 7   | Migration → deploy ordering                                                                | `release.yml`: tests → migrate staging → smoke → migrate prod → deploy (#3)                                                         | PASS (#3)                                                                                                                                       |
 
-`scripts/check-prod-auth.sh` also asserts the final settings (email, Google and anonymous sign-in on, public sign-up on, email confirmation required) and can be re-run at any time.
+`scripts/check-prod-auth.sh` also asserts the final settings (email, Google and anonymous sign-in on, public sign-up on, email confirmation required) and can be re-run by hand (never from CI: see its header for why).
 
 Left to the app tickets (they need UI): guest → account linking, password reset email, published Google consent screen (before submission).
 
