@@ -40,8 +40,8 @@ type Cookie = { name: string; value: string }
  * A Supabase client that keeps its cookies in memory, like a browser
  * would: after signUp with the PKCE flow it holds the code verifier.
  */
-export function cookieJarClient() {
-  const jar = new Map<string, string>()
+export function cookieJarClient(initial: Cookie[] = []) {
+  const jar = new Map<string, string>(initial.map((c) => [c.name, c.value]))
   const client = createServerClient(
     supabaseOrigin(),
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
@@ -97,4 +97,95 @@ export async function emailLink(to: string, part: string, appOrigin?: string) {
   const allowed = [supabaseOrigin(), appOrigin].filter(Boolean)
   expect(allowed, 'email link origin').toContain(url.origin)
   return url
+}
+
+/** The token hash in the newest email to `to`, whatever the link's form. */
+export async function emailTokenHash(to: string) {
+  const url = await emailLink(to, 'token')
+  const hash =
+    url.searchParams.get('token_hash') ?? url.searchParams.get('token')
+  expect(hash, 'a token hash in the email link').toBeTruthy()
+  return hash!
+}
+
+/**
+ * A confirmed account, signed in: its session cookies (as a browser that
+ * opened the confirmation link would hold them) and its email.
+ */
+export async function signedInAccount(
+  tag: string,
+  password = randomPassword(),
+) {
+  const email = uniqueEmail(tag)
+  const { client, cookies } = cookieJarClient()
+  const { error } = await client.auth.signUp({
+    email,
+    password,
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+  })
+  expect(error).toBeNull()
+  const verified = await client.auth.verifyOtp({
+    token_hash: await emailTokenHash(email),
+    type: 'signup',
+  })
+  expect(verified.error).toBeNull()
+  return { email, password, cookies: cookies() }
+}
+
+// @supabase/ssr's cookie format: "base64-" + base64url(JSON session),
+// split into name.0, name.1, … past 3180 characters.
+const SESSION_COOKIE = /^(sb-.+-auth-token)(?:\.(\d+))?$/
+const CHUNK = 3180
+
+/** The session stored in a set of cookies, decoded. */
+export function readSession(cookies: Cookie[]) {
+  const parts = cookies
+    .map((c) => ({ c, m: SESSION_COOKIE.exec(c.name) }))
+    .filter((x) => x.m)
+    .sort((a, b) => Number(a.m![2] ?? 0) - Number(b.m![2] ?? 0))
+  if (!parts.length) return null
+  const raw = parts.map((x) => x.c.value).join('')
+  const json = Buffer.from(raw.replace(/^base64-/, ''), 'base64url').toString()
+  return {
+    name: parts[0].m![1],
+    chunks: parts.map((x) => x.c.name),
+    session: JSON.parse(json) as {
+      access_token: string
+      refresh_token: string
+      expires_at: number
+      user: { id: string; email?: string }
+    },
+  }
+}
+
+/**
+ * The same session with its expiry moved into the past, as cookies to
+ * add: the next server read must refresh it with the refresh token.
+ */
+export function expiredSessionCookies(cookies: Cookie[]) {
+  const stored = readSession(cookies)
+  if (!stored) throw new Error('no session cookie')
+  const value =
+    'base64-' +
+    Buffer.from(
+      JSON.stringify({
+        ...stored.session,
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      }),
+    ).toString('base64url')
+  const chunks: Cookie[] = []
+  for (let i = 0; i * CHUNK < value.length; i++) {
+    chunks.push({
+      name: value.length > CHUNK ? `${stored.name}.${i}` : stored.name,
+      value: value.slice(i * CHUNK, (i + 1) * CHUNK),
+    })
+  }
+  return { cookies: chunks, replaces: stored.chunks }
+}
+
+/** Who Auth (not the cookie) says a set of session cookies belongs to. */
+export async function userOf(cookies: Cookie[]) {
+  const { client } = cookieJarClient(cookies)
+  const { data, error } = await client.auth.getUser()
+  return error ? null : (data.user?.email ?? null)
 }
