@@ -21,6 +21,13 @@ import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
+import { GroupSettleEntry } from '../_components/settle/group-settle'
+import { SettleSheet } from '../_components/settle/settle-sheet'
+import {
+  PendingSettlements,
+  SettleNotice,
+} from '../_components/settle/settle-status'
+import type { SettleContext } from '@/lib/settlements/types'
 
 const FALLBACK_TITLE = 'Group · Expense Splitter'
 
@@ -73,6 +80,8 @@ async function Dashboard({
   const you = members.find((m) => m.isYou)
   const yourBalance = you && balances?.get(you.id)
   const ctx = you && entryContext(dashboard, userId, you.id)
+  // Payments need checked balances (one per member, summing to zero).
+  const settleCtx = balances && settleContext(dashboard, userId, you?.id)
 
   // Source order is the reading order: your position first, then the
   // members, then activity, then the charts. From lg up, activity moves to the wide left
@@ -86,14 +95,16 @@ async function Dashboard({
         activity={activity}
         action={ctx && <AddExpenseButton />}
       />
-      {ctx && (
-        <div className="mt-4 empty:hidden">
-          <SaveNotice />
+      {(ctx || settleCtx) && (
+        <div className="mt-4 space-y-2 empty:hidden">
+          {ctx && <SaveNotice />}
+          {settleCtx && <SettleNotice />}
         </div>
       )}
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="space-y-6 lg:col-start-2 lg:row-start-1">
           {ctx && <ExpenseSheet />}
+          {settleCtx && <SettleSheet />}
           {balances && yourBalance ? (
             <>
               <BalanceCard group={group} balance={yourBalance} />
@@ -108,6 +119,7 @@ async function Dashboard({
           )}
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
+          {settleCtx && <PendingSettlements />}
           {ctx && <PendingExpenses />}
           <ActivityList group={group} members={members} activity={activity} />
           <GroupCharts group={group} members={members} activity={activity} />
@@ -127,8 +139,7 @@ async function Dashboard({
       )}
     </>
   )
-  if (!ctx) return page
-  return (
+  const withExpenses = ctx ? (
     <GroupExpenseEntry
       ctx={ctx}
       knownExpenseIds={activity
@@ -138,7 +149,56 @@ async function Dashboard({
     >
       {page}
     </GroupExpenseEntry>
+  ) : (
+    page
   )
+  if (!settleCtx) return withExpenses
+  return (
+    <GroupSettleEntry
+      ctx={settleCtx}
+      knownSettlementIds={activity
+        .filter((item) => item.kind === 'settlement')
+        .map((item) => item.id)}
+      ledgerRevision={dashboard.ledgerRevision}
+    >
+      {withExpenses}
+    </GroupSettleEntry>
+  )
+}
+
+/**
+ * What the settle form needs: every member with their checked net (a
+ * removed member keeps theirs and can still settle it). `meId` is absent
+ * when the caller has no member of their own here.
+ */
+function settleContext(
+  dashboard: DashboardData,
+  userId: string,
+  meId: string | undefined,
+): SettleContext | null {
+  const { balances } = dashboard
+  if (!balances) return null
+  const members = []
+  for (const m of dashboard.members) {
+    // Checked balances have one row per member; never assume a 0.
+    const balance = balances.get(m.id)
+    if (!balance) return null
+    members.push({
+      id: m.id,
+      name: m.name,
+      order: m.sortOrder,
+      removed: m.removed,
+      net: balance.net,
+    })
+  }
+  return {
+    userId,
+    groupId: dashboard.group.id,
+    currency: dashboard.group.currency,
+    meId: meId ?? null,
+    today: new Date().toISOString().slice(0, 10),
+    members,
+  }
 }
 
 /**

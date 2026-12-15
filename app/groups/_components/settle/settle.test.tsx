@@ -1,0 +1,290 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { SettleContext, SettleOutcome } from '@/lib/settlements/types'
+import { SettleProvider } from './settle-provider'
+import {
+  RecordPaymentButton,
+  SettleRowButton,
+  SettleSheet,
+} from './settle-sheet'
+import { PendingSettlements, SettleNotice } from './settle-status'
+
+const nav = vi.hoisted(() => ({
+  search: '',
+  push: vi.fn(),
+  replace: vi.fn(),
+  refresh: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: nav.push,
+    replace: nav.replace,
+    refresh: nav.refresh,
+  }),
+  usePathname: () => '/groups/g1',
+  useSearchParams: () => new URLSearchParams(nav.search),
+}))
+const action = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => Promise<SettleOutcome>>(),
+)
+vi.mock('@/app/groups/[id]/settle-actions', () => ({
+  recordSettlementAction: (...a: unknown[]) => action(...a),
+}))
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ME = id(1)
+const ALEX = id(2)
+const SAM = id(3)
+// You owe 45.00; Alex is owed 30.00, Sam 15.00.
+const ctx: SettleContext = {
+  userId: id(900),
+  groupId: id(800),
+  currency: 'USD',
+  meId: ME,
+  today: '2026-12-15',
+  members: [
+    { id: ME, name: 'Avi', order: 0, removed: false, net: -4500n },
+    { id: ALEX, name: 'Alex', order: 1, removed: false, net: 3000n },
+    { id: SAM, name: 'Sam', order: 2, removed: false, net: 1500n },
+  ],
+}
+
+const recorded = (amount: string, remaining: string): SettleOutcome => ({
+  status: 'saved',
+  result: {
+    settlement_id: id(60),
+    replayed: false,
+    ledger_revision: '5',
+    currency: 'USD',
+    amount_minor: amount,
+    group_amount_minor: amount,
+    from_member: ME,
+    to_member: ALEX,
+    from_net_minor: String(-4500 + Number(amount)),
+    to_net_minor: String(3000 - Number(amount)),
+    remaining_minor: remaining,
+  },
+})
+
+function Page({
+  context = ctx,
+  known = [] as string[],
+  revision = '4',
+}: {
+  context?: SettleContext
+  known?: string[]
+  revision?: string
+}) {
+  return (
+    <SettleProvider
+      ctx={context}
+      knownSettlementIds={known}
+      ledgerRevision={revision}
+    >
+      <RecordPaymentButton />
+      {context.members.map((m) => (
+        <SettleRowButton key={m.id} memberId={m.id} />
+      ))}
+      <SettleNotice />
+      <PendingSettlements />
+      <SettleSheet />
+    </SettleProvider>
+  )
+}
+
+const amount = () => screen.getByLabelText('Amount')
+const submit = () =>
+  screen.getByRole('button', { name: /^(record payment|try again)$/i })
+const pair = (from: string, to: string) =>
+  `add=settlement&from=${from}&to=${to}`
+
+beforeEach(() => {
+  nav.search = ''
+  nav.push.mockReset()
+  nav.replace.mockReset()
+  nav.refresh.mockReset()
+  action.mockReset()
+  localStorage.clear()
+})
+
+describe('settle up', () => {
+  it('offers a shortcut per member you can settle with, opening that pair', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    expect(screen.getByRole('button', { name: 'Pay Alex' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Pay Sam' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Avi/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Pay Alex' }))
+    expect(nav.push).toHaveBeenCalledWith(`/groups/g1?${pair(ME, ALEX)}`, {
+      scroll: false,
+    })
+  })
+
+  it('opens with the pair, the cap prefilled and explained, focus on the amount', () => {
+    nav.search = pair(ME, ALEX)
+    render(<Page />)
+    expect(amount()).toHaveValue('30.00')
+    expect(amount()).toHaveFocus()
+    expect(amount()).toHaveAccessibleDescription(
+      'Up to $30.00. Less records a partial payment.',
+    )
+    expect(screen.getByLabelText('From (who paid)')).toHaveDisplayValue(
+      'Avi (you): owe $45.00',
+    )
+    expect(screen.getByLabelText('To (who was paid)')).toHaveDisplayValue(
+      'Alex: is owed $30.00',
+    )
+  })
+
+  it('re-prefills for a new pair until the amount is typed', async () => {
+    nav.search = pair(ME, ALEX)
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.selectOptions(screen.getByLabelText('To (who was paid)'), SAM)
+    expect(amount()).toHaveValue('15.00')
+    await user.clear(amount())
+    await user.type(amount(), '5')
+    await user.selectOptions(screen.getByLabelText('To (who was paid)'), ALEX)
+    expect(amount()).toHaveValue('5')
+  })
+
+  it('explains the net cap and does not send', async () => {
+    nav.search = pair(ME, ALEX)
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.clear(amount())
+    await user.type(amount(), '30.01')
+    await user.click(submit())
+    expect(action).not.toHaveBeenCalled()
+    expect(amount()).toHaveFocus()
+    expect(amount()).toBeInvalid()
+    expect(amount()).toHaveAccessibleDescription(
+      'At most $30.00: what Alex is owed. Up to $30.00. Less records a partial payment.',
+    )
+  })
+
+  it('records a partial payment, announces it with what is left, and closes', async () => {
+    nav.search = pair(ME, ALEX)
+    action.mockResolvedValue(recorded('1000', '2000'))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.clear(amount())
+    await user.type(amount(), '10')
+    await user.click(submit())
+    const args = action.mock.calls[0][1] as Record<string, unknown>
+    expect(action.mock.calls[0][0]).toBe(ctx.userId)
+    expect(args).toMatchObject({
+      p_from_member: ME,
+      p_to_member: ALEX,
+      p_amount_minor: '1000',
+      p_currency: 'USD',
+      p_occurred_on: '2026-12-15',
+      p_note: null,
+    })
+    const text =
+      'Settlement recorded: you paid Alex $10.00. Up to $20.00 more can be settled between you and Alex.'
+    await waitFor(() => expect(screen.getAllByText(text)).toHaveLength(2)) // the notice and the live region
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    // Shown as pending until the refreshed snapshot has it.
+    expect(
+      screen.getByRole('list', { name: 'Payments being recorded' }),
+    ).toHaveTextContent('Avi paid Alex')
+    rerender(<Page known={[id(60)]} revision="5" />)
+    expect(
+      screen.queryByRole('list', { name: 'Payments being recorded' }),
+    ).toBeNull()
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('retries an unanswered payment unchanged, under the same request id', async () => {
+    nav.search = pair(ME, ALEX)
+    action.mockResolvedValueOnce({ status: 'unknown' })
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(submit())
+    await screen.findByText(/couldn't confirm the payment/)
+    expect(submit()).toHaveTextContent('Try again')
+    // Kept for a reload, in the settlement key space only.
+    expect(Object.keys(localStorage)).toEqual([
+      expect.stringContaining('expense-splitter:unconfirmed-settlement:'),
+    ])
+    action.mockResolvedValueOnce(recorded('3000', '0'))
+    await user.click(submit())
+    const [first, second] = action.mock.calls.map((c) => c[1])
+    expect(second).toEqual(first)
+    await waitFor(() => expect(localStorage.length).toBe(0))
+  })
+
+  it('a refusal after the replay check settles a retry; asks before a new id', async () => {
+    nav.search = pair(ME, ALEX)
+    action.mockResolvedValueOnce({ status: 'unknown' })
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(submit())
+    await screen.findByText(/couldn't confirm the payment/)
+    // Changed: confirm before sending under a new id.
+    await user.clear(amount())
+    await user.type(amount(), '5')
+    await user.click(submit())
+    expect(
+      screen.getByRole('group', { name: 'Unconfirmed payment' }),
+    ).toHaveFocus()
+    expect(action).toHaveBeenCalledTimes(1)
+    action.mockResolvedValueOnce({
+      status: 'rejected',
+      code: 'PAYER_NOT_OWING',
+      field: 'fromId',
+      stale: true,
+      message: 'The payer no longer owes anything.',
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Record as a new payment' }),
+    )
+    const [first, second] = action.mock.calls.map(
+      (c) => c[1] as { p_request_id: string },
+    )
+    expect(second.p_request_id).not.toBe(first.p_request_id)
+    await screen.findByRole('button', { name: /Refresh the balances/ })
+    expect(screen.getByLabelText('From (who paid)')).toHaveFocus()
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('without a member of your own, labels each shortcut by its pair', () => {
+    const none: SettleContext = {
+      ...ctx,
+      meId: null,
+      members: [
+        { id: ME, name: 'Avi', order: 0, removed: false, net: -4500n },
+        { id: ALEX, name: 'Alex', order: 1, removed: false, net: 3000n },
+        { id: SAM, name: 'Sam', order: 2, removed: false, net: 1500n },
+      ],
+    }
+    render(<Page context={none} />)
+    // Avi's row and Alex's (the largest creditor) open the same pair.
+    const aviToAlex = screen.getAllByRole('button', {
+      name: 'Record payment: Avi to Alex',
+    })
+    expect(aviToAlex).toHaveLength(2)
+    for (const b of aviToAlex) expect(b).toHaveTextContent('Record payment')
+    expect(
+      screen.getByRole('button', { name: 'Record payment: Avi to Sam' }),
+    ).toBeVisible()
+    expect(screen.queryByText(/you/i)).toBeNull()
+  })
+
+  it('opens blank from the general button, and Escape closes it', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(screen.getByRole('button', { name: 'Record a payment' }))
+    expect(nav.push).toHaveBeenCalledWith('/groups/g1?add=settlement', {
+      scroll: false,
+    })
+    nav.search = 'add=settlement'
+    rerender(<Page />)
+    expect(screen.getByLabelText('From (who paid)')).toHaveValue('')
+    expect(amount()).toHaveValue('')
+    await user.keyboard('{Escape}')
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+  })
+})

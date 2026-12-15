@@ -1,6 +1,7 @@
 import type { Balance, Group, Member } from '@/lib/dashboard/rows'
 import { position } from '@/lib/dashboard/present'
 import { Avatar, SignedAmount, TONE_TEXT, ToneIcon } from './money'
+import { RecordPaymentButton, SettleRowButton } from './settle/settle-sheet'
 
 const VERB = { owed: 'is owed', owe: 'owes', settled: 'settled up' }
 const YOUR_VERB = { owed: 'are owed', owe: 'owe', settled: 'settled up' }
@@ -9,6 +10,10 @@ const YOUR_VERB = { owed: 'are owed', owe: 'owe', settled: 'settled up' }
  * Every member's net. A removed member is listed only while they still
  * have a balance (they keep it after removal). `balances` is checked
  * (balancesByMember): one per member, so none is ever assumed to be 0.
+ *
+ * Inside the page's settle provider it is also where payments start: a
+ * general "Record a payment" in the heading, and a shortcut on each row
+ * that can settle ("Pay Alex"). Outside one, those render nothing.
  */
 export function MemberBalances({
   group,
@@ -30,12 +35,12 @@ export function MemberBalances({
       aria-labelledby="member-balances"
       className="rounded-xl border border-border bg-surface"
     >
-      <h2
-        id="member-balances"
-        className="border-b border-border-subtle px-5 py-3 font-semibold"
-      >
-        Member balances
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border-subtle px-5 py-1.5">
+        <h2 id="member-balances" className="py-1.5 font-semibold">
+          Member balances
+        </h2>
+        <RecordPaymentButton />
+      </div>
       <ul className="divide-y divide-border-subtle">
         {shown.map((m) => {
           const value = net(m.id)
@@ -66,6 +71,7 @@ export function MemberBalances({
                   />
                 )}
               </span>
+              <SettleRowButton memberId={m.id} />
             </li>
           )
         })}

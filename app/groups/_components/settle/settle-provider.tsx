@@ -1,0 +1,565 @@
+'use client'
+
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { recordSettlementAction } from '@/app/groups/[id]/settle-actions'
+import { planNew, planSend, type SendPlan } from '@/lib/ledger/requests'
+import { settledMessage } from '@/lib/settlements/announce'
+import {
+  defaultSettleDraft,
+  firstSettleError,
+  settleDraftFromRequest,
+  settleFingerprint,
+  settleShortcuts,
+  toSettleRequest,
+  validateSettleDraft,
+  type SettleErrors,
+  type Shortcut,
+} from '@/lib/settlements/draft'
+import { settleSettles } from '@/lib/settlements/outcome'
+import {
+  clearUnconfirmedSettlement,
+  readUnconfirmedSettlement,
+  writeUnconfirmedSettlement,
+} from '@/lib/settlements/storage'
+import type {
+  RecordSettlementArgs,
+  SettleContext,
+  SettleDraft,
+  SettleField,
+  SettleOutcome,
+} from '@/lib/settlements/types'
+
+/** ?add=settlement opens the form; from/to pick the pair (optional). */
+export const SETTLE_VALUE = 'settlement'
+const ADD_PARAM = 'add'
+/** The always-present "Record a payment" button: focus falls back to it. */
+export const RECORD_BUTTON_ID = 'record-payment-button'
+
+/** A settlement the activity list shows before the server's data has it. */
+export interface PendingSettlement {
+  requestId: string
+  args: RecordSettlementArgs
+  /** saving: sent; unknown: no answer; saved: waiting for the refresh. */
+  state: 'saving' | 'unknown' | 'saved'
+  settlementId?: string
+  /** The ledger revision it produced (a replay: the original's). */
+  revision?: string
+}
+
+export type SettleNotice =
+  | { kind: 'saved'; text: string }
+  | { kind: 'unknown' }
+  | { kind: 'rejected'; text: string }
+
+interface SettleApi {
+  ctx: SettleContext
+  shortcuts: Map<string, Shortcut>
+  isOpen: boolean
+  /** Open the form, for a pair or blank; `invoker` gets focus back. */
+  open: (
+    pair?: { fromId: string; toId: string } | null,
+    invoker?: HTMLElement | null,
+  ) => void
+  close: () => void
+  draft: SettleDraft
+  setField: <K extends SettleField>(field: K, value: SettleDraft[K]) => void
+  errors: SettleErrors
+  formMessage: string | null
+  saving: boolean
+  unconfirmed: RecordSettlementArgs | null
+  /** The draft changed after an unconfirmed send: ask before a new id. */
+  confirmingNew: boolean
+  submit: () => void
+  confirmNew: () => void
+  cancelNew: () => void
+  discardUnconfirmed: () => void
+  stale: boolean
+  refreshGroup: () => void
+  focusRequest: { field: SettleField; seq: number } | null
+  pending: PendingSettlement[]
+  notice: SettleNotice | null
+  dismissNotice: () => void
+}
+
+const SettleReact = createContext<SettleApi | null>(null)
+
+export function useSettle(): SettleApi {
+  const api = useContext(SettleReact)
+  if (!api) throw new Error('useSettle outside SettleProvider')
+  return api
+}
+
+/** Null outside a SettleProvider (a page that can't record payments). */
+export function useSettleIfAny(): SettleApi | null {
+  return useContext(SettleReact)
+}
+
+const newId = () => crypto.randomUUID()
+
+interface ProviderProps {
+  ctx: SettleContext
+  knownSettlementIds: readonly string[]
+  /** The snapshot's groups.ledger_revision (decimal string). */
+  ledgerRevision: string
+  children: ReactNode
+}
+
+/**
+ * The settle-up state for one group page, held above the sheet so a
+ * payment keeps going (and is announced) after the sheet closes. The same
+ * at-most-once rules as the add-expense form (lib/ledger/requests.ts):
+ * one request id per payment, an unanswered one retried unchanged, a
+ * changed one only sent as new after the user confirms.
+ *
+ * Keyed by user + group: another group or user starts from fresh state.
+ */
+export function SettleProvider(props: ProviderProps) {
+  return (
+    <SettleState key={`${props.ctx.userId}:${props.ctx.groupId}`} {...props} />
+  )
+}
+
+function SettleState({
+  ctx,
+  knownSettlementIds,
+  ledgerRevision,
+  children,
+}: ProviderProps) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const isOpen = params.get(ADD_PARAM) === SETTLE_VALUE
+  const urlFrom = params.get('from') ?? ''
+  const urlTo = params.get('to') ?? ''
+  const openRef = useRef(isOpen)
+  useEffect(() => {
+    openRef.current = isOpen
+  }, [isOpen])
+
+  const [draft, setDraft] = useState<SettleDraft>(() =>
+    defaultSettleDraft(ctx, '', ''),
+  )
+  const [errors, setErrors] = useState<SettleErrors>({})
+  const [formMessage, setFormMessage] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState<RecordSettlementArgs | null>(
+    null,
+  )
+  const [confirmingNew, setConfirmingNew] = useState(false)
+  const [stale, setStale] = useState(false)
+  const [focusRequest, setFocusRequest] =
+    useState<SettleApi['focusRequest']>(null)
+  const [pending, setPending] = useState<PendingSettlement[]>([])
+  const [notice, setNotice] = useState<SettleNotice | null>(null)
+  const [announcement, setAnnouncement] = useState('')
+  const invoker = useRef<string | null>(null)
+  const inFlight = useRef(false)
+  // Whether the user edited the draft since a send went unconfirmed.
+  const edited = useRef(false)
+  // Whether the user typed an amount: until then it follows the pair's cap.
+  const amountEdited = useRef(false)
+  // Whether the date is still the default (today): only then does it
+  // follow a change of "today" (the browser's date, or midnight).
+  const dateDefaulted = useRef(true)
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+
+  // After mount (localStorage is client-only): a payment a previous visit
+  // sent without an answer.
+  useEffect(() => {
+    const stored = readUnconfirmedSettlement(ctx.userId, ctx.groupId)
+    if (!stored) return
+    /* eslint-disable react-hooks/set-state-in-effect -- one-time restore
+       from storage, which the server render can't see */
+    setDraft(settleDraftFromRequest(stored.args, ctx))
+    amountEdited.current = true
+    dateDefaulted.current = false
+    setUnconfirmed(stored.args)
+    setPending([
+      {
+        requestId: stored.args.p_request_id,
+        args: stored.args,
+        state: 'unknown',
+      },
+    ])
+    setNotice({ kind: 'unknown' })
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // Once: keyed by user + group, so another one remounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Opening for a pair (a row's shortcut, or a URL with from/to): a fresh
+  // draft for it, its amount the pair's cap. Opening without one (the
+  // general button, Review, Fix it) keeps the draft as it is. Never over
+  // an unconfirmed payment: that has to be retried or discarded first.
+  const pair = isOpen && (urlFrom || urlTo) ? `${urlFrom}|${urlTo}` : null
+  useEffect(() => {
+    if (pair === null || inFlight.current) return
+    if (readUnconfirmedSettlement(ctx.userId, ctx.groupId)) return
+    /* eslint-disable react-hooks/set-state-in-effect -- the URL picked a pair */
+    setDraft(defaultSettleDraft(ctx, urlFrom, urlTo))
+    amountEdited.current = false
+    dateDefaulted.current = true
+    edited.current = false
+    setErrors({})
+    setFormMessage(null)
+    setConfirmingNew(false)
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // Only when the pair (or open state) changes, not on every ctx render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pair])
+
+  // New balances (a refresh): an amount the user didn't type follows the
+  // pair's new cap.
+  useEffect(() => {
+    if (inFlight.current || unconfirmed) return
+    setDraft((d) => {
+      const next = amountEdited.current
+        ? d
+        : { ...d, amount: defaultSettleDraft(ctx, d.fromId, d.toId).amount }
+      return next.amount === d.amount ? d : next
+    })
+  }, [ctx, unconfirmed])
+
+  useEffect(() => {
+    if (!dateDefaulted.current) return
+    setDraft((d) =>
+      d.occurredOn === ctx.today ? d : { ...d, occurredOn: ctx.today },
+    )
+  }, [ctx.today])
+
+  // Reconcile pending rows with the server's data (by id, or revision).
+  const known = useMemo(() => new Set(knownSettlementIds), [knownSettlementIds])
+  const snapshotRevision = useMemo(
+    () => (/^\d+$/.test(ledgerRevision) ? BigInt(ledgerRevision) : null),
+    [ledgerRevision],
+  )
+  const isDone = useCallback(
+    (p: PendingSettlement) =>
+      p.state === 'saved' &&
+      ((p.settlementId !== undefined && known.has(p.settlementId)) ||
+        (p.revision !== undefined &&
+          snapshotRevision !== null &&
+          snapshotRevision >= BigInt(p.revision))),
+    [known, snapshotRevision],
+  )
+  const visiblePending = useMemo(
+    () => pending.filter((p) => !isDone(p)),
+    [pending, isDone],
+  )
+  useEffect(() => {
+    if (!pending.some(isDone)) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
+    setPending((rows) => rows.filter((p) => !isDone(p)))
+  }, [pending, isDone])
+
+  const urlWith = useCallback(
+    (pairTo: { fromId: string; toId: string } | null | false) => {
+      const next = new URLSearchParams(params.toString())
+      next.delete('from')
+      next.delete('to')
+      if (pairTo === false) {
+        next.delete(ADD_PARAM)
+      } else {
+        next.set(ADD_PARAM, SETTLE_VALUE)
+        if (pairTo) {
+          next.set('from', pairTo.fromId)
+          next.set('to', pairTo.toId)
+        }
+      }
+      const q = next.toString()
+      return q ? `${pathname}?${q}` : pathname
+    },
+    [params, pathname],
+  )
+
+  const open = useCallback<SettleApi['open']>(
+    (pairTo, from) => {
+      invoker.current = from?.id || null
+      // push: Back closes the form.
+      router.push(urlWith(pairTo ?? null), { scroll: false })
+    },
+    [router, urlWith],
+  )
+
+  // Focus goes back once the sheet has closed (the URL says so).
+  const focusAfterClose = useRef<string | null>(null)
+  useEffect(() => {
+    if (isOpen || !focusAfterClose.current) return
+    const wanted = document.getElementById(focusAfterClose.current)
+    focusAfterClose.current = null
+    // A row's button is gone once its member is square: the general one.
+    const target = canFocus(wanted)
+      ? wanted
+      : document.getElementById(RECORD_BUTTON_ID)
+    target?.focus()
+  }, [isOpen])
+
+  const close = useCallback(() => {
+    focusAfterClose.current = invoker.current || RECORD_BUTTON_ID
+    // replace: closing never leaves an entry that Back would reopen.
+    router.replace(urlWith(false), { scroll: false })
+  }, [router, urlWith])
+
+  const setField = useCallback(
+    <K extends SettleField>(field: K, value: SettleDraft[K]) => {
+      if (inFlight.current) return
+      edited.current = true
+      if (field === 'amount') amountEdited.current = true
+      if (field === 'occurredOn') dateDefaulted.current = false
+      setDraft((d) => {
+        const next = { ...d, [field]: value }
+        // A new pair, amount untouched: prefill its cap.
+        if ((field === 'fromId' || field === 'toId') && !amountEdited.current) {
+          next.amount = defaultSettleDraft(ctx, next.fromId, next.toId).amount
+        }
+        return next
+      })
+      setConfirmingNew(false)
+      setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e))
+    },
+    [ctx],
+  )
+
+  const focusField = useCallback((field: SettleField) => {
+    setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
+  }, [])
+
+  const settle = useCallback(
+    (args: RecordSettlementArgs, outcome: SettleOutcome, retry: boolean) => {
+      if (outcome.status === 'unknown' || !settleSettles(outcome, retry)) {
+        setPending((rows) =>
+          rows.map((r) =>
+            r.requestId === args.p_request_id ? { ...r, state: 'unknown' } : r,
+          ),
+        )
+        setNotice({ kind: 'unknown' })
+        if (outcome.status === 'rejected') {
+          setFormMessage(
+            `The retry failed: ${outcome.message} Your earlier payment is still unconfirmed (it may have been recorded), so it's kept: try again once that's sorted, or discard it.`,
+          )
+          setAnnouncement(
+            `The retry failed. ${outcome.message} The earlier payment is still unconfirmed.`,
+          )
+        } else {
+          setFormMessage(
+            "We couldn't confirm the payment. Try again: it sends the same payment, so it won't be recorded twice.",
+          )
+          setAnnouncement('The payment could not be confirmed.')
+        }
+        return
+      }
+      clearUnconfirmedSettlement(ctx.userId, ctx.groupId, args.p_request_id)
+      setUnconfirmed(null)
+      if (outcome.status === 'rejected') {
+        setPending((rows) =>
+          rows.filter((r) => r.requestId !== args.p_request_id),
+        )
+        setStale(Boolean(outcome.stale))
+        if (outcome.field) {
+          setErrors({ [outcome.field]: outcome.message })
+          setFormMessage(null)
+          focusField(outcome.field)
+        } else {
+          setFormMessage(outcome.message)
+        }
+        setNotice({ kind: 'rejected', text: outcome.message })
+        setAnnouncement(`Not recorded. ${outcome.message}`)
+        return
+      }
+      const result = outcome.result
+      setPending((rows) =>
+        rows.map((r) =>
+          r.requestId === args.p_request_id
+            ? {
+                ...r,
+                state: 'saved',
+                settlementId: result.settlement_id,
+                revision: result.ledger_revision,
+              }
+            : r,
+        ),
+      )
+      const text = settledMessage(result, ctx)
+      setNotice({ kind: 'saved', text })
+      setAnnouncement(text)
+      setDraft(defaultSettleDraft(ctx, '', ''))
+      amountEdited.current = false
+      dateDefaulted.current = true
+      setErrors({})
+      setFormMessage(null)
+      setStale(false)
+    },
+    [ctx, focusField],
+  )
+
+  const send = useCallback(
+    async (plan: SendPlan<RecordSettlementArgs>) => {
+      if (plan.kind !== 'send' || inFlight.current) return
+      const { args } = plan
+      inFlight.current = true
+      setSaving(true)
+      setConfirmingNew(false)
+      setFormMessage(null)
+      setNotice(null)
+      // Remembered before sending: a reload mid-flight still knows it.
+      writeUnconfirmedSettlement({
+        userId: ctx.userId,
+        args,
+        sentAt: new Date().toISOString(),
+      })
+      setUnconfirmed(args)
+      edited.current = false
+      // The draft now mirrors a stored request: its date must not drift.
+      dateDefaulted.current = false
+      setPending((rows) => [
+        ...rows.filter((r) => r.requestId !== args.p_request_id),
+        { requestId: args.p_request_id, args, state: 'saving' },
+      ])
+      setAnnouncement('Recording the payment…')
+      let outcome: SettleOutcome
+      try {
+        outcome = await recordSettlementAction(ctx.userId, args)
+      } catch {
+        // No answer at all: it may have committed.
+        outcome = { status: 'unknown' }
+      }
+      inFlight.current = false
+      setSaving(false)
+      settle(args, outcome, plan.retry)
+      if (outcome.status === 'saved' && openRef.current && live.current) {
+        close()
+      }
+    },
+    [ctx, settle, close],
+  )
+
+  const build = useCallback(
+    (requestId: string) => toSettleRequest(draft, ctx, requestId),
+    [draft, ctx],
+  )
+
+  const check = useCallback((): boolean => {
+    const found = validateSettleDraft(draft, ctx)
+    const first = firstSettleError(found)
+    if (!first) return true
+    setErrors(found)
+    setFormMessage(null)
+    focusField(first)
+    return false
+  }, [draft, ctx, focusField])
+
+  const submit = useCallback(() => {
+    if (inFlight.current) return
+    // Try again, untouched: the stored request exactly, unchecked against
+    // today's balances. The server replays it if it committed.
+    if (unconfirmed && !edited.current) {
+      void send({ kind: 'send', args: unconfirmed, retry: true })
+      return
+    }
+    if (!check()) return
+    const plan = planSend(build, unconfirmed, newId, settleFingerprint)
+    if (plan.kind === 'confirm-new') {
+      setConfirmingNew(true)
+      setAnnouncement(
+        'Not recorded yet. Your earlier payment may have been recorded: confirm before recording a new one.',
+      )
+      return
+    }
+    void send(plan)
+  }, [check, build, unconfirmed, send])
+
+  const confirmNew = useCallback(() => {
+    if (inFlight.current) return
+    setConfirmingNew(false)
+    if (!check()) return
+    const plan = planSend(build, unconfirmed, newId, settleFingerprint)
+    if (plan.kind === 'send') {
+      void send(plan)
+      return
+    }
+    const old = plan.unconfirmed.p_request_id
+    clearUnconfirmedSettlement(ctx.userId, ctx.groupId, old)
+    setPending((rows) => rows.filter((r) => r.requestId !== old))
+    void send(planNew(build, newId))
+  }, [check, build, unconfirmed, send, ctx.userId, ctx.groupId])
+
+  const discardUnconfirmed = useCallback(() => {
+    if (unconfirmed) {
+      clearUnconfirmedSettlement(
+        ctx.userId,
+        ctx.groupId,
+        unconfirmed.p_request_id,
+      )
+    }
+    setUnconfirmed(null)
+    setConfirmingNew(false)
+    setPending((rows) => rows.filter((r) => r.state !== 'unknown'))
+    setNotice(null)
+    setFormMessage(null)
+  }, [ctx.userId, ctx.groupId, unconfirmed])
+
+  const refreshGroup = useCallback(() => {
+    setStale(false)
+    setErrors({})
+    setFormMessage(null)
+    router.refresh()
+  }, [router])
+
+  const shortcuts = useMemo(() => settleShortcuts(ctx), [ctx])
+
+  const api: SettleApi = {
+    ctx,
+    shortcuts,
+    isOpen,
+    open,
+    close,
+    draft,
+    setField,
+    errors,
+    formMessage,
+    saving,
+    unconfirmed,
+    confirmingNew,
+    submit,
+    confirmNew,
+    cancelNew: () => setConfirmingNew(false),
+    discardUnconfirmed,
+    stale,
+    refreshGroup,
+    focusRequest,
+    pending: visiblePending,
+    notice,
+    dismissNotice: () => setNotice(null),
+  }
+
+  return (
+    <SettleReact.Provider value={api}>
+      {children}
+      {/* Outside the sheet: announced even after it closes. */}
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+    </SettleReact.Provider>
+  )
+}
+
+/** Shown (laid out) and not inert: focus() would actually land there. */
+function canFocus(el: HTMLElement | null): el is HTMLElement {
+  return Boolean(el && el.getClientRects().length > 0 && !el.closest('[inert]'))
+}
