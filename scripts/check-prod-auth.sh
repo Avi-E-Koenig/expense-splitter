@@ -8,6 +8,17 @@
 #   email sign-up without a CAPTCHA token      -> rejected (no user created)
 # Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 # (e.g. `set -a; . ~/.config/expense-splitter/.env; set +a` in a subshell).
+#
+# Run it by hand only, never from CI or a schedule. The two probes are real
+# requests: if CAPTCHA were ever off,
+#   - the anonymous probe would CREATE a real anonymous user, and
+#   - the email probe would try to send a confirmation email to
+#     captcha-probe@invalid.example (an RFC 2606 domain: it bounces) and
+#     leave an unconfirmed user.
+# The script then fails. Cleanup: list the users (Dashboard -> Auth -> Users,
+# or node scripts/smoke-auth-user.mjs find captcha-probe@invalid.example),
+# delete the probe users in the dashboard, and turn CAPTCHA back on with
+# scripts/configure-prod-auth.sh C.
 set -euo pipefail
 
 prod_ref="$(node -p 'require("./supabase/targets.json").production')"
@@ -34,15 +45,17 @@ settings="$(curl -sf --max-redirs 0 --max-time 30 \
   -H "apikey: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}" \
   "${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings")" ||
   { echo "prod auth: FAIL: settings endpoint unreachable" >&2; exit 1; }
-mapfile -t setting_errors < <(SETTINGS="$settings" node -e '
-  const s = JSON.parse(process.env.SETTINGS)
+# The parser's exit status is checked (a process substitution would hide it).
+setting_errors="$(SETTINGS="$settings" node -e '
+  let s
+  try { s = JSON.parse(process.env.SETTINGS) } catch { console.error("malformed"); process.exit(2) }
   if (s.disable_signup !== false) console.log("public sign-up is off")
   if (s.mailer_autoconfirm !== false) console.log("email confirmation is not required")
   if (s.external?.email !== true) console.log("email sign-in is off")
   if (s.external?.google !== true) console.log("Google OAuth is off")
   if (s.external?.anonymous_users !== true) console.log("anonymous sign-in is off")
-')
-errors+=("${setting_errors[@]}")
+' 2>/dev/null)" || { echo "prod auth: FAIL: settings response is malformed" >&2; exit 1; }
+while IFS= read -r line; do [[ -n "$line" ]] && errors+=("$line"); done <<<"$setting_errors"
 
 # A request without a captcha_token must fail with captcha_failed: anything
 # else (a 200 especially) means CAPTCHA is not guarding that entry point.
