@@ -60,3 +60,25 @@ it('labels the product shot as an illustrative preview', () => {
   render(<Home />)
   expect(screen.getByText('Illustrative preview')).toBeVisible()
 })
+
+it('shares the hero headline and subhead as its link preview, with a canonical URL', async () => {
+  const { metadata } = await import('./page')
+  const { HERO_TITLE, HERO_SUBHEAD } = await import('./_landing/copy')
+  render(<Home />)
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+    HERO_TITLE,
+  )
+  expect(screen.getByText(HERO_SUBHEAD)).toBeInTheDocument()
+  expect(metadata.openGraph).toMatchObject({
+    title: HERO_TITLE,
+    description: HERO_SUBHEAD,
+    url: '/',
+    siteName: 'Expense Splitter',
+  })
+  expect(metadata.twitter).toMatchObject({
+    card: 'summary_large_image',
+    title: HERO_TITLE,
+    description: HERO_SUBHEAD,
+  })
+  expect(metadata.alternates).toEqual({ canonical: '/' })
+})

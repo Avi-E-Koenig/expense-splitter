@@ -290,3 +290,12 @@ it('describes Forward Email and Google safeguards as the providers’ own statem
   expect(hrefs).toContain('https://policies.google.com/privacy/frameworks')
   expect(hrefs).not.toContain('https://business.safety.google/processorterms/')
 })
+
+it('has a canonical URL and keeps the site-wide preview fields', async () => {
+  const { metadata } = await import('./page')
+  expect(metadata.alternates).toEqual({ canonical: '/privacy' })
+  expect(metadata.openGraph).toMatchObject({
+    url: '/privacy',
+    siteName: 'Expense Splitter',
+  })
+})

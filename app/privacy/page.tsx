@@ -1,11 +1,16 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { sharing } from '@/lib/seo'
+
+const TITLE = 'Privacy · Expense Splitter'
+const DESCRIPTION =
+  'What Expense Splitter stores, who processes it, what happens to guest data and how to make a request about your data.'
 
 export const metadata: Metadata = {
-  title: 'Privacy · Expense Splitter',
-  description:
-    'What Expense Splitter stores, who processes it, what happens to guest data and how to make a request about your data.',
+  title: TITLE,
+  description: DESCRIPTION,
+  ...sharing({ path: '/privacy', title: TITLE, description: DESCRIPTION }),
 }
 
 // Every statement here must describe what the live app does. Features that
