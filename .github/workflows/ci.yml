@@ -1,15 +1,16 @@
 # Pull-request checks. Uses no secrets: everything runs against a local
-# build and, for the database, the local Supabase stack.
+# build and, for the database, the local Supabase stack. The release
+# workflow (release.yml) calls the same checks first on every push to main.
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Supersede stale PR runs; never cancel the checks of a release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
