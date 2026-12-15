@@ -3,7 +3,8 @@ import { rest, rows, seedGuest, type ApiResult, type User } from './api'
 import { pool } from './pool'
 
 /**
- * Helpers for the ledger write tests (save_expense, get_group_snapshot):
+ * Helpers for the ledger write tests (save_expense, record_settlement,
+ * get_group_snapshot):
  * the RPC calls as a real user, a seeded group's facts, and a cheap
  * "what did the ledger look like" probe read as the owner.
  */
@@ -36,6 +37,48 @@ export function saveExpense(
   args: SaveArgs | Record<string, unknown>,
 ): Promise<ApiResult> {
   return rest(user, 'rpc/save_expense', { method: 'POST', body: args })
+}
+
+export type SettleArgs = {
+  p_group_id: string | null
+  p_request_id: string | null
+  p_from_member: string | null
+  p_to_member: string | null
+  p_amount_minor: string | null
+  p_currency: string | null
+  p_occurred_on: string | null
+  p_note?: string | null
+}
+
+export type SettleResult = {
+  settlement_id: string
+  replayed: boolean
+  ledger_revision: string
+  currency: string
+  amount_minor: string
+  group_amount_minor: string
+  from_member: string
+  to_member: string
+  from_net_minor: string
+  to_net_minor: string
+  remaining_minor: string
+}
+
+export function recordSettlement(
+  user: User | null,
+  args: SettleArgs | Record<string, unknown>,
+): Promise<ApiResult> {
+  return rest(user, 'rpc/record_settlement', { method: 'POST', body: args })
+}
+
+/** Every member's net in one group, read as the owner: member id → net. */
+export async function nets(groupId: string): Promise<Map<string, bigint>> {
+  const { rows: r } = await pool.query<{ member_id: string; net: string }>(
+    `select member_id, net_minor::text as net from public.group_balances
+      where group_id = $1`,
+    [groupId],
+  )
+  return new Map(r.map((x) => [x.member_id, BigInt(x.net)]))
 }
 
 export function snapshot(user: User | null, groupId: string) {
@@ -116,6 +159,7 @@ export async function validArgs(
 
 export type LedgerState = {
   expenses: number
+  settlements: number
   splits: number
   receipts: number
   revision: string
@@ -125,6 +169,7 @@ export type LedgerState = {
 export async function ledgerState(groupId: string): Promise<LedgerState> {
   const { rows: r } = await pool.query<LedgerState>(
     `select (select count(*)::int from public.expenses where group_id = $1) as expenses,
+            (select count(*)::int from public.settlements where group_id = $1) as settlements,
             (select count(*)::int from public.expense_splits where group_id = $1) as splits,
             (select count(*)::int from public.ledger_receipts where group_id = $1) as receipts,
             (select ledger_revision::text from public.groups where id = $1) as revision`,
@@ -165,6 +210,24 @@ export async function userTransaction(user: User) {
             args.p_category_id,
             args.p_description,
             args.p_notes ?? null,
+          ],
+        )
+      ).rows[0]!.r,
+    query: <R extends object>(sql: string, params: unknown[] = []) =>
+      client.query<R>(sql, params),
+    settle: async (args: SettleArgs) =>
+      (
+        await client.query<{ r: SettleResult }>(
+          `select public.record_settlement($1, $2, $3, $4, $5, $6, $7, $8) as r`,
+          [
+            args.p_group_id,
+            args.p_request_id,
+            args.p_from_member,
+            args.p_to_member,
+            args.p_amount_minor,
+            args.p_currency,
+            args.p_occurred_on,
+            args.p_note ?? null,
           ],
         )
       ).rows[0]!.r,
