@@ -137,6 +137,16 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # The ids come from repository variables, which anyone with admin
+      # rights can change. Deploy only to the project pinned here (the
+      # same ids scripts/setup-deploy-secrets.sh pins).
+      - name: The Vercel ids are the pinned project
+        run: |
+          if [[ "$VERCEL_ORG_ID" != team_jLU51oQrkWIYupaKYnQ9Td58 ||
+            "$VERCEL_PROJECT_ID" != prj_AhwHFElwQx3AH2KKF99OHKw8dj39 ]]; then
+            echo "VERCEL_ORG_ID/VERCEL_PROJECT_ID are not the pinned project: refusing to deploy" >&2
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
