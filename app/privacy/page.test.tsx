@@ -82,11 +82,18 @@ it('says guest access lasts as long as the sign-in cookie', () => {
   expect(guest).not.toHaveTextContent(/browser session ends/i)
 })
 
-it('does not promise that guest changes are saved while the demo is view-only', () => {
+it('says what guests add is stored (save_expense lets guests write)', () => {
   render(<Privacy />)
   const guest = section(/guest mode/i)
-  expect(guest).toHaveTextContent(/view-only/i)
-  expect(guest).not.toHaveTextContent(/your changes are saved/i)
+  expect(guest).toHaveTextContent(/anything you add .* is stored/i)
+  expect(guest).not.toHaveTextContent(/view-only/i)
+})
+
+it('separates the rolling cookie lifetime from how long a session is valid', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/400 days after it was last (set|renewed)/i)
+  expect(storage).toHaveTextContent(/session can end sooner/i)
 })
 
 it('describes the demo marker as choosing the button the demo page offers', () => {

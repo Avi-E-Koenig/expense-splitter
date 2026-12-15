@@ -111,7 +111,8 @@ export default function Privacy() {
         <p>
           <strong>Try as guest</strong> creates a guest account. No email
           address is required. It comes with sample groups, stored in our
-          database. The demo is view-only for now: editing is coming.
+          database. Anything you add to the demo, such as an expense, is stored
+          there too.
         </p>
         <ul>
           <li>
@@ -121,10 +122,10 @@ export default function Privacy() {
             </strong>
           </li>
           <li>
-            Your guest access lasts as long as this browser keeps its sign-in
-            cookie. If you clear your cookies, or choose{' '}
-            <strong>Start a new demo</strong>, you lose access to the earlier
-            demo.
+            Only this browser can open your demo, through its sign-in cookie
+            (see below). If you clear your cookies, or choose{' '}
+            <strong>Start a new demo</strong> (which ends the earlier session),
+            you lose access to the earlier demo.
           </li>
           <li>
             Please don&apos;t enter sensitive or real financial information in
@@ -143,8 +144,11 @@ export default function Privacy() {
         <ul>
           <li>
             <strong>Sign-in cookies</strong> keep you signed in, as a guest or
-            with an account, for up to 400 days unless you sign out or clear
-            them.
+            with an account. Each one expires 400 days after it was last
+            renewed, and it&apos;s renewed whenever your session refreshes while
+            you use the app. Your session can end sooner: signing out, starting
+            a new demo, or our ending the session makes the cookie useless
+            before it expires.
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is
