@@ -28,6 +28,9 @@ export type ApiResult = { status: number; body: unknown }
 async function call(path: string, init: RequestInit): Promise<ApiResult> {
   const res = await fetch(`${API}${path}`, {
     ...init,
+    // A local API never redirects; following one could send the token
+    // elsewhere.
+    redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   })
   const text = await res.text()
@@ -40,10 +43,16 @@ async function call(path: string, init: RequestInit): Promise<ApiResult> {
   return { status: res.status, body }
 }
 
-function session(body: unknown, anonymous: boolean): User {
-  const b = body as { access_token?: string; user?: { id?: string } }
-  if (!b.access_token || !b.user?.id) {
-    throw new Error(`no session: ${JSON.stringify(body)}`)
+/** Only the status and error code: an auth response can hold tokens. */
+function describe(res: ApiResult): string {
+  const b = res.body as { error_code?: unknown; code?: unknown } | null
+  return `HTTP ${res.status}, ${String(b?.error_code ?? b?.code ?? 'no error code')}`
+}
+
+function session(res: ApiResult, anonymous: boolean): User {
+  const b = res.body as { access_token?: string; user?: { id?: string } }
+  if (res.status !== 200 || !b?.access_token || !b.user?.id) {
+    throw new Error(`no session: ${describe(res)}`)
   }
   return { id: b.user.id, token: b.access_token, anonymous }
 }
@@ -58,8 +67,7 @@ export async function signUpAnonymously(captcha = true): Promise<ApiResult> {
 }
 
 export async function anonymousUser(): Promise<User> {
-  const res = await signUpAnonymously()
-  return session(res.body, true)
+  return session(await signUpAnonymously(), true)
 }
 
 /** A confirmed email/password user (admin API), then a real sign-in. */
@@ -76,14 +84,14 @@ export async function permanentUser(): Promise<User> {
     body: JSON.stringify({ email, password, email_confirm: true }),
   })
   if (created.status !== 200) {
-    throw new Error(`admin create user: ${JSON.stringify(created)}`)
+    throw new Error(`admin create user: ${describe(created)}`)
   }
   const res = await call('/auth/v1/token?grant_type=password', {
     method: 'POST',
     headers: { apikey: KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ email, password, ...CAPTCHA }),
   })
-  return session(res.body, false)
+  return session(res, false)
 }
 
 /** A PostgREST request as `user`, or with no session at all (anon). */
@@ -118,7 +126,7 @@ export async function rows<T = Record<string, unknown>>(
 ): Promise<T[]> {
   const res = await rest(user, path)
   if (res.status !== 200 || !Array.isArray(res.body)) {
-    throw new Error(`GET ${path}: ${JSON.stringify(res)}`)
+    throw new Error(`GET ${path}: ${describe(res)}`)
   }
   return res.body as T[]
 }
