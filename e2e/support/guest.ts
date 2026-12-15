@@ -21,6 +21,8 @@ export interface DashboardGuests {
    * nothing they save shows up in the read-only specs' groups.
    */
   writers: Guest[]
+  /** Guests the edit/delete specs (#11) change: one per test. */
+  editors: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */
