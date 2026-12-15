@@ -149,12 +149,13 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
 
 // Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
+  const vercelEnv = vercelEnvOf(env)
+  if (vercelEnv === 'unknown') return 'Unknown Vercel environment'
   const ref = supabaseRefOf(env)
   if (!ref) return 'NEXT_PUBLIC_SUPABASE_URL missing or invalid'
   if (!PUBLISHABLE_KEY.test(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '')) {
     return 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key'
   }
-  const vercelEnv = vercelEnvOf(env)
   if (vercelEnv === 'production' && ref !== SUPABASE_REFS.production) {
     return 'Production must use the production Supabase project'
   }

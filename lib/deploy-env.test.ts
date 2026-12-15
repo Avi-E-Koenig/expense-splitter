@@ -223,6 +223,18 @@ describe('supabasePublicConfig', () => {
     ).toEqual({ url: STAGING_URL, key: KEY })
   })
 
+  it('rejects an unknown Vercel environment', () => {
+    for (const env of [{ VERCEL: '1' }, { VERCEL_ENV: 'qa' }]) {
+      expect(() =>
+        supabasePublicConfig({
+          ...env,
+          NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        }),
+      ).toThrow(/Unknown Vercel environment/)
+    }
+  })
+
   it('requires a publishable key', () => {
     for (const key of ['', 'anon', 'sb_publishable_']) {
       expect(() =>
