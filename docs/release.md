@@ -16,7 +16,7 @@ tests → migrate staging → smoke the candidate against staging → migrate pr
 
 A failed job stops every job after it. A staging failure means production is never migrated, and a production migration failure means nothing is deployed. `scripts/check-release-order.mjs` keeps that chain intact (it runs in CI). `release-dry-run.yml` rehearses it with no credentials: run it from the Actions tab with `fail_at = migrate-staging` and that migration really fails on a local database, and every later job shows "skipped".
 
-Releases run one at a time in push order (`concurrency.queue: max`). Before migrating or deploying production, `scripts/check-fresh.sh` refuses unless the commit is still the head of `main`: an older run, such as a re-run, can never deploy over a newer release.
+Releases run one at a time (`concurrency.queue: max`): a new run waits instead of cancelling the pending ones. The queue is ordered by when each run entered it, which is not guaranteed to match push order, and GitHub caps it at 100 waiting runs. Ordering is therefore not what keeps production safe. Right before each migration and before the deploy, `scripts/check-fresh.sh` refuses unless the commit is still the head of `main`, so an older run, a re-run or one that queued out of order stops instead of migrating or deploying over a newer release; that newer commit's own run does the work.
 
 ## Environments and credentials
 
