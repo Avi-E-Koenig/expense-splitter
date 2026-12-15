@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   axisMoney,
+  memberLabels,
   centerMoney,
   minorStep,
   moneyAxis,
@@ -140,6 +141,40 @@ describe('chart formatting', () => {
     // Clipped by a range: its real days.
     expect(periodLabel(b('0001-01-01', '0099-12-31'), 'century')).toBe(
       'Jan 1, 1\u2009–\u2009Dec 31, 99',
+    )
+  })
+
+  it('shortens member names to distinct labels', () => {
+    expect(memberLabels(['Alex Chen', 'Bo'])).toEqual(['Alex Chen', 'Bo'])
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegelsteinhausen',
+        'Maximiliana Wolfe',
+        'Maximiliana W',
+      ]),
+    ).toEqual(['Maximiliana… 1', 'Maximiliana… 2', 'Maximiliana W'])
+  })
+
+  it('never gives two members the same label', () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc
+            .tuple(
+              fc.constantFrom('Sam ', 'Samantha Rivera-', 'X'),
+              fc.string(),
+            )
+            .map(([a, b]) => a + b),
+          { maxLength: 12 },
+        ),
+        (names) => {
+          const labels = memberLabels(names)
+          expect(new Set(labels).size).toBe(labels.length)
+          for (const label of labels) {
+            expect([...label].length).toBeLessThanOrEqual(14)
+          }
+        },
+      ),
     )
   })
 

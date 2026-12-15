@@ -166,3 +166,27 @@ export function periodTick(bucket: TimeBucket, granularity: Granularity) {
 export function expenseCount(count: number): string {
   return `${count} ${count === 1 ? 'expense' : 'expenses'}`
 }
+
+/**
+ * Member names short enough for the bar chart's label column, and always
+ * distinct: names cut to the same prefix are numbered ("Maximiliana W… 1",
+ * "… 2"), so a PNG, which has no tooltips, still tells them apart. The
+ * full names go into the export's key.
+ */
+export function memberLabels(names: readonly string[], max = 14): string[] {
+  const cut = (name: string, room: number) => {
+    const chars = [...name]
+    return chars.length > room ? `${chars.slice(0, room - 1).join('')}…` : name
+  }
+  const labels = names.map((name) => cut(name, max))
+  const seen = new Map<string, number[]>()
+  labels.forEach((label, i) => seen.set(label, [...(seen.get(label) ?? []), i]))
+  for (const [, indexes] of seen) {
+    if (indexes.length < 2) continue
+    indexes.forEach((index, n) => {
+      const suffix = ` ${n + 1}`
+      labels[index] = `${cut(names[index], max - suffix.length)}${suffix}`
+    })
+  }
+  return labels
+}
