@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Harmless calls to the production API with the publishable key (#4): proves
+# production auth is configured as decided, and that CAPTCHA guards the
+# public entry points.
+#   settings: email + Google + anonymous sign-in on, public sign-up on,
+#             email confirmation required (no autoconfirm)
+#   anonymous sign-in without a CAPTCHA token  -> rejected (no user created)
+#   email sign-up without a CAPTCHA token      -> rejected (no user created)
+# Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+# (e.g. `set -a; . ~/.config/expense-splitter/.env; set +a` in a subshell).
+set -euo pipefail
+
+prod_ref="$(node -p 'require("./supabase/targets.json").production')"
+[[ "${NEXT_PUBLIC_SUPABASE_URL:?}" == "https://${prod_ref}.supabase.co" ]] ||
+  { echo "prod auth: FAIL: NEXT_PUBLIC_SUPABASE_URL is not production's API URL" >&2; exit 1; }
+[[ "${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?}" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]] ||
+  { echo "prod auth: FAIL: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY is not a publishable key" >&2; exit 1; }
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+api() { # <method> <path> [json body]: prints "<http status> <error_code>"
+  local status
+  status="$(curl -s --max-redirs 0 --max-time 30 -X "$1" \
+    -H "apikey: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}" -H 'Content-Type: application/json' \
+    ${3:+--data "$3"} -o "$tmp/body" -w '%{http_code}' "${NEXT_PUBLIC_SUPABASE_URL}$2")"
+  # Only the error code leaves the body: a success would hold a session.
+  printf '%s %s\n' "$status" "$(node -e '
+    try { const b = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+      process.stdout.write(String(b.error_code ?? b.code ?? "")) } catch {}' "$tmp/body")"
+}
+
+errors=()
+settings="$(curl -sf --max-redirs 0 --max-time 30 \
+  -H "apikey: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}" \
+  "${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings")" ||
+  { echo "prod auth: FAIL: settings endpoint unreachable" >&2; exit 1; }
+mapfile -t setting_errors < <(SETTINGS="$settings" node -e '
+  const s = JSON.parse(process.env.SETTINGS)
+  if (s.disable_signup !== false) console.log("public sign-up is off")
+  if (s.mailer_autoconfirm !== false) console.log("email confirmation is not required")
+  if (s.external?.email !== true) console.log("email sign-in is off")
+  if (s.external?.google !== true) console.log("Google OAuth is off")
+  if (s.external?.anonymous_users !== true) console.log("anonymous sign-in is off")
+')
+errors+=("${setting_errors[@]}")
+
+# A request without a captcha_token must fail with captcha_failed: anything
+# else (a 200 especially) means CAPTCHA is not guarding that entry point.
+read -r status code < <(api POST /auth/v1/signup '{}')
+[[ "$status" == 400 && "$code" == captcha_failed ]] ||
+  errors+=("anonymous sign-in without a token gave HTTP $status ${code:-no code}, expected 400 captcha_failed")
+read -r status code < <(api POST /auth/v1/signup '{"email":"captcha-probe@invalid.example","password":"not-used-0-Aa"}')
+[[ "$status" == 400 && "$code" == captcha_failed ]] ||
+  errors+=("email sign-up without a token gave HTTP $status ${code:-no code}, expected 400 captcha_failed")
+
+if ((${#errors[@]})); then
+  printf 'prod auth: FAIL: %s\n' "${errors[@]}" >&2
+  exit 1
+fi
+echo "prod auth: OK (email, Google, anonymous on; confirmation required; CAPTCHA rejects token-less anonymous sign-in and sign-up)"
