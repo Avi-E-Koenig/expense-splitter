@@ -25,7 +25,7 @@ import { EXCHANGE_RATE_API_BASE } from '../lib/fx/endpoint.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 export const SMTP_HOST = 'smtp.forwardemail.net'
-// One origin for the app and this check (lib/fx/endpoint.ts), not an env var.
+// One origin for the app and this check (lib/fx/endpoint.mjs), not an env var.
 export const CURRENCY_BASE = EXCHANGE_RATE_API_BASE
 const POOLER_HOST = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/
 
