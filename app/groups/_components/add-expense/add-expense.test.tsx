@@ -331,6 +331,20 @@ describe('add expense', () => {
     expect(screen.getByLabelText('Date')).toHaveValue('2026-12-17')
   })
 
+  it('a save in flight across midnight resets the next draft to the new day (#65)', async () => {
+    let resolve!: (v: SaveOutcome) => void
+    action.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await fill(user)
+    await user.click(save())
+    // Midnight passes while the save is in flight.
+    rerender(<Page context={{ ...ctx, today: '2026-12-16' }} />)
+    await act(async () => resolve(saved()))
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-16')
+    expect(screen.getByLabelText('Date')).toHaveAttribute('max', '2026-12-16')
+  })
+
   it('an unconfirmed save keeps its date overnight; Try again resends it', async () => {
     action.mockResolvedValueOnce({ status: 'unknown' })
     const user = userEvent.setup()
