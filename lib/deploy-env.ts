@@ -44,13 +44,31 @@ export function vercelEnvOf(env: Env): VercelEnv {
     : 'local'
 }
 
-/** Hosted project ref, 'local' for a local stack, null if unset/unknown. */
+/**
+ * Hosted project ref, 'local' for a local stack, null if unset or not a
+ * bare origin. A hosted URL must be https with no credentials, port, path,
+ * query or fragment; a local one may use http and a port.
+ */
 export function supabaseRefOf(env: Env): string | null {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL
-  if (!url || !URL.canParse(url)) return null
-  const { hostname } = new URL(url)
-  if (LOCAL_HOSTS.has(hostname)) return 'local'
-  return HOSTED_SUPABASE_HOST.exec(hostname)?.[1] ?? null
+  const raw = env.NEXT_PUBLIC_SUPABASE_URL
+  if (!raw || !URL.canParse(raw)) return null
+  const url = new URL(raw)
+  const bareOrigin =
+    !url.username &&
+    !url.password &&
+    url.pathname === '/' &&
+    !url.search &&
+    !url.hash &&
+    !raw.includes('?') &&
+    !raw.includes('#')
+  if (!bareOrigin) return null
+  if (LOCAL_HOSTS.has(url.hostname)) {
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? 'local'
+      : null
+  }
+  if (url.protocol !== 'https:' || url.port) return null
+  return HOSTED_SUPABASE_HOST.exec(url.hostname)?.[1] ?? null
 }
 
 /** Names (never values) of set variables that look like credentials. */

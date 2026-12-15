@@ -38,6 +38,25 @@ describe('supabaseRefOf', () => {
       supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: 'https://example.com' }),
     ).toBeNull()
   })
+
+  it.each([
+    'http://prodprodprodprodprod.supabase.co',
+    'https://user:pw@prodprodprodprodprod.supabase.co',
+    'https://prodprodprodprodprod.supabase.co:8443',
+    'https://prodprodprodprodprod.supabase.co/rest/v1',
+    'https://prodprodprodprodprod.supabase.co/?x=1',
+    'https://prodprodprodprodprod.supabase.co/#x',
+    'https://prodprodprodprodprod.supabase.co?',
+    'ftp://127.0.0.1',
+  ])('rejects %s: a hosted URL is a bare https origin', (url) => {
+    expect(supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: url })).toBeNull()
+  })
+
+  it('accepts a trailing slash', () => {
+    expect(supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: `${PROD_URL}/` })).toBe(
+      'prodprodprodprodprod',
+    )
+  })
 })
 
 describe('credentialNames', () => {
