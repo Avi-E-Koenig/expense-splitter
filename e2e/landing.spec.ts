@@ -22,8 +22,18 @@ test('Tab goes from the header to the first live hero link', async ({
   page,
 }) => {
   await page.goto('/')
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Dark theme' })).toBeFocused()
+  // The header's tab stops, in order (#17): skip link, brand, account,
+  // theme.
+  const header = [
+    page.getByRole('link', { name: 'Skip to content' }),
+    page.getByRole('banner').getByRole('link', { name: 'Expense Splitter' }),
+    page.getByRole('navigation', { name: 'Account' }).getByRole('link'),
+    page.getByRole('button', { name: 'Dark theme' }),
+  ]
+  for (const stop of header) {
+    await page.keyboard.press('Tab')
+    await expect(stop).toBeFocused()
+  }
   await page.keyboard.press('Tab')
   const first = GUEST_DEMO_LIVE
     ? 'Try as guest'
