@@ -1,6 +1,8 @@
 import fc from 'fast-check'
 import { SUPPORTED_CURRENCIES } from './currencies'
 import {
+  checkRange,
+  MAX_ABS_AGGREGATE_MINOR,
   MAX_ABS_AMOUNT_MINOR,
   amountToString,
   decimalToString,
@@ -110,11 +112,80 @@ describe('parseAmount / amountToString', () => {
 
 describe('parseMinor', () => {
   it('parses integer minor units sent as strings', () => {
-    expect(parseMinor('2450')).toBe(2450n)
-    expect(parseMinor('-1')).toBe(-1n)
-    expect(codeOf(() => parseMinor('24.50'))).toBe('TOO_MANY_DECIMALS')
-    expect(codeOf(() => parseMinor('1000000000000000'))).toBe(
+    expect(parseMinor('2450', 'transaction')).toBe(2450n)
+    expect(parseMinor('-1', 'transaction')).toBe(-1n)
+    expect(codeOf(() => parseMinor('24.50', 'transaction'))).toBe(
+      'TOO_MANY_DECIMALS',
+    )
+  })
+
+  it('applies the transaction limit to one transaction', () => {
+    expect(codeOf(() => parseMinor('1000000000000000', 'transaction'))).toBe(
       'AMOUNT_OUT_OF_RANGE',
+    )
+  })
+
+  it('parses balances above one transaction, up to the Postgres bigint max', () => {
+    // Above 2^53: Number would turn 9007199254740993 into ...992.
+    expect(parseMinor('9007199254740993', 'aggregate')).toBe(9007199254740993n)
+    expect(parseMinor('-9223372036854775807', 'aggregate')).toBe(
+      -MAX_ABS_AGGREGATE_MINOR,
+    )
+    expect(codeOf(() => parseMinor('9223372036854775808', 'aggregate'))).toBe(
+      'AMOUNT_OUT_OF_RANGE',
+    )
+  })
+})
+
+describe('the aggregate scope', () => {
+  it('lets parseAmount read a balance a transaction could not hold', () => {
+    expect(
+      parseAmount('-90071992547409.93', 'USD', {
+        allowNegative: true,
+        scope: 'aggregate',
+      }),
+    ).toBe(-9007199254740993n)
+    expect(codeOf(() => parseAmount('90071992547409.93', 'USD'))).toBe(
+      'AMOUNT_OUT_OF_RANGE',
+    )
+  })
+
+  it('never limits serialising: amountToString is lossless for any bigint', () => {
+    expect(amountToString(MAX_ABS_AGGREGATE_MINOR * 10n, 'USD')).toBe(
+      '922337203685477580.70',
+    )
+  })
+})
+
+describe('non-string input is rejected before parsing', () => {
+  // JSON can deliver numbers; RegExp.exec would coerce 123 to "123".
+  it.each([[123], [1.5], [null], [undefined], [{}], [['1']], [10n]])(
+    '%p',
+    (input) => {
+      expect(
+        codeOf(() => parseDecimal(input, { maxScale: 2, allowNegative: true })),
+      ).toBe('NOT_A_STRING')
+      expect(codeOf(() => parseAmount(input, 'USD'))).toBe('NOT_A_STRING')
+      expect(codeOf(() => parseMinor(input, 'aggregate'))).toBe('NOT_A_STRING')
+    },
+  )
+})
+
+describe('checkRange', () => {
+  // A scope arrives from code, not users, so a bad one is a programming
+  // error (RangeError), but it must never let an amount through unchecked.
+  it.each(['bogus', 'toString', '__proto__', ''])(
+    'rejects the unknown scope %j instead of passing the amount',
+    (scope) => {
+      expect(() => checkRange(1n, scope as never)).toThrow(RangeError)
+      expect(() => parseMinor('1', scope as never)).toThrow(RangeError)
+    },
+  )
+
+  it('still defaults to the transaction limit when no scope is given', () => {
+    expect(checkRange(MAX_ABS_AMOUNT_MINOR)).toBe(MAX_ABS_AMOUNT_MINOR)
+    expect(() => checkRange(MAX_ABS_AMOUNT_MINOR + 1n)).toThrow(
+      expect.objectContaining({ code: 'AMOUNT_OUT_OF_RANGE' }),
     )
   })
 })
