@@ -126,15 +126,17 @@ describe('FilterStatus', () => {
   it('shows the result but does not announce it on load', () => {
     render(<FilterStatus message="All 13 expenses, $1,000.00" />)
     expect(screen.getByText('All 13 expenses, $1,000.00')).toBeVisible()
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(
+      screen.getByRole('status', { name: 'Filter results' }),
+    ).toBeEmptyDOMElement()
   })
 
   it('announces a changed result', () => {
     const { rerender } = render(<FilterStatus message="All 13 expenses" />)
     rerender(<FilterStatus message="2 expenses, $50.00 · Gear" />)
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '2 expenses, $50.00 · Gear',
-    )
+    expect(
+      screen.getByRole('status', { name: 'Filter results' }),
+    ).toHaveTextContent('2 expenses, $50.00 · Gear')
   })
 })
 

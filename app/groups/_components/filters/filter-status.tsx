@@ -22,7 +22,12 @@ export function FilterStatus({ message }: { message: string }) {
   return (
     <>
       <p className="font-mono text-xs text-text-secondary">{message}</p>
-      <p role="status" aria-live="polite" className="sr-only">
+      <p
+        role="status"
+        aria-live="polite"
+        aria-label="Filter results"
+        className="sr-only"
+      >
         {announced}
       </p>
     </>

@@ -26,7 +26,7 @@ test("'Food & Drink in March paid by Alex' narrows the list and the breakdown, n
   const balance = page.getByRole('region', { name: 'Your balance' })
   const balanceBefore = await balance.textContent()
   await expect(activityRows(page)).toHaveCount(15) // 13 expenses + 2 settlements
-  await expect(page.getByRole('status')).toBeEmpty() // no announcement on load
+  await expect(page.getByRole('status', { name: 'Filter results' })).toBeEmpty() // no announcement on load
 
   await page.getByText('Filter expenses').click()
   const form = page.getByRole('form', { name: 'Filter expenses' })
@@ -46,14 +46,24 @@ test("'Food & Drink in March paid by Alex' narrows the list and the breakdown, n
   )
   await expect(activityRows(page)).toHaveCount(1)
   await expect(activityRows(page)).toContainText('Izakaya dinner in Dotonbori')
-  await expect(page.getByRole('status')).toContainText('1 expense, $')
-  await expect(page.getByRole('status')).toContainText(
+  await expect(
+    page.getByRole('status', { name: 'Filter results' }),
+  ).toContainText('1 expense, $')
+  await expect(
+    page.getByRole('status', { name: 'Filter results' }),
+  ).toContainText(
     'Food & Drink · Mar 1, 2024 – Mar 31, 2024 · paid by Alex Chen',
   )
   const breakdown = page.getByRole('list', { name: /Spending by category/ })
   await expect(breakdown.getByRole('listitem')).toHaveCount(1)
   await expect(breakdown).toContainText('Food & Drink')
   await expect(breakdown).toContainText('100%')
+  // The charts (#15) follow the same filters.
+  await expect(
+    page
+      .getByRole('region', { name: 'Spending' })
+      .getByRole('figure', { name: 'Spending over time' }),
+  ).toContainText('across 1 expense')
   // Balances are the whole group's, filtered or not.
   await expect(balance).toHaveText(balanceBefore!)
 
