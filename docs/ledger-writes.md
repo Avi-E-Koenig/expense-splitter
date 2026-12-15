@@ -40,6 +40,12 @@ The receipt is separate from the expense row on purpose. The row changes when th
 - Edits also carry the expense's `version` (an optimistic check, after the lock). A stale version is rejected, not merged.
 - Hash normalization: keep the documented canonical form for each operation, and bump `v` if the form changes.
 
+## Text trimming
+
+Every ledger write trims its text inputs with `public.trim_ws` before validation, hashing and storage: names, descriptions and notes. It strips exactly what JavaScript's `trim()` strips (tab, newlines, vertical tab, form feed, space, NBSP, the Unicode space separators, U+2028/2029, U+FEFF), so the database and the app's forms agree on what a text is. `btrim` strips plain spaces only, so a tab-only description passed and a tab-padded retry hashed as another request. #71 moved `save_expense` and `record_settlement` off it, and the post-migrate check refuses `btrim` in the write RPCs.
+
+That change kept the hash at `v: 1` on purpose. For input whose edge whitespace is plain spaces, which is everything the app sends since it trims first, `trim_ws` and `btrim` return the same string. The canonical request and its hash are unchanged, so every stored receipt keeps replaying across the deploy (a test recomputes the old `btrim` hash and compares it). Only input padded with other whitespace normalizes differently, and that is the bug the change fixes. Bumping `v` would have turned every retry in flight during the deploy into a conflict for no gain.
+
 ## Settlements: `record_settlement`
 
 `public.record_settlement(group, request_id, from_member, to_member, amount_minor, currency, occurred_on, note?)` follows every rule above, with `operation = 'record_settlement'`. It enforces the single settlement rule, the **net-position cap**: the payer's net must be negative, the recipient's positive, and the group amount must be ≤ min(|payer net|, recipient net).
