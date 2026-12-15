@@ -4,8 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TurnstileHandle } from './turnstile'
 
 // next/script loads nothing in jsdom: report the script as ready at once.
+let scriptError: (() => void) | undefined
 vi.mock('next/script', () => ({
-  default: ({ onReady }: { onReady?: () => void }) => {
+  default: ({
+    onReady,
+    onError,
+  }: {
+    onReady?: () => void
+    onError?: () => void
+  }) => {
+    scriptError = onError
     queueMicrotask(() => onReady?.())
     return null
   },
@@ -72,10 +80,43 @@ describe('Turnstile', () => {
     expect(onToken).toHaveBeenLastCalledWith(null)
   })
 
-  it('removes the widget on unmount', async () => {
-    const { unmount } = await mount()
+  it('removes the widget on unmount, clears the token and ignores late callbacks', async () => {
+    const { unmount, onToken } = await mount()
+    act(() => options.callback('tok'))
     unmount()
     expect(api.remove).toHaveBeenCalledWith('w1')
+    expect(onToken).toHaveBeenLastCalledWith(null)
+    onToken.mockClear()
+    options.callback('late')
+    options['expired-callback']()
+    expect(onToken).not.toHaveBeenCalled()
+  })
+
+  it('asks Turnstile to refresh expired tokens', async () => {
+    await mount()
+    expect(options['refresh-expired']).toBe('auto')
+  })
+
+  it('shows a visible error when the widget fails, cleared by a token', async () => {
+    const { getByText, queryByText } = await mount()
+    act(() => options['error-callback']())
+    expect(getByText(/couldn’t load/)).toBeVisible()
+    act(() => options.callback('tok'))
+    expect(queryByText(/couldn’t load/)).toBeNull()
+  })
+
+  it('shows a visible error when the script fails to load', async () => {
+    const { getByText } = await mount()
+    act(() => scriptError?.())
+    expect(getByText(/couldn’t load/)).toBeVisible()
+  })
+
+  it('shows a visible error when render throws', async () => {
+    api.render.mockImplementationOnce(() => {
+      throw new Error('bad sitekey')
+    })
+    const { getByText } = await mount()
+    expect(getByText(/couldn’t load/)).toBeVisible()
   })
 
   it('renders nothing without a site key', async () => {

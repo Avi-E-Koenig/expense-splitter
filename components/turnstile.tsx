@@ -19,6 +19,7 @@ type RenderOptions = {
   action?: string
   theme?: 'auto' | 'light' | 'dark'
   size?: 'normal' | 'flexible' | 'compact'
+  'refresh-expired'?: 'auto' | 'manual' | 'never'
   callback: (token: string) => void
   'expired-callback': () => void
   'error-callback': () => void
@@ -48,17 +49,23 @@ type Props = {
   ref?: Ref<TurnstileHandle>
 }
 
+type Status = 'loading' | 'ready' | 'error'
+
 /**
  * Cloudflare Turnstile CAPTCHA. Supabase Auth checks the token server-side
  * (CAPTCHA is on in production and locally): pass it as
  * `options: { captchaToken }` to signUp / signInAnonymously / etc.
+ *
+ * Callers: disable submit while a request is in flight and call reset() in
+ * `finally`, success or not.
  */
 export function Turnstile({ onToken, action, ref }: Props) {
   // Literal read: Next inlines NEXT_PUBLIC_* values at build time.
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const container = useRef<HTMLDivElement>(null)
   const widgetId = useRef<string | null>(null)
-  const [ready, setReady] = useState(false)
+  const [scriptReady, setScriptReady] = useState(false)
+  const [status, setStatus] = useState<Status>('loading')
   // Latest callback without re-rendering the widget when the parent's
   // function identity changes.
   const onTokenRef = useRef(onToken)
@@ -68,31 +75,58 @@ export function Turnstile({ onToken, action, ref }: Props) {
 
   useEffect(() => {
     const api = window.turnstile
-    if (!ready || !siteKey || !api || !container.current) return
-    const id = api.render(container.current, {
-      sitekey: siteKey,
-      action,
-      theme: 'auto',
-      size: 'flexible',
-      callback: (token) => onTokenRef.current(token),
-      'expired-callback': () => onTokenRef.current(null),
-      'timeout-callback': () => onTokenRef.current(null),
-      // Turnstile retries on its own; a handler stops it throwing.
-      'error-callback': () => onTokenRef.current(null),
-    })
+    if (!scriptReady || !siteKey || !api || !container.current) return
+    // Callbacks from a widget we already removed (unmount, new site key or
+    // action) must not report a token for the new one.
+    let active = true
+    const report = (token: string | null) => {
+      if (active) onTokenRef.current(token)
+    }
+    let id: string | undefined
+    try {
+      id = api.render(container.current, {
+        sitekey: siteKey,
+        action,
+        theme: 'auto',
+        size: 'flexible',
+        // Fetch a fresh token when one expires (~5 min), reporting null
+        // until it arrives.
+        'refresh-expired': 'auto',
+        callback: (token) => {
+          if (active) setStatus('ready')
+          report(token)
+        },
+        'expired-callback': () => report(null),
+        'timeout-callback': () => report(null),
+        // Turnstile retries on its own; a handler stops it throwing.
+        'error-callback': () => {
+          if (active) setStatus('error')
+          report(null)
+        },
+      })
+    } catch {
+      // A bad site key throws synchronously. Report it after this effect,
+      // like the widget's own callbacks, not as a render-time state change.
+      queueMicrotask(() => {
+        if (active) setStatus('error')
+      })
+    }
     widgetId.current = id ?? null
     return () => {
+      active = false
       if (id) api.remove(id)
       widgetId.current = null
+      // The widget's token dies with it.
+      onTokenRef.current(null)
     }
-  }, [ready, siteKey, action])
+  }, [scriptReady, siteKey, action])
 
   useImperativeHandle(
     ref,
     () => ({
       reset() {
-        if (widgetId.current) window.turnstile?.reset(widgetId.current)
         onTokenRef.current(null)
+        if (widgetId.current) window.turnstile?.reset(widgetId.current)
       },
     }),
     [],
@@ -105,9 +139,15 @@ export function Turnstile({ onToken, action, ref }: Props) {
       <Script
         src={SCRIPT}
         strategy="afterInteractive"
-        onReady={() => setReady(true)}
+        onReady={() => setScriptReady(true)}
+        onError={() => setStatus('error')}
       />
       <div ref={container} />
+      <p aria-live="polite" className="mt-2 text-sm text-error">
+        {status === 'error'
+          ? 'The human check couldn’t load. Check your connection, then reload the page.'
+          : ''}
+      </p>
     </>
   )
 }
