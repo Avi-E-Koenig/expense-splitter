@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { type APIResponse, type Page, expect, test } from '@playwright/test'
-import { needsStack, signedInAccount } from './support/auth'
+import { cookieJarClient, needsStack, signedInAccount } from './support/auth'
 import { seedRowsOf } from './support/db'
 import { identityOf, readyButton, submit } from './support/guest'
 
@@ -103,10 +103,21 @@ test('a double submit starts one demo, seeded once', async ({
   page,
   context,
 }) => {
+  // One anonymous sign-up from the browser, one handoff POST to the action.
+  const signUps: string[] = []
+  const handoffs: string[] = []
+  page.on('request', (r) => {
+    if (r.method() !== 'POST') return
+    if (/\/auth\/v1\/signup\b/.test(r.url())) signUps.push(r.url())
+    if (r.headers()['next-action'] && new URL(r.url()).pathname === '/guest')
+      handoffs.push(r.url())
+  })
   await page.goto('/guest')
   const button = await readyButton(page, 'Start the demo')
   await button.dblclick()
   await expect(page).toHaveURL(/\/groups\//)
+  expect(signUps).toHaveLength(1)
+  expect(handoffs).toHaveLength(1)
   const guest = await identityOf(context)
   expect(await seedRowsOf(guest!.id)).toEqual({ groups: 5, seeds: 1 })
 })
@@ -118,9 +129,17 @@ test('"Start a fresh demo" leaves the old guest behind', async ({
   await page.goto('/guest')
   const oldGroup = await submit(page, 'Start the demo')
   const old = await identityOf(context)
+  const oldCookies = (await context.cookies()).map(({ name, value }) => ({
+    name,
+    value,
+  }))
 
   await page.goto('/guest')
   const newGroup = await submit(page, 'Start a fresh demo')
+  // The old session was revoked, not just replaced in this browser.
+  const { client } = cookieJarClient(oldCookies)
+  const { error } = await client.auth.refreshSession()
+  expect(error).not.toBeNull()
   const fresh = await identityOf(context)
   expect(fresh).toMatchObject({ anonymous: true })
   expect(fresh!.id).not.toBe(old!.id)
