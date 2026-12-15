@@ -1,128 +1,159 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { seededGuest, signInAs } from './support/guest'
+import { dashboardGuests, signInAs, type Guest } from './support/guest'
 
-// #25: the read-only group dashboard, as a freshly seeded guest.
+// #25: the read-only group dashboard, as the seeded guests that
+// dashboard.setup.ts created (shared: nothing here writes).
 
-test.describe('group dashboard', () => {
-  test.beforeEach(needsStack)
+test.beforeEach(needsStack)
 
-  test('Trip to Japan: title, position first, activity', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const guest = await seededGuest()
-    await signInAs(context, baseURL, guest.cookies)
-    await page.goto(`/groups/${guest.groups.get('grp_japan_2024')}`)
+async function openGroup(
+  page: Page,
+  baseURL: string | undefined,
+  guest: Guest,
+  sample = 'grp_japan_2024',
+) {
+  await signInAs(page.context(), baseURL, guest)
+  await page.goto(`/groups/${guest.groups[sample]}`)
+}
 
-    await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
-    await expect(
-      page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
-    ).toBeVisible()
+test('Trip to Japan: title, position first, activity', async ({
+  page,
+  baseURL,
+}) => {
+  await openGroup(page, baseURL, dashboardGuests().owner)
 
-    const nav = page.getByRole('navigation', { name: 'Groups' })
-    await expect(
-      nav.getByRole('link', { name: /Trip to Japan/ }),
-    ).toHaveAttribute('aria-current', 'page')
-    // Newest group first.
-    await expect(nav.getByRole('link').first()).toContainText('Trip to Japan')
+  await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
 
-    const card = page.getByRole('region', { name: 'Your balance' })
-    await expect(card).toContainText('You are owed')
-    // preview.jpg says +$216.47; the exact figure is 1,123.04 paid -
-    // 756.58 share - 150.00 received = 216.46 (the mockup is a cent off).
-    await expect(card).toContainText('+$216.46')
-    await expect(card).toContainText('You paid$1,123.04')
-    await expect(card).toContainText('Your share$756.58')
+  const nav = page.getByRole('navigation', { name: 'Groups' })
+  await expect(
+    nav.getByRole('link', { name: /Trip to Japan/ }),
+  ).toHaveAttribute('aria-current', 'page')
+  // Newest group first.
+  await expect(nav.getByRole('link').first()).toContainText('Trip to Japan')
 
-    const rows = page
-      .getByRole('region', { name: 'Activity' })
-      .getByRole('listitem')
-    await expect(rows).toHaveCount(15)
-    // Newest first; a foreign expense shows original and converted.
-    await expect(rows.first()).toContainText('Convenience store runs')
-    await expect(rows.first()).toContainText('¥8,340')
-    await expect(rows.first()).toContainText('≈ $55.88')
-    // The JPY settlement, distinct from expenses.
-    await expect(rows.nth(1)).toContainText('Sam Rivera paid Taylor Kim')
-    await expect(rows.nth(1)).toContainText('Settlement')
-    await expect(rows.nth(1)).toContainText('¥8,500')
-  })
+  const card = page.getByRole('region', { name: 'Your balance' })
+  await expect(card).toContainText('You are owed')
+  // preview.jpg says +$216.47; the exact figure is 1,123.04 paid -
+  // 756.58 share - 150.00 received = 216.46 (the mockup is a cent off).
+  await expect(card).toContainText('+$216.46')
+  await expect(card).toContainText('You paid$1,123.04')
+  await expect(card).toContainText('Your share$756.58')
 
-  test('an expense opens with the keyboard to show its split', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const guest = await seededGuest()
-    await signInAs(context, baseURL, guest.cookies)
-    await page.goto(`/groups/${guest.groups.get('grp_japan_2024')}`)
+  // Closed rows' split lists are hidden, so these are the 15 rows.
+  const rows = page
+    .getByRole('region', { name: 'Activity' })
+    .getByRole('listitem')
+  await expect(rows).toHaveCount(15)
+  // Newest first; a foreign expense shows original and converted.
+  await expect(rows.first()).toContainText('Convenience store runs')
+  await expect(rows.first()).toContainText('¥8,340')
+  await expect(rows.first()).toContainText('≈ $55.88')
+  // The JPY settlement, distinct from expenses.
+  await expect(rows.nth(1)).toContainText('Sam Rivera paid Taylor Kim')
+  await expect(rows.nth(1)).toContainText('Settlement')
+  await expect(rows.nth(1)).toContainText('¥8,500')
+})
 
-    const castle = page.locator('summary', { hasText: 'Osaka Castle entry' })
-    await castle.focus()
-    await page.keyboard.press('Enter')
-    const details = page.locator('details', { has: castle })
-    await expect(details).toHaveAttribute('open', '')
-    await expect(details).toContainText('Not in this split: Taylor Kim')
-  })
+test('an expense opens and closes with the keyboard', async ({
+  page,
+  baseURL,
+}) => {
+  await openGroup(page, baseURL, dashboardGuests().owner)
 
-  test('$0 shares are shown, and other groups are a click away', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const guest = await seededGuest()
-    await signInAs(context, baseURL, guest.cookies)
-    await page.goto(`/groups/${guest.groups.get('grp_japan_2024')}`)
-    await page.setViewportSize({ width: 1440, height: 900 })
+  const castle = page.locator('summary', { hasText: 'Osaka Castle entry' })
+  const details = page.locator('details', { has: castle })
+  // Streamed content arrives in a hidden container and is revealed a
+  // moment later; focus() on it before then does nothing.
+  await expect(castle).toBeVisible()
+  await castle.focus()
+  await expect(castle).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(details).toHaveAttribute('open', '')
+  await expect(details).toContainText('Not in this split: Taylor Kim')
+  await page.keyboard.press('Space')
+  await expect(details).not.toHaveAttribute('open')
+  await expect(castle).toBeFocused()
+})
 
-    await page
+test('$0 shares are shown', async ({ page, baseURL }) => {
+  await openGroup(page, baseURL, dashboardGuests().owner, 'grp_camping')
+  const gas = page.locator('details', { hasText: 'Gas for the drive' })
+  await gas.locator('summary').click()
+  await expect(gas).toContainText(/Jake Foster \(you\)\s*\$0\.00/)
+})
+
+test('switching groups by keyboard keeps focus on the chosen link', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openGroup(page, baseURL, dashboardGuests().owner)
+
+  const nav = page.getByRole('navigation', { name: 'Groups' })
+  const camping = nav.getByRole('link', { name: /Camping Weekend/ })
+  await camping.focus()
+  await expect(camping).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveTitle('Camping Weekend · Expense Splitter')
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Camping Weekend' }),
+  ).toBeVisible()
+  await expect(camping).toHaveAttribute('aria-current', 'page')
+  await expect(
+    nav.getByRole('link', { name: /Trip to Japan/ }),
+  ).not.toHaveAttribute('aria-current')
+  await expect(camping).toBeFocused()
+})
+
+test('the group list folds behind a button on mobile', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await openGroup(page, baseURL, dashboardGuests().owner)
+
+  const toggle = page.getByRole('button', { name: /Groups:\s*Trip to Japan/ })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('link', { name: /Apartment 4B/ })).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('link', { name: /Apartment 4B/ }).click()
+  await expect(page).toHaveTitle('Apartment 4B · Expense Splitter')
+  // Choosing a group closes the list again.
+  await expect(
+    page.getByRole('button', { name: /Groups:\s*Apartment 4B/ }),
+  ).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('an upper-case group id opens the same group', async ({
+  page,
+  baseURL,
+}) => {
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  await page.goto(`/groups/${owner.groups.grp_japan_2024.toUpperCase()}`)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
+  await expect(
+    page
       .getByRole('navigation', { name: 'Groups' })
-      .getByRole('link', { name: /Camping Weekend/ })
-      .click()
-    await expect(page).toHaveTitle('Camping Weekend · Expense Splitter')
-    await expect(
-      page
-        .getByRole('navigation', { name: 'Groups' })
-        .getByRole('link', { name: /Camping Weekend/ }),
-    ).toHaveAttribute('aria-current', 'page')
+      .getByRole('link', { name: /Trip to Japan/ }),
+  ).toHaveAttribute('aria-current', 'page')
+})
 
-    const gas = page.locator('details', { hasText: 'Gas for the drive' })
-    await gas.locator('summary').click()
-    await expect(gas).toContainText(/Jake Foster \(you\)\s*\$0\.00/)
-  })
-
-  test('the group list folds behind a button on mobile', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const guest = await seededGuest()
-    await signInAs(context, baseURL, guest.cookies)
-    await page.setViewportSize({ width: 375, height: 800 })
-    await page.goto(`/groups/${guest.groups.get('grp_japan_2024')}`)
-
-    const toggle = page.getByRole('button', { name: /Groups: Trip to Japan/ })
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByRole('link', { name: /Apartment 4B/ })).toBeHidden()
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByRole('link', { name: /Apartment 4B/ })).toBeVisible()
-  })
-
-  test("another user's group is a 404", async ({ page, context, baseURL }) => {
-    const owner = await seededGuest()
-    const stranger = await seededGuest()
-    await signInAs(context, baseURL, stranger.cookies)
-    await page.goto(`/groups/${owner.groups.get('grp_japan_2024')}`)
-    // The not-found page, streamed: the status is already 200 by the time
-    // the Suspense boundary decides (as for #7's placeholder). noindex.
-    await expect(
-      page.getByText(/could not be found|404/i).first(),
-    ).toBeVisible()
-    await expect(
-      page.getByRole('heading', { name: 'Trip to Japan' }),
-    ).toHaveCount(0)
-  })
+test("another user's group is not found", async ({ page, baseURL }) => {
+  const { owner, stranger } = dashboardGuests()
+  await signInAs(page.context(), baseURL, stranger)
+  await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
+  // The not-found page, streamed: the status is already 200 by the time
+  // the Suspense boundary decides (as for #7's placeholder). noindex.
+  await expect(page.getByText(/could not be found|404/i).first()).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Trip to Japan' }),
+  ).toHaveCount(0)
 })
