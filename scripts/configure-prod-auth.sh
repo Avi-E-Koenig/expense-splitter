@@ -127,31 +127,43 @@ status="$(node -e "process.stdout.write(JSON.stringify($build))" |
 # as HIDDEN or HASHED, not as a failure, and the
 # functional tests (email delivery, OAuth round-trip, CAPTCHA rejection)
 # prove it instead.
-mgmt GET | EXPECT="$expect" SECRETS="$secrets" node -e '
+body="$(mktemp)"
+trap 'rm -f "$body"' EXIT
+status="$(mgmt GET -o "$body" -w '%{http_code}')"
+[[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied: re-run to verify"
+EXPECT="$expect" SECRETS="$secrets" node -e '
   const { createHash } = require("node:crypto")
-  let s = ""
-  process.stdin.on("data", (c) => (s += c)).on("end", () => {
-    const d = JSON.parse(s)
-    let bad = 0
-    for (const [k, v] of Object.entries(JSON.parse(process.env.EXPECT))) {
-      const ok = String(d[k]) === String(v) // smtp_port may come back as a number
-      if (!ok) bad++
-      console.log(`  ${ok ? "OK  " : "DIFF"} ${k} = ${JSON.stringify(d[k])}`)
-    }
-    for (const pair of process.env.SECRETS.split(" ")) {
-      const [k, local] = pair.split(":")
-      const got = d[k]
-      const mine = process.env[local]
-      let state
-      if (got == null || got === "") state = "HIDDEN  (not returned by the API; checked by the functional test)"
-      else if (got === mine) state = "OK      (matches the env file)"
-      else if (got === createHash("sha256").update(mine).digest("hex")) state = "OK      (SHA-256 digest matches the env file)"
-      // Production returns a 64-hex digest that is not a plain SHA-256 of the
-      // value (likely salted): it proves something is stored, not what.
-      else if (/^[0-9a-f]{64}$/.test(got)) state = "HASHED  (stored as an opaque digest; checked by the functional test)"
-      else { bad++; state = "DIFF    (returned, but neither the value nor its digest matches)" }
-      console.log(`  ${k} ${state}`)
-    }
-    if (bad) { console.error(`configure-prod-auth: ${bad} setting(s) did not persist`); process.exit(1) }
-    console.log("Batch applied and verified.")
-  })'
+  // Values are printed only for these non-secret fields.
+  const PLAIN = new Set(["site_url", "uri_allow_list", "smtp_host", "smtp_port", "smtp_admin_email",
+    "smtp_sender_name", "external_google_enabled", "security_captcha_enabled",
+    "security_captcha_provider", "external_anonymous_users_enabled", "security_manual_linking_enabled"])
+  let d
+  try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
+  if (!d || typeof d !== "object") {
+    console.error("configure-prod-auth: GET returned a malformed response (hidden)")
+    process.exit(1)
+  }
+  let bad = 0
+  for (const [k, v] of Object.entries(JSON.parse(process.env.EXPECT))) {
+    const ok = String(d[k]) === String(v) // smtp_port may come back as a number
+    if (!ok) bad++
+    const shown = PLAIN.has(k) ? JSON.stringify(d[k]) : "(hidden)"
+    console.log(`  ${ok ? "OK  " : "DIFF"} ${k} = ${shown}`)
+  }
+  for (const pair of process.env.SECRETS.split(" ")) {
+    const [k, local] = pair.split(":")
+    const got = d[k]
+    const mine = process.env[local]
+    let state
+    if (got == null || got === "") state = "HIDDEN  (not returned by the API; checked by the functional test)"
+    else if (got === mine) state = "OK      (matches the env file)"
+    else if (got === createHash("sha256").update(mine).digest("hex")) state = "OK      (SHA-256 digest matches the env file)"
+    // Production returns a 64-hex digest that is not a plain SHA-256 of the
+    // value (likely salted): it proves something is stored, not what.
+    else if (/^[0-9a-f]{64}$/.test(got)) state = "HASHED  (stored as an opaque digest; checked by the functional test)"
+    else { bad++; state = "DIFF    (returned, but neither the value nor its digest matches)" }
+    console.log(`  ${k} ${state}`)
+  }
+  if (bad) { console.error(`configure-prod-auth: ${bad} setting(s) did not persist`); process.exit(1) }
+  console.log("Batch applied and verified.")
+' "$body"
