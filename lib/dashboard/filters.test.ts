@@ -351,6 +351,43 @@ describe('canonicalSearch', () => {
       }),
     ).toBe('?from=2024-03-01&to=2024-03-31')
   })
+  it('keeps the settle sheet and its pair (settleFrom/settleTo, #9)', () => {
+    const settle = `add=settlement&settleFrom=${SAM}&settleTo=${ALEX}`
+    const march = {
+      ...DEFAULT_FILTERS,
+      category: 'Food & Drink',
+      from: '2024-03-01',
+      to: '2024-03-31',
+    }
+    // Canonical filters plus the sheet: no redirect.
+    expect(
+      canonicalSearch(
+        `?category=Food+%26+Drink&from=2024-03-01&to=2024-03-31&${settle}`,
+        march,
+      ),
+    ).toBeNull()
+    // Reordered or empty filters: the redirect keeps the sheet and pair.
+    const redirect = canonicalSearch(
+      `?${settle}&to=2024-03-31&from=2024-03-01&category=Food+%26+Drink&role=any`,
+      march,
+    )
+    expect(redirect).not.toBeNull()
+    const params = new URLSearchParams(redirect!)
+    expect(params.get('add')).toBe('settlement')
+    expect(params.get('settleFrom')).toBe(SAM)
+    expect(params.get('settleTo')).toBe(ALEX)
+    expect(params.get('from')).toBe('2024-03-01')
+    expect(params.get('to')).toBe('2024-03-31')
+    expect(params.get('category')).toBe('Food & Drink')
+    expect(params.has('role')).toBe(false)
+    // A filter chip's link keeps them too.
+    expect(
+      new URLSearchParams(
+        withFilters(`?from=2024-03-01&${settle}`, DEFAULT_FILTERS),
+      ).get('settleFrom'),
+    ).toBe(SAM)
+  })
+
   it('keeps other params, such as the open add-expense sheet', () => {
     expect(canonicalSearch('?add=expense', DEFAULT_FILTERS)).toBeNull()
     expect(

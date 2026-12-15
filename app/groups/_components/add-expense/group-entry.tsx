@@ -12,6 +12,29 @@ export function localToday(now = new Date()): string {
 }
 
 /**
+ * The user's date ("today"), starting from the server's so the first
+ * client render matches it, then the browser's after mount. Checked again
+ * whenever `reopen` changes (a form opening) and whenever the tab comes
+ * back into view.
+ */
+export function useLocalToday(serverToday: string, reopen: unknown): string {
+  const [today, setToday] = useState(serverToday)
+  useEffect(() => {
+    // On mount and on every reopen. Same string: React skips the render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the browser's date, unknown during the server render
+    setToday(localToday())
+  }, [reopen])
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') setToday(localToday())
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [])
+  return today
+}
+
+/**
  * The add-expense provider for a group page, fed by the server.
  *
  * "Today" is the user's date, which the server can't know (no time zone
@@ -35,20 +58,8 @@ export function GroupExpenseEntry({
   ledgerRevision: string
   children: ReactNode
 }) {
-  const [today, setToday] = useState(ctx.today)
   const isOpen = useSearchParams().get(ADD_PARAM) === ADD_VALUE
-  useEffect(() => {
-    // On mount and on every open. Same string: React skips the render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the browser's date, unknown during the server render
-    setToday(localToday())
-  }, [isOpen])
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === 'visible') setToday(localToday())
-    }
-    document.addEventListener('visibilitychange', refresh)
-    return () => document.removeEventListener('visibilitychange', refresh)
-  }, [])
+  const today = useLocalToday(ctx.today, isOpen)
   const withToday = useMemo(() => ({ ...ctx, today }), [ctx, today])
   return (
     <ExpenseEntryProvider

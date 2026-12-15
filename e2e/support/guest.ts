@@ -23,6 +23,8 @@ export interface DashboardGuests {
   writers: Guest[]
   /** Guests the edit/delete specs (#11) change: one per test. */
   editors: Guest[]
+  /** The same for the settle spec (#9): one per test. */
+  settlers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

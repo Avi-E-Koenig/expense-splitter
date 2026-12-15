@@ -5,6 +5,8 @@ import { ExpenseEntryProvider } from './entry-provider'
 import { PendingExpenses, SaveNotice } from './entry-status'
 import { AddExpenseButton, ExpenseSheet } from './expense-sheet'
 import { GroupExpenseEntry, localToday } from './group-entry'
+import { SettleProvider } from '../settle/settle-provider'
+import { SettleSheet } from '../settle/settle-sheet'
 
 const nav = vi.hoisted(() => ({
   search: 'add=expense',
@@ -24,6 +26,9 @@ vi.mock('next/navigation', () => ({
 const action = vi.hoisted(() =>
   vi.fn<(...a: unknown[]) => Promise<SaveOutcome>>(),
 )
+vi.mock('@/app/groups/[id]/settle-actions', () => ({
+  recordSettlementAction: vi.fn(),
+}))
 vi.mock('@/app/groups/[id]/expense-actions', () => ({
   saveExpenseAction: (...a: unknown[]) => action(...a),
 }))
@@ -376,6 +381,45 @@ describe('add expense', () => {
       </ExpenseEntryProvider>,
     )
     expect(document.getElementById('m')).toHaveAttribute('inert')
+  })
+
+  it('the covered mobile Add button is inert under the settle sheet too, and only while a sheet is open', () => {
+    const settleCtx = {
+      userId: ctx.userId,
+      groupId: ctx.groupId,
+      currency: ctx.currency,
+      meId: ALEX,
+      today: ctx.today,
+      members: ctx.members.map((m, i) => ({
+        id: m.id,
+        name: m.name,
+        order: m.order,
+        removed: false,
+        net: [-100n, 100n, 0n][i],
+      })),
+    }
+    const page = () => (
+      <SettleProvider
+        ctx={settleCtx}
+        knownSettlementIds={[]}
+        ledgerRevision="0"
+      >
+        <ExpenseEntryProvider ctx={ctx} knownExpenseIds={[]} ledgerRevision="0">
+          <AddExpenseButton id="m" inertWhileOpen />
+          <ExpenseSheet />
+          <SettleSheet />
+        </ExpenseEntryProvider>
+      </SettleProvider>
+    )
+    nav.search = 'add=settlement'
+    const { rerender } = render(page())
+    expect(
+      screen.getByRole('region', { name: 'Record a payment' }),
+    ).toBeVisible()
+    expect(document.getElementById('m')).toHaveAttribute('inert')
+    nav.search = ''
+    rerender(page())
+    expect(document.getElementById('m')).not.toHaveAttribute('inert')
   })
 
   it('localToday is the local calendar date', () => {
