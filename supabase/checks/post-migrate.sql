@@ -439,6 +439,28 @@ begin
 end
 $$;
 
+-- #71: the ledger writes trim text with trim_ws (JS trim's whitespace),
+-- never btrim (plain spaces only), so a whitespace-only text can't pass.
+do $$
+declare
+  bad text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+    from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'record_settlement', 'create_group',
+                       'update_group', 'add_member', 'rename_member')
+     and pg_catalog.pg_get_functiondef(p.oid) like '%btrim(%';
+  if bad is not null then
+    raise exception 'text trim: btrim is back in %', bad;
+  end if;
+  if public.trim_ws(E'\t\u00a0x\u3000\ufeff\n') is distinct from 'x' then
+    raise exception 'text trim: trim_ws no longer strips JS trim''s whitespace';
+  end if;
+  raise notice 'text trim: ledger writes use trim_ws OK';
+end
+$$;
+
 -- #7 behavioural smoke, as a real API caller would run it: role
 -- authenticated with a JWT for a user who exists nowhere. They must not be
 -- a member of an existing group, and every RLS'd table and the balance
