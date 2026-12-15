@@ -326,6 +326,25 @@ describe('add expense', () => {
     expect(screen.getByLabelText('Date')).toHaveValue('2026-12-17')
   })
 
+  it('an unconfirmed save keeps its date overnight; Try again resends it', async () => {
+    action.mockResolvedValueOnce({ status: 'unknown' })
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await fill(user)
+    await user.click(save())
+    await screen.findByText(/couldn't confirm the save/)
+    const [, first] = action.mock.calls[0] as [
+      string,
+      { p_occurred_on: string },
+    ]
+    // Midnight passes with the page still open (no remount).
+    rerender(<Page context={{ ...ctx, today: '2026-12-16' }} />)
+    expect(screen.getByLabelText('Date')).toHaveValue(first.p_occurred_on)
+    action.mockResolvedValueOnce(saved())
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(action.mock.calls[1]![1]).toEqual(first)
+  })
+
   it('the date is checked again on open and when the tab returns', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {

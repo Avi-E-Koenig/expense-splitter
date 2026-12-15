@@ -465,6 +465,10 @@ function EntryState({
       })
       setUnconfirmed(args)
       edited.current = false
+      // The draft now mirrors a stored request: its date is that request's
+      // and must not drift (an untouched Try again resends it as stored).
+      // Only a fresh draft after a save defaults it again.
+      dateDefaulted.current = false
       setPending((rows) => [
         ...rows.filter((r) => r.requestId !== args.p_request_id),
         { requestId: args.p_request_id, args, state: 'saving' },
@@ -606,3 +610,4 @@ function EntryState({
     </EntryContextReact.Provider>
   )
 }
+
