@@ -36,6 +36,9 @@ declare global {
   }
 }
 
+// Cloudflare's minimum width for size: 'flexible'.
+const FLEXIBLE_MIN_WIDTH = 300
+
 export type TurnstileHandle = {
   /** Get a new challenge: a token is single-use, so call after each submit. */
   reset: () => void
@@ -88,7 +91,13 @@ export function Turnstile({ onToken, action, ref }: Props) {
         sitekey: siteKey,
         action,
         theme: 'auto',
-        size: 'flexible',
+        // Flexible fills the column but is at least 300px wide: on a narrow
+        // screen (320px, or large text) that scrolls the page sideways, so
+        // there the 150px compact widget instead (WCAG 1.4.10).
+        size:
+          container.current.clientWidth < FLEXIBLE_MIN_WIDTH
+            ? 'compact'
+            : 'flexible',
         // Fetch a fresh token when one expires (~5 min), reporting null
         // until it arrives.
         'refresh-expired': 'auto',

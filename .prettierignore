@@ -8,4 +8,7 @@ next-env.d.ts
 package-lock.json
 supabase/.temp/
 supabase/config.jsonc
+
+# Sent verbatim as Go templates: wrapping can split a {{ action }}
+supabase/templates/
 e2e/.output/
