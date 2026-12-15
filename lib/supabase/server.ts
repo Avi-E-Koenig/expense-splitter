@@ -1,9 +1,7 @@
-import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import type { NextRequest } from 'next/server'
-import { supabasePublicConfig } from '@/lib/deploy-env'
-import { serverCookieOptions } from './cookie-options'
 import { sessionCookies } from './cookies'
+import { createSessionClient } from './session-client'
 
 // All three act as the signed-in user (publishable key, RLS applies).
 // Create one per request: each reads that request's cookies.
@@ -14,14 +12,10 @@ import { sessionCookies } from './cookies'
  * page renders.
  */
 export async function createReadOnlyClient() {
-  const { url, key } = supabasePublicConfig(process.env)
   const cookieStore = await cookies()
-  return createServerClient(url, key, {
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: {
-      getAll: () => cookieStore.getAll(),
-      setAll: () => {},
-    },
+  return createSessionClient({
+    getAll: () => cookieStore.getAll(),
+    setAll: () => {},
   })
 }
 
@@ -32,17 +26,13 @@ export async function createReadOnlyClient() {
  * don't store.
  */
 export async function createActionClient() {
-  const { url, key } = supabasePublicConfig(process.env)
   const cookieStore = await cookies()
-  return createServerClient(url, key, {
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: {
-      getAll: () => cookieStore.getAll(),
-      setAll(toSet) {
-        for (const { name, value, options } of toSet) {
-          cookieStore.set(name, value, options)
-        }
-      },
+  return createSessionClient({
+    getAll: () => cookieStore.getAll(),
+    setAll(toSet) {
+      for (const { name, value, options } of toSet) {
+        cookieStore.set(name, value, options)
+      }
     },
   })
 }
@@ -52,11 +42,7 @@ export async function createActionClient() {
  * and cache headers are queued and copied onto it with apply().
  */
 export function createRouteClient(request: NextRequest) {
-  const { url, key } = supabasePublicConfig(process.env)
   const session = sessionCookies(request)
-  const supabase = createServerClient(url, key, {
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: session.methods,
-  })
+  const supabase = createSessionClient(session.methods)
   return { supabase, apply: session.apply }
 }

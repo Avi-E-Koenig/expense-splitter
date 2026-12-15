@@ -1,6 +1,4 @@
-import { createServerClient } from '@supabase/ssr'
 import { type NextRequest, NextResponse } from 'next/server'
-import { supabasePublicConfig } from '@/lib/deploy-env'
 import {
   PROTECTED_PREFIXES,
   isProtected,
@@ -8,8 +6,8 @@ import {
   siteOrigin,
 } from '@/lib/auth/redirect'
 import { isRetryable } from '@/lib/auth/forms'
-import { serverCookieOptions } from './cookie-options'
 import { sessionCookies } from './cookies'
+import { createSessionClient } from './session-client'
 
 // A protected page while Auth can't be asked: a short, uncached 503.
 const tryAgain = () =>
@@ -52,12 +50,8 @@ export async function updateSession(
     return needsUser ? toSignIn() : NextResponse.next({ request })
   }
 
-  const { url, key } = supabasePublicConfig(process.env)
   const cookies = sessionCookies(request)
-  const supabase = createServerClient(url, key, {
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: cookies.methods,
-  })
+  const supabase = createSessionClient(cookies.methods)
 
   // getClaims() verifies the JWT (and refreshes it when expired);
   // getSession() would trust the cookie as-is. Nothing may run between
