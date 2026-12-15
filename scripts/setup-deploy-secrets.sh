@@ -28,7 +28,6 @@ repo="Avi-E-Koenig/expense-splitter"
 # from .vercel/project.json: the link must match them, or nothing is written.
 expected_org_id="team_jLU51oQrkWIYupaKYnQ9Td58"
 expected_project_id="prj_AhwHFElwQx3AH2KKF99OHKw8dj39"
-vercel=(npx --yes vercel@69.2.0)
 fail() { echo "setup: $*" >&2; exit 1; }
 
 [[ "$target" =~ ^(staging|production)$ ]] || fail "unknown target: $target"
@@ -114,6 +113,15 @@ case "$target" in
     check_turnstile_site_key NEXT_PUBLIC_TURNSTILE_SITE_KEY
     ;;
 esac
+# The same locked Vercel CLI the release uses (tools/vercel-cli), installed
+# into a temporary directory with install scripts off.
+cli_dir="$(mktemp -d)"
+trap 'rm -rf "$cli_dir"' EXIT
+cp tools/vercel-cli/package.json tools/vercel-cli/package-lock.json "$cli_dir/"
+npm ci --prefix "$cli_dir" --ignore-scripts --no-audit --no-fund --silent >/dev/null ||
+  fail "could not install the locked Vercel CLI"
+vercel=("$cli_dir/node_modules/.bin/vercel")
+
 echo "Preflight OK: every entry for $target is present, single and valid."
 
 echo "Target: $target  (repo $repo, Vercel project $project_id, Supabase $supabase_ref)"
