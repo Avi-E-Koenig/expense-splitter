@@ -8,6 +8,7 @@ import {
   splitArgsShape,
   splitInputFromSnapshot,
   splitRefusal,
+  splitTypesOf,
   splitWeights,
   type SplitRow,
 } from './split-contract'
@@ -102,6 +103,29 @@ describe('splitWeights: the server checks, in the server order', () => {
           amounts.forEach((a, i) => expect(out.get(id(i + 1))).toBe(a))
         },
       ),
+    )
+  })
+})
+
+describe('splitTypesOf: the gate', () => {
+  it('reads capabilities.split_types; absent or odd means equal only', () => {
+    expect(
+      splitTypesOf({
+        capabilities: {
+          ledger_edit: true,
+          split_types: ['shares', 'equal', 'exact', 'percentage', 'thirds'],
+        },
+      }),
+    ).toEqual(['equal', 'exact', 'percentage', 'shares'])
+    expect(splitTypesOf({})).toEqual(['equal'])
+    expect(splitTypesOf({ capabilities: { ledger_edit: true } })).toEqual([
+      'equal',
+    ])
+    expect(splitTypesOf({ capabilities: { split_types: 'all' } })).toEqual([
+      'equal',
+    ])
+    expect(splitTypesOf({ capabilities: { split_types: ['shares'] } })).toEqual(
+      ['equal'],
     )
   })
 })

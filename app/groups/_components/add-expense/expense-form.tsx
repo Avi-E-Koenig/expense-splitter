@@ -4,6 +4,7 @@ import { useEffect, useId, useRef } from 'react'
 import { formatMoney } from '@/lib/money/format'
 import type { DraftField } from '@/lib/expenses/types'
 import { useEntry } from './entry-provider'
+import { METHOD_LABEL, SplitMethod } from './split-method'
 
 const input =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
@@ -126,7 +127,9 @@ export function ExpenseForm() {
           </ul>
         ) : (
           <p className="text-text-secondary">
-            Enter an amount to see each share.
+            {draft.splitType !== 'equal' && e.preview === null && draft.amount
+              ? 'Each share shows once the split adds up.'
+              : 'Enter an amount to see each share.'}
           </p>
         )}
       </section>
@@ -139,7 +142,8 @@ export function ExpenseForm() {
         className="rounded-md border border-border-subtle"
       >
         <summary className="flex min-h-11 cursor-pointer items-center px-3 font-semibold">
-          Details: {name(draft.payerId)} paid, split equally, {selected} of{' '}
+          Details: {name(draft.payerId)} paid,{' '}
+          {METHOD_LABEL[draft.splitType].toLowerCase()}, {selected} of{' '}
           {active.length}
         </summary>
         <div className="flex flex-col gap-4 p-3">
@@ -177,7 +181,9 @@ export function ExpenseForm() {
               .join(' ')}
           >
             <legend className="text-sm font-semibold">
-              Split equally between
+              {draft.splitType === 'equal'
+                ? 'Split equally between'
+                : 'Split between'}
             </legend>
             <p
               id={`${fid('participantIds')}-count`}
@@ -213,6 +219,9 @@ export function ExpenseForm() {
               text={errors.participantIds}
             />
           </fieldset>
+
+          <SplitMethod errorId={`${fid('split')}-error`} />
+          <FieldError id={`${fid('split')}-error`} text={errors.split} />
 
           <div className="flex flex-col gap-1.5">
             <label

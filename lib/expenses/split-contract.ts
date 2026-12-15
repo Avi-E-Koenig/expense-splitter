@@ -40,6 +40,22 @@ export interface SplitArgs {
   p_split_values?: string[]
 }
 
+/**
+ * The split types save_expense takes, from the snapshot's root
+ * `capabilities.split_types`. Absent (an RPC from before #10), or anything
+ * unreadable, means equal only: the form then offers exactly what it did.
+ */
+export function splitTypesOf(snapshot: Record<string, unknown>): SplitType[] {
+  const caps = snapshot.capabilities
+  const listed =
+    caps && typeof caps === 'object'
+      ? (caps as Record<string, unknown>).split_types
+      : undefined
+  if (!Array.isArray(listed)) return ['equal']
+  const known = SPLIT_TYPES.filter((t) => listed.includes(t))
+  return known.includes('equal') ? known : ['equal']
+}
+
 /** One participant's input, in p_participant_ids order. */
 export interface SplitRow {
   id: string

@@ -307,6 +307,7 @@ function entryContext(
       active: !m.removed,
     })),
     categories: dashboard.categories,
+    splitTypes: dashboard.splitTypes,
   }
 }
 

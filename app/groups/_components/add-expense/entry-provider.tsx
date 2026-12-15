@@ -20,7 +20,9 @@ import {
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
-import { equalPreview, previewDifferences } from '@/lib/expenses/preview'
+import { draftPreview, previewDifferences } from '@/lib/expenses/preview'
+import { splitDefaults } from '@/lib/expenses/split-draft'
+import type { SplitType } from '@/lib/expenses/split-contract'
 import {
   clearUnconfirmed,
   readLastCategory,
@@ -76,6 +78,7 @@ interface EntryApi {
   close: () => void
   draft: Draft
   setField: <K extends keyof Draft>(field: K, value: Draft[K]) => void
+  setSplitType: (type: SplitType) => void
   errors: FieldErrors
   /** A message about the whole save (not one field). */
   formMessage: string | null
@@ -95,7 +98,7 @@ interface EntryApi {
   setDetailsOpen: (open: boolean) => void
   /** The field to focus next (set after a failed submit). */
   focusRequest: { field: DraftField; seq: number } | null
-  preview: ReturnType<typeof equalPreview>
+  preview: ReturnType<typeof draftPreview>
   pending: PendingRow[]
   notice: Notice | null
   dismissNotice: () => void
@@ -341,11 +344,29 @@ function EntryState({
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
-      setErrors((e) =>
-        e[field as DraftField] ? { ...e, [field]: undefined } : e,
-      )
+      const key: DraftField =
+        field === 'splitType' || field === 'splitInputs'
+          ? 'split'
+          : (field as DraftField)
+      setErrors((e) => (e[key] ? { ...e, [key]: undefined } : e))
     },
     [],
+  )
+
+  /** A new split method starts from a valid split (one share each…). */
+  const setSplitType = useCallback(
+    (type: SplitType) => {
+      if (inFlight.current) return
+      edited.current = true
+      setDraft((d) => ({
+        ...d,
+        splitType: type,
+        splitInputs: splitDefaults(type, d, ctx),
+      }))
+      setConfirmingNew(false)
+      setErrors((e) => (e.split ? { ...e, split: undefined } : e))
+    },
+    [ctx],
   )
 
   const focusField = useCallback((field: DraftField) => {
@@ -358,7 +379,7 @@ function EntryState({
     (
       args: SaveExpenseArgs,
       outcome: SaveOutcome,
-      previewed: ReturnType<typeof equalPreview>,
+      previewed: ReturnType<typeof draftPreview>,
       retry: boolean,
     ) => {
       if (outcome.status === 'unknown' || !settles(outcome, retry)) {
@@ -454,7 +475,7 @@ function EntryState({
     async (plan: SendPlan) => {
       if (plan.kind !== 'send' || inFlight.current) return
       const { args } = plan
-      const previewed = equalPreview(draftFromRequest(args, ctx), ctx)
+      const previewed = draftPreview(draftFromRequest(args, ctx), ctx)
       inFlight.current = true
       setSaving(true)
       setConfirmingNew(false)
@@ -581,6 +602,7 @@ function EntryState({
     close,
     draft,
     setField,
+    setSplitType,
     errors,
     formMessage,
     saving,
@@ -595,7 +617,7 @@ function EntryState({
     detailsOpen,
     setDetailsOpen,
     focusRequest,
-    preview: equalPreview(draft, ctx),
+    preview: draftPreview(draft, ctx),
     pending: visiblePending,
     notice,
     dismissNotice: () => setNotice(null),
