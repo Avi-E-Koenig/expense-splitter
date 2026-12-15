@@ -78,7 +78,7 @@ export function ExpenseForm() {
             {...err('amount')}
           />
           {/* One currency until #12 (FX): shown, not a choice. */}
-          <span className="rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
+          <span className="shrink-0 rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
             {ctx.currency}
           </span>
         </div>
