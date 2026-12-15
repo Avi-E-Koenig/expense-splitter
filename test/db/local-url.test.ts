@@ -1,4 +1,4 @@
-import { assertLocalDbUrl } from './local-url'
+import { assertLocalApiUrl, assertLocalDbUrl } from './local-url'
 
 describe('assertLocalDbUrl: the DB tests refuse anything but a local stack', () => {
   it.each([
@@ -63,5 +63,32 @@ describe('assertLocalDbUrl: the DB tests refuse anything but a local stack', () 
   it('never echoes the URL (it may hold a password)', () => {
     const url = 'postgresql://u:s3cret@example.com:5432/db'
     expect(() => assertLocalDbUrl(url)).toThrow(/^(?!.*s3cret)/)
+  })
+})
+
+describe('assertLocalApiUrl: the RLS tests call only a local stack API', () => {
+  it.each([
+    ['http://127.0.0.1:54321', 'http://127.0.0.1:54321'],
+    ['http://localhost:54521/', 'http://localhost:54521'],
+    ['http://[::1]:54300', 'http://[::1]:54300'],
+  ])('accepts %s', (url, origin) => {
+    expect(assertLocalApiUrl(url)).toBe(origin)
+  })
+
+  it.each([
+    ['unset', undefined],
+    ['not a URL', 'nope'],
+    ['hosted', 'https://abcdefghijklmnopqrst.supabase.co'],
+    ['https locally', 'https://127.0.0.1:54321'],
+    ['a LAN host', 'http://192.168.1.10:54321'],
+    ['another port', 'http://127.0.0.1:8080'],
+    ['no port', 'http://127.0.0.1'],
+    ['a path', 'http://127.0.0.1:54321/rest/v1'],
+    ['a query', 'http://127.0.0.1:54321?x=1'],
+    ['an empty query', 'http://127.0.0.1:54321?'],
+    ['a fragment', 'http://127.0.0.1:54321#x'],
+    ['credentials', 'http://u:p@127.0.0.1:54321'],
+  ])('refuses %s', (_label, url) => {
+    expect(() => assertLocalApiUrl(url)).toThrow(/API_URL/)
   })
 })
