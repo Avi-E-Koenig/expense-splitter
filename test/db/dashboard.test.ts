@@ -272,3 +272,27 @@ describe('more rows than PostgREST returns at once (max_rows 1,000)', () => {
     await expectReconciled(dashboard, groupId)
   })
 })
+
+describe('a user in many groups', () => {
+  it('gets a net for each of 255 groups (balances read in id chunks)', async () => {
+    const guest = await anonymousUser()
+    await seeded(guest)
+    // 250 more empty groups with the guest as the only member.
+    await pool.query(
+      `with g as (
+         insert into public.groups (name, default_currency, owner_id)
+         select 'Many ' || n, 'USD', $1 from generate_series(1, 250) n
+         returning id)
+       insert into public.members
+         (group_id, user_id, display_name, avatar_color, sort_order)
+       select g.id, $1, 'You', '#6366F1', 0 from g`,
+      [guest.id],
+    )
+    const list = await readGroupList(clientFor(guest), guest.id)
+    expect(list).toHaveLength(255)
+    expect(list.every((g) => g.yourNet !== null)).toBe(true)
+    expect(
+      list.filter((g) => g.name.startsWith('Many ')).map((g) => g.yourNet),
+    ).toEqual(Array(250).fill(0n))
+  })
+})

@@ -39,6 +39,19 @@ type Row = Record<string, unknown>
 // A select() query before its order and range: what a filter narrows.
 type Query = ReturnType<ReturnType<SupabaseClient['from']>['select']>
 
+/** Ids per `in.(…)` filter: about 3.7 kB of URL at 37 bytes an id. */
+export const ID_CHUNK = 100
+
+/** `items` in consecutive runs of at most `size`. */
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+  if (!Number.isInteger(size) || size < 1) throw new Error('Bad chunk size')
+  const runs: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    runs.push(items.slice(i, i + size))
+  }
+  return runs
+}
+
 export interface GroupListEntry extends Group {
   /** Your net in this group, or null if it can't be shown consistently. */
   yourNet: bigint | null
@@ -83,17 +96,24 @@ export async function readGroupList(
       'your memberships',
     ),
   ])
+  // The ids go in the URL (member_id=in.(…)): a request per chunk keeps
+  // it short however many groups the user is in (an over-long URL is
+  // refused with HTTP 414).
   const memberIds = mine.map((m) => String(m.id))
-  const balances = memberIds.length
-    ? await all(
-        supabase,
-        'group_balances',
-        BALANCE_SELECT,
-        ['member_id'],
-        (q) => q.in('member_id', memberIds),
-        'your balances',
-      )
-    : []
+  const balances = (
+    await Promise.all(
+      chunk(memberIds, ID_CHUNK).map((ids) =>
+        all(
+          supabase,
+          'group_balances',
+          BALANCE_SELECT,
+          ['member_id'],
+          (q) => q.in('member_id', ids),
+          'your balances',
+        ),
+      ),
+    )
+  ).flat()
   const netByGroup = new Map<string, bigint>()
   for (const row of balances) {
     netByGroup.set(String(row.group_id), parseBalanceRow(row).net)
