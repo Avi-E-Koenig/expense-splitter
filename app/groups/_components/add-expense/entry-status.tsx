@@ -79,7 +79,7 @@ export function SaveNotice() {
             A save wasn&apos;t confirmed.{' '}
             <button
               type="button"
-              className="font-semibold underline"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center font-semibold underline"
               onClick={(ev) => open(ev.currentTarget)}
             >
               Review it
@@ -91,7 +91,7 @@ export function SaveNotice() {
             Not saved: {notice.text}{' '}
             <button
               type="button"
-              className="font-semibold underline"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center font-semibold underline"
               onClick={(ev) => open(ev.currentTarget)}
             >
               Fix it
