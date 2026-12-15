@@ -8,6 +8,7 @@
  */
 import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
+import { niceTicks } from './scale'
 import type { Granularity, TimeBucket } from './shape'
 
 const LOCALE = 'en-US'
@@ -22,21 +23,53 @@ export function toMajor(minor: bigint, currency: CurrencyCode): number {
   return Number(minor) / 10 ** minorUnits(currency)
 }
 
-const compact = new Map<CurrencyCode, Intl.NumberFormat>()
+/** One minor unit in major units: 0.01 for USD, 1 for JPY, 0.001 for KWD. */
+export function minorStep(currency: CurrencyCode): number {
+  return 10 ** -minorUnits(currency)
+}
 
-/** A short axis label in major units: 1500 → "$1.5K". */
-export function axisMoney(major: number, currency: CurrencyCode): string {
-  let format = compact.get(currency)
-  if (!format) {
-    format = new Intl.NumberFormat(LOCALE, {
-      style: 'currency',
-      currency,
-      notation: 'compact',
-      maximumFractionDigits: 1,
-    })
-    compact.set(currency, format)
-  }
-  return format.format(major)
+// en-US compact units, as Intl picks them for a value's magnitude.
+const COMPACT = [1e12, 1e9, 1e6, 1e3]
+
+/** Decimals that show a 1/2/5 × 10ⁿ step exactly: 0.5 → 1, 0.02 → 2, 500 → 0. */
+const decimalsFor = (step: number) =>
+  Math.max(0, -Math.floor(Math.log10(step) + 1e-9))
+
+/**
+ * A short axis label in major units ("$1.5K", "$0.05"), with just enough
+ * decimals that neighbouring ticks `step` apart never read the same.
+ */
+export function axisMoney(
+  major: number,
+  currency: CurrencyCode,
+  step: number,
+): string {
+  const unit = COMPACT.find((u) => Math.abs(major) >= u) ?? 1
+  const digits =
+    unit === 1
+      ? Math.min(minorUnits(currency), decimalsFor(step))
+      : decimalsFor(step / unit)
+  return new Intl.NumberFormat(LOCALE, {
+    style: 'currency',
+    currency,
+    notation: unit === 1 ? 'standard' : 'compact',
+    minimumFractionDigits: unit === 1 ? digits : 0,
+    maximumFractionDigits: digits,
+  }).format(major)
+}
+
+/**
+ * A money axis from zero: ticks never closer than one minor unit (no
+ * "$0.005" or "¥0.5"), each with a label.
+ */
+export function moneyAxis(
+  maxMajor: number,
+  currency: CurrencyCode,
+  count = 4,
+): { ticks: number[]; labels: string[] } {
+  const ticks = niceTicks(0, Math.max(0, maxMajor), count, minorStep(currency))
+  const step = ticks[1] - ticks[0]
+  return { ticks, labels: ticks.map((t) => axisMoney(t, currency, step)) }
 }
 
 /** 0.3333 → "33.3%", 0.0004 → "<0.1%", 0 → "0%". */

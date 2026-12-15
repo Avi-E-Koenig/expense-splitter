@@ -1,6 +1,10 @@
 // @vitest-environment node
+import fc from 'fast-check'
+import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   axisMoney,
+  minorStep,
+  moneyAxis,
   expenseCount,
   money,
   percent,
@@ -22,9 +26,51 @@ describe('chart formatting', () => {
   })
 
   it('shortens axis amounts', () => {
-    expect(axisMoney(0, 'USD')).toBe('$0')
-    expect(axisMoney(1500, 'USD')).toBe('$1.5K')
-    expect(axisMoney(2_000_000, 'JPY')).toBe('¥2M')
+    expect(axisMoney(0, 'USD', 500)).toBe('$0')
+    expect(axisMoney(1500, 'USD', 500)).toBe('$1.5K')
+    expect(axisMoney(2_000_000, 'JPY', 1_000_000)).toBe('¥2M')
+    expect(axisMoney(1_250_000, 'USD', 50_000)).toBe('$1.25M')
+  })
+
+  it('labels a tiny axis in whole minor units, never all "$0"', () => {
+    expect(moneyAxis(0.01, 'USD')).toEqual({
+      ticks: [0, 0.01],
+      labels: ['$0.00', '$0.01'],
+    })
+    expect(moneyAxis(0.05, 'USD').labels).toEqual([
+      '$0.00',
+      '$0.01',
+      '$0.02',
+      '$0.03',
+      '$0.04',
+      '$0.05',
+    ])
+    // JPY has no minor unit: no ¥0.5 ticks.
+    expect(moneyAxis(3, 'JPY').ticks).toEqual([0, 1, 2, 3])
+  })
+
+  it('never gives two ticks the same label or a sub-minor-unit step', () => {
+    const currency = fc.constantFrom<CurrencyCode>('USD', 'JPY', 'KWD')
+    fc.assert(
+      fc.property(
+        currency,
+        fc.bigInt({ min: 0n, max: 10n ** 15n }),
+        fc.integer({ min: 1, max: 8 }),
+        (code, maxMinor, count) => {
+          const { ticks, labels } = moneyAxis(
+            toMajor(maxMinor, code),
+            code,
+            count,
+          )
+          expect(new Set(labels).size).toBe(labels.length)
+          const unit = minorStep(code)
+          for (const t of ticks) {
+            const minor = t / unit
+            expect(Math.abs(minor - Math.round(minor))).toBeLessThan(1e-6)
+          }
+        },
+      ),
+    )
   })
 
   it('rounds percentages to one decimal and never shows a tiny share as 0', () => {

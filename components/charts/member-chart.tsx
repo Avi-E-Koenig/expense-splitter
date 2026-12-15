@@ -1,8 +1,8 @@
 'use client'
 
 import { useId, useRef } from 'react'
-import { axisMoney, money, toMajor } from '@/lib/charts/format'
-import { linearScale, niceTicks } from '@/lib/charts/scale'
+import { money, moneyAxis, toMajor } from '@/lib/charts/format'
+import { linearScale } from '@/lib/charts/scale'
 import type { MemberContribution } from '@/lib/charts/shape'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { ChartFrame, DataTable, Tooltip } from './chart-frame'
@@ -38,7 +38,10 @@ export function MemberChart({
     toMajor(r.paid, currency),
     toMajor(r.share, currency),
   ])
-  const ticks = niceTicks(0, Math.max(0, ...values), 4)
+  const { ticks, labels: tickLabels } = moneyAxis(
+    Math.max(0, ...values),
+    currency,
+  )
   const x = linearScale([0, ticks.at(-1)!], [M.left, width - M.right])
 
   const label = (mark: number) => {
@@ -128,7 +131,7 @@ export function MemberChart({
             </pattern>
           </defs>
           <g aria-hidden className="text-xs">
-            {ticks.map((t) => (
+            {ticks.map((t, ti) => (
               <g key={t}>
                 <line
                   x1={x(t)}
@@ -143,7 +146,7 @@ export function MemberChart({
                   textAnchor="middle"
                   className="fill-text-secondary font-mono"
                 >
-                  {axisMoney(t, currency)}
+                  {tickLabels[ti]}
                 </text>
               </g>
             ))}

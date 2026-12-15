@@ -62,6 +62,16 @@ describe('niceTicks', () => {
     expect(single.at(-1)).toBeGreaterThan(42)
   })
 
+  it('never steps finer than minStep', () => {
+    fc.assert(
+      fc.property(money, money, count, (a, b, n) => {
+        const ticks = niceTicks(Math.min(a, b), Math.max(a, b), n, 0.01)
+        expect(ticks[1] - ticks[0]).toBeGreaterThanOrEqual(0.01 - 1e-12)
+      }),
+    )
+    expect(niceTicks(0, 0.01, 4, 0.01)).toEqual([0, 0.01])
+  })
+
   it('starts money axes at zero', () => {
     expect(niceTicks(0, 1234, 4)).toEqual([0, 500, 1000, 1500])
   })

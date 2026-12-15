@@ -37,7 +37,13 @@ function niceStep(raw: number): number {
  * Inputs are money amounts in major units, so at most 3 decimals (the
  * largest ISO 4217 exponent); ticks are rounded to the step's precision.
  */
-export function niceTicks(min: number, max: number, count = 5): number[] {
+export function niceTicks(
+  min: number,
+  max: number,
+  count = 5,
+  /** The smallest step allowed (a power of ten): one minor unit for money. */
+  minStep = 0,
+): number[] {
   const magnitude = Math.max(Math.abs(min), Math.abs(max))
   // Below this the range is float noise: treat it as one value, or the step
   // underflows to 0 and the loop never ends.
@@ -48,9 +54,9 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
       return [lo, hi > lo ? hi : lo + 1]
     }
     const pad = magnitude / 2
-    return niceTicks(min - pad, max + pad, count)
+    return niceTicks(min - pad, max + pad, count, minStep)
   }
-  const step = niceStep((max - min) / Math.max(1, count))
+  const step = Math.max(minStep, niceStep((max - min) / Math.max(1, count)))
   const first = Math.floor(min / step)
   const last = Math.ceil(max / step)
   const digits = Math.max(0, -Math.floor(Math.log10(step)))

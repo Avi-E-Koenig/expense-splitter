@@ -2,14 +2,14 @@
 
 import { useRef } from 'react'
 import {
-  axisMoney,
   expenseCount,
   money,
+  moneyAxis,
   periodLabel,
   periodTick,
   toMajor,
 } from '@/lib/charts/format'
-import { linearScale, niceTicks } from '@/lib/charts/scale'
+import { linearScale } from '@/lib/charts/scale'
 import type { SpendingSeries } from '@/lib/charts/shape'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { ChartFrame, DataTable, Tooltip } from './chart-frame'
@@ -51,7 +51,10 @@ export function SpendingChart({
       : `${money(total, currency)} across ${expenseCount(count)}. Highest ${granularity}: ${periodLabel(peak, granularity)}, ${money(peak.total, currency)}.`
 
   const values = buckets.map((b) => toMajor(b.total, currency))
-  const ticks = niceTicks(0, Math.max(0, ...values), 4)
+  const { ticks, labels: tickLabels } = moneyAxis(
+    Math.max(0, ...values),
+    currency,
+  )
   const y = linearScale([0, ticks.at(-1)!], [HEIGHT - M.bottom, M.top])
   const innerWidth = Math.max(0, width - M.left - M.right)
   const band = buckets.length ? innerWidth / buckets.length : 0
@@ -87,7 +90,7 @@ export function SpendingChart({
           className="block overflow-visible"
         >
           <g aria-hidden className="text-xs">
-            {ticks.map((t) => (
+            {ticks.map((t, ti) => (
               <g key={t}>
                 <line
                   x1={M.left}
@@ -103,7 +106,7 @@ export function SpendingChart({
                   textAnchor="end"
                   className="fill-text-secondary font-mono"
                 >
-                  {axisMoney(t, currency)}
+                  {tickLabels[ti]}
                 </text>
               </g>
             ))}
