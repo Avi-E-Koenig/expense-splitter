@@ -47,8 +47,10 @@ export function GroupHeader({
         </div>
         <div>
           <dt className="sr-only">Expenses</dt>
-          <dd className="font-mono text-text-secondary">
-            {plural(count, 'expense')}
+          {/* Like the total: the number in mono, the word in body text. */}
+          <dd className="text-text-secondary">
+            <span className="font-mono">{count}</span>{' '}
+            {count === 1 ? 'expense' : 'expenses'}
           </dd>
         </div>
         <div className="flex items-center gap-2">
