@@ -27,10 +27,6 @@ async function failure(promise: Promise<unknown>) {
   throw new Error('expected an FxError')
 }
 
-beforeEach(() => {
-  // jsdom defines window; the client refuses to run where it exists.
-  vi.stubGlobal('window', undefined)
-})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()

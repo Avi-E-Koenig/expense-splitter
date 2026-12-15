@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config'
 // Playwright specs live in e2e/; database tests in test/db/ have their own
 // config (vitest.db.config.mts). Two projects:
 // - dom:   UI + browser-API tests (jsdom, with test/setup.ts).
-// - money: the pure money domain (lib/money/**) in plain Node, so no browser
+// - money: the pure money and FX domain (lib/money/**, lib/fx/**) in plain Node, so no browser
 //          globals or DOM setup can leak into it.
 // - scripts: operational scripts (scripts/**) in plain Node, every provider
 //          mocked: no test touches the network.
@@ -32,6 +32,7 @@ export default defineConfig({
             '.next/**',
             'e2e/**',
             'lib/money/**',
+            'lib/fx/**',
             'scripts/**',
             'test/db/**',
           ],
@@ -42,7 +43,7 @@ export default defineConfig({
         test: {
           name: 'money',
           environment: 'node',
-          include: ['lib/money/**/*.test.ts'],
+          include: ['lib/money/**/*.test.ts', 'lib/fx/**/*.test.ts'],
         },
       },
       {
