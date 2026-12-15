@@ -44,6 +44,40 @@ test.describe('without a stack', () => {
     }
   })
 
+  // WCAG 1.4.10 reflow (320 CSS px) and 1.4.4 text resize (200%), in both
+  // themes: nothing scrolls sideways, the header wraps instead of
+  // overflowing, and axe still passes (contrast per theme).
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`320 px wide with 200% text, ${colorScheme}: no sideways scroll`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 640 })
+      await page.emulateMedia({ colorScheme })
+      for (const path of ['/sign-in', '/sign-up', '/forgot-password']) {
+        await page.goto(path)
+        await page.addStyleTag({
+          content: 'html { font-size: 200% !important }',
+        })
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        // Measure with the CAPTCHA widget in: its token enables the button.
+        await expect(page.locator('main button[type="submit"]')).toBeEnabled({
+          timeout: 15_000,
+        })
+        const overflow = await page.evaluate(() => {
+          const root = document.documentElement
+          const wide = [...document.querySelectorAll('body *')]
+            .filter(
+              (el) => el.getBoundingClientRect().right > root.clientWidth + 1,
+            )
+            .map((el) => el.tagName + (el.id ? `#${el.id}` : ''))
+          return { scroll: root.scrollWidth - root.clientWidth, wide }
+        })
+        expect(overflow, path).toEqual({ scroll: 0, wide: [] })
+        await expectNoAxeViolations(page)
+      }
+    })
+  }
+
   test('the skip link is the first tab stop and moves focus to the content', async ({
     page,
   }) => {

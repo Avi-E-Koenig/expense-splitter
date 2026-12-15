@@ -33,11 +33,12 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
           Skip to content
         </a>
         <header className="border-b border-border-subtle">
-          <div className="mx-auto flex max-w-page items-center justify-between gap-3 px-4 py-3">
+          {/* Wraps, not overflows, when narrow or with large text (WCAG 1.4.10). */}
+          <div className="mx-auto flex max-w-page flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
             <Link href="/" className="font-bold">
               Expense Splitter
             </Link>
-            <div className="flex items-center gap-3">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
               <nav aria-label="Account">
                 <Suspense fallback={<AuthNavPlaceholder />}>
                   <AuthNav />
