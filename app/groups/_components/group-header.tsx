@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
 import { plural } from './activity-list'
 import { Avatar, Money } from './money'
@@ -6,10 +7,13 @@ export function GroupHeader({
   group,
   members,
   activity,
+  action,
 }: {
   group: Group
   members: Member[]
   activity: ActivityItem[]
+  /** The page's main action (Add expense), beside the title. */
+  action?: ReactNode
 }) {
   let total = 0n
   let count = 0
@@ -22,9 +26,12 @@ export function GroupHeader({
   const active = members.filter((m) => !m.removed)
   return (
     <header className="border-b border-border-subtle pb-6">
-      <h1 className="text-3xl font-extrabold [overflow-wrap:anywhere]">
-        {group.name}
-      </h1>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className="text-3xl font-extrabold [overflow-wrap:anywhere]">
+          {group.name}
+        </h1>
+        {action}
+      </div>
       {group.description && (
         <p className="mt-1 text-text-secondary">{group.description}</p>
       )}

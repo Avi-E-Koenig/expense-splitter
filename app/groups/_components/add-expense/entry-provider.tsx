@@ -276,6 +276,18 @@ function EntryState({
     })
   }, [ctx])
 
+  // "Today" moved (the browser's date replaced the server's, or midnight
+  // passed): an untouched default date follows it.
+  const lastToday = useRef(ctx.today)
+  useEffect(() => {
+    const before = lastToday.current
+    if (before === ctx.today) return
+    lastToday.current = ctx.today
+    setDraft((d) =>
+      d.occurredOn === before ? { ...d, occurredOn: ctx.today } : d,
+    )
+  }, [ctx.today])
+
   const urlWith = useCallback(
     (open: boolean) => {
       const next = new URLSearchParams(params.toString())

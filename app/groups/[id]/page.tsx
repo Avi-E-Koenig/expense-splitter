@@ -2,9 +2,20 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
-import { loadDashboard } from '@/lib/dashboard/queries'
+import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
+import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
+import type { EntryContext } from '@/lib/expenses/types'
 import { isUuid } from '@/lib/uuid'
 import { ActivityList } from '../_components/activity-list'
+import {
+  PendingExpenses,
+  SaveNotice,
+} from '../_components/add-expense/entry-status'
+import {
+  AddExpenseButton,
+  ExpenseSheet,
+} from '../_components/add-expense/expense-sheet'
+import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
 import { BalanceCard } from '../_components/balance-card'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
@@ -52,20 +63,36 @@ async function Dashboard({
 
   // RLS returns the group only to an active member: anyone else gets a
   // 404, the same as for a group that doesn't exist.
-  const dashboard = await loadDashboard(id)
-  if (!dashboard) notFound()
+  const [dashboard, userId] = await Promise.all([
+    loadDashboard(id),
+    currentUserId(),
+  ])
+  if (!dashboard || !userId) notFound()
   const { group, members, balances, activity } = dashboard
   const you = members.find((m) => m.isYou)
   const yourBalance = you && balances?.get(you.id)
+  const ctx = you && entryContext(dashboard, userId, you.id)
 
   // Source order is the reading order: your position first, then the
   // members, then activity. From lg up, activity moves to the wide left
-  // column beside them.
-  return (
+  // column beside them, and the add-expense form opens at the top of the
+  // right column (below lg it slides up over the page instead).
+  const page = (
     <>
-      <GroupHeader group={group} members={members} activity={activity} />
+      <GroupHeader
+        group={group}
+        members={members}
+        activity={activity}
+        action={ctx && <AddExpenseButton />}
+      />
+      {ctx && (
+        <div className="mt-4 empty:hidden">
+          <SaveNotice />
+        </div>
+      )}
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="space-y-6 lg:col-start-2 lg:row-start-1">
+          {ctx && <ExpenseSheet />}
           {balances && yourBalance ? (
             <>
               <BalanceCard group={group} balance={yourBalance} />
@@ -79,10 +106,60 @@ async function Dashboard({
             <LedgerProblem />
           )}
         </div>
-        <div className="lg:col-start-1 lg:row-start-1">
+        <div className="space-y-6 lg:col-start-1 lg:row-start-1">
+          {ctx && <PendingExpenses />}
           <ActivityList group={group} members={members} activity={activity} />
         </div>
       </div>
+      {ctx && (
+        // Below lg the header button scrolls away: a second one stays in
+        // reach at the bottom (its own id, so focus returns to the one
+        // used).
+        <div className="pointer-events-none sticky bottom-4 mt-6 flex justify-end lg:hidden">
+          <AddExpenseButton
+            id="add-expense-button-mobile"
+            className="pointer-events-auto shadow-lg"
+          />
+        </div>
+      )}
     </>
   )
+  if (!ctx) return page
+  return (
+    <GroupExpenseEntry
+      ctx={ctx}
+      knownExpenseIds={activity
+        .filter((item) => item.kind === 'expense')
+        .map((item) => item.id)}
+      ledgerRevision={dashboard.ledgerRevision}
+    >
+      {page}
+    </GroupExpenseEntry>
+  )
+}
+
+/**
+ * What the add-expense form needs, from the same snapshot the page shows.
+ * `today` is the server's UTC date; GroupExpenseEntry swaps in the
+ * browser's after mount.
+ */
+function entryContext(
+  dashboard: DashboardData,
+  userId: string,
+  meId: string,
+): EntryContext {
+  return {
+    userId,
+    groupId: dashboard.group.id,
+    currency: dashboard.group.currency,
+    meId,
+    today: new Date().toISOString().slice(0, 10),
+    members: dashboard.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      order: m.sortOrder,
+      active: !m.removed,
+    })),
+    categories: dashboard.categories,
+  }
 }

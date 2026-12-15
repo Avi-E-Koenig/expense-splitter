@@ -4,6 +4,7 @@ import type { EntryContext, SaveOutcome } from '@/lib/expenses/types'
 import { ExpenseEntryProvider } from './entry-provider'
 import { PendingExpenses, SaveNotice } from './entry-status'
 import { AddExpenseButton, ExpenseSheet } from './expense-sheet'
+import { localToday } from './group-entry'
 
 const nav = vi.hoisted(() => ({
   search: 'add=expense',
@@ -284,6 +285,25 @@ describe('add expense', () => {
     expect(
       screen.queryByRole('list', { name: 'Expenses being saved' }),
     ).toBeNull()
+  })
+
+  it("an untouched date follows today's move to the browser's date", async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    const date = () => screen.getByLabelText('Date')
+    expect(date()).toHaveValue('2026-12-15')
+    rerender(<Page context={{ ...ctx, today: '2026-12-16' }} />)
+    expect(date()).toHaveValue('2026-12-16')
+    // A date the user picked stays.
+    await user.click(screen.getByText(/split equally/))
+    await user.clear(date())
+    await user.type(date(), '2026-12-01')
+    rerender(<Page context={{ ...ctx, today: '2026-12-17' }} />)
+    expect(date()).toHaveValue('2026-12-01')
+  })
+
+  it('localToday is the local calendar date', () => {
+    expect(localToday(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05')
   })
 
   it('another group starts fresh; a late answer for the old one stays put', async () => {
