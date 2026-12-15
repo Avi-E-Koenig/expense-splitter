@@ -16,6 +16,7 @@
  * stale URL (a category since deleted) still shows the dashboard.
  */
 import type { ChartFilters } from '@/lib/charts/types'
+import { formatDay } from './present'
 import type { ActivityItem } from './rows'
 
 export const MEMBER_ROLES = ['any', 'payer', 'participant'] as const
@@ -156,4 +157,64 @@ export function toChartFilters(filters: DashboardFilters): ChartFilters {
       memberRole: filters.role,
     }),
   }
+}
+
+export const FILTER_KEYS = ['category', 'from', 'to', 'member', 'role']
+
+/**
+ * `search` with its filter params replaced by the canonical ones; other
+ * params (the add-expense sheet's ?add=expense) keep their place.
+ */
+export function withFilters(search: string, filters: DashboardFilters): string {
+  const params = new URLSearchParams(search)
+  for (const key of FILTER_KEYS) params.delete(key)
+  for (const [key, value] of new URLSearchParams(filtersToSearch(filters))) {
+    params.append(key, value)
+  }
+  const q = params.toString()
+  return q ? `?${q}` : ''
+}
+
+/**
+ * The query to redirect to when the request's isn't canonical (a no-JS
+ * form submit sends empty fields; params can come reordered), or null
+ * when it already is.
+ */
+export function canonicalSearch(
+  search: string,
+  filters: DashboardFilters,
+): string | null {
+  // Only the filter params are compared, so another param's position
+  // (the sheet appends ?add=expense after them) never causes a redirect.
+  const current = new URLSearchParams(search)
+  for (const key of [...current.keys()]) {
+    if (!FILTER_KEYS.includes(key)) current.delete(key)
+  }
+  const canonical = new URLSearchParams(filtersToSearch(filters))
+  return current.toString() === canonical.toString()
+    ? null
+    : withFilters(search, filters)
+}
+
+const ROLE_PHRASE: Record<MemberRole, string> = {
+  any: 'involving',
+  payer: 'paid by',
+  participant: 'shared by',
+}
+
+/** "Food & Drink · Mar 1, 2024 – Mar 31, 2024 · paid by Alex" */
+export function describeFilters(
+  filters: DashboardFilters,
+  memberNames: ReadonlyMap<string, string>,
+): string {
+  const { category, from, to, member, role } = filters
+  const parts: string[] = []
+  if (category) parts.push(category)
+  if (from && to) parts.push(`${formatDay(from)} – ${formatDay(to)}`)
+  else if (from) parts.push(`from ${formatDay(from)}`)
+  else if (to) parts.push(`until ${formatDay(to)}`)
+  if (member) {
+    parts.push(`${ROLE_PHRASE[role]} ${memberNames.get(member) ?? 'a member'}`)
+  }
+  return parts.join(' · ')
 }

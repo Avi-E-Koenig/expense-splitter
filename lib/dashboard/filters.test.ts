@@ -2,7 +2,10 @@
 import type { ActivityItem, ExpenseItem, SettlementItem } from './rows'
 import {
   applyFilters,
+  canonicalSearch,
   DEFAULT_FILTERS,
+  describeFilters,
+  withFilters,
   filtersToSearch,
   isFiltering,
   parseFilters,
@@ -264,5 +267,99 @@ describe('toChartFilters', () => {
       memberRole: 'payer',
     })
     expect(toChartFilters(DEFAULT_FILTERS)).toEqual({})
+  })
+})
+
+describe('describeFilters', () => {
+  const names = new Map([
+    [ALEX, 'Alex'],
+    [SAM, 'Sam'],
+  ])
+
+  it('reads the combined filter as one phrase', () => {
+    expect(
+      describeFilters(
+        {
+          category: 'Food & Drink',
+          from: '2024-03-01',
+          to: '2024-03-31',
+          member: ALEX,
+          role: 'payer',
+        },
+        names,
+      ),
+    ).toBe('Food & Drink · Mar 1, 2024 – Mar 31, 2024 · paid by Alex')
+  })
+
+  it.each([
+    [{ from: '2024-03-01' }, 'from Mar 1, 2024'],
+    [{ to: '2024-03-31' }, 'until Mar 31, 2024'],
+    [{ member: SAM }, 'involving Sam'],
+    [{ member: SAM, role: 'participant' as const }, 'shared by Sam'],
+  ])('describes %o', (partial, text) => {
+    expect(describeFilters({ ...DEFAULT_FILTERS, ...partial }, names)).toBe(
+      text,
+    )
+  })
+
+  it('is empty with no filters', () => {
+    expect(describeFilters(DEFAULT_FILTERS, names)).toBe('')
+  })
+})
+
+describe('canonicalSearch', () => {
+  it('is null when the URL is already canonical', () => {
+    expect(canonicalSearch('', DEFAULT_FILTERS)).toBeNull()
+    expect(
+      canonicalSearch(`?member=${SAM}&role=payer`, {
+        ...DEFAULT_FILTERS,
+        member: SAM,
+        role: 'payer',
+      }),
+    ).toBeNull()
+  })
+
+  it('gives the canonical query for empty, default or reordered params', () => {
+    expect(
+      canonicalSearch('?category=&from=&to=&member=&role=any', DEFAULT_FILTERS),
+    ).toBe('')
+    expect(
+      canonicalSearch('?to=2024-03-31&from=2024-03-01', {
+        ...DEFAULT_FILTERS,
+        from: '2024-03-01',
+        to: '2024-03-31',
+      }),
+    ).toBe('?from=2024-03-01&to=2024-03-31')
+  })
+  it('keeps other params, such as the open add-expense sheet', () => {
+    expect(canonicalSearch('?add=expense', DEFAULT_FILTERS)).toBeNull()
+    expect(
+      canonicalSearch('?category=Gear&add=expense', {
+        ...DEFAULT_FILTERS,
+        category: 'Gear',
+      }),
+    ).toBeNull()
+    expect(
+      canonicalSearch('?category=&add=expense&member=', DEFAULT_FILTERS),
+    ).toBe('?add=expense')
+    expect(
+      canonicalSearch('?to=2024-03-31&add=expense&from=2024-03-01', {
+        ...DEFAULT_FILTERS,
+        from: '2024-03-01',
+        to: '2024-03-31',
+      }),
+    ).toBe('?add=expense&from=2024-03-01&to=2024-03-31')
+  })
+})
+
+describe('withFilters', () => {
+  it('replaces only the filter params', () => {
+    expect(
+      withFilters('?add=expense&category=Gear', {
+        ...DEFAULT_FILTERS,
+        to: '2024-01-31',
+      }),
+    ).toBe('?add=expense&to=2024-01-31')
+    expect(withFilters('?category=Gear', DEFAULT_FILTERS)).toBe('')
   })
 })
