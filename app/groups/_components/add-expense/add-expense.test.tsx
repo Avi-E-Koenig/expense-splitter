@@ -246,11 +246,8 @@ describe('add expense', () => {
       const first = (
         action.mock.calls[0] as [string, { p_request_id: string }]
       )[1]
-      expect(
-        localStorage.getItem(
-          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`,
-        ),
-      ).toContain(first.p_request_id)
+      const stored = `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}:${first.p_request_id}`
+      expect(localStorage.getItem(stored)).toContain(first.p_request_id)
 
       action.mockResolvedValueOnce(saved())
       await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -261,11 +258,7 @@ describe('add expense', () => {
       await screen.findByText('Saved Dinner, $100.00.', {
         selector: 'p:not(.sr-only)',
       })
-      expect(
-        localStorage.getItem(
-          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`,
-        ),
-      ).toBeNull()
+      expect(localStorage.getItem(stored)).toBeNull()
     })
 
     it('asks before saving a changed draft under a new id', async () => {

@@ -153,35 +153,52 @@ describe('storage', () => {
     ).toBeNull()
   })
 
+  const save = (requestId: string, sentAt: string) => ({
+    userId: ctx.userId,
+    args: toRequest(draft(), ctx, requestId),
+    sentAt,
+  })
+
   it('an unconfirmed save is scoped to its user and group', () => {
-    const args = toRequest(draft(), ctx, id(5))
-    writeUnconfirmed({
-      userId: ctx.userId,
-      args,
-      sentAt: '2026-12-15T10:00:00Z',
-    })
-    expect(readUnconfirmed(ctx.userId, ctx.groupId)?.args).toEqual(args)
+    const one = save(id(5), '2026-12-15T10:00:00Z')
+    writeUnconfirmed(one)
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)?.args).toEqual(one.args)
     expect(readUnconfirmed(id(901), ctx.groupId)).toBeNull()
     expect(readUnconfirmed(ctx.userId, id(801))).toBeNull()
-    clearUnconfirmed(ctx.userId, ctx.groupId)
+    clearUnconfirmed(ctx.userId, ctx.groupId, id(5))
     expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
   })
 
+  it('two tabs keep separate records; clearing one keeps the other', () => {
+    writeUnconfirmed(save(id(5), '2026-12-15T10:00:00Z'))
+    writeUnconfirmed(save(id(6), '2026-12-15T10:05:00Z'))
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)?.args.p_request_id).toBe(
+      id(6),
+    )
+    clearUnconfirmed(ctx.userId, ctx.groupId, id(6))
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)?.args.p_request_id).toBe(
+      id(5),
+    )
+  })
+
   it('drops a malformed or tampered entry', () => {
-    const k = `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`
+    const k = `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}:${id(5)}`
     localStorage.setItem(k, '{not json')
     expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
-    const args = toRequest(draft(), ctx, id(5))
+    expect(localStorage.getItem(k)).toBeNull()
+    const good = save(id(5), 'x')
     localStorage.setItem(
       k,
       JSON.stringify({
-        userId: ctx.userId,
-        sentAt: 'x',
-        args: { ...args, p_amount_minor: 100 },
+        ...good,
+        args: { ...good.args, p_amount_minor: 100 },
       }),
     )
     expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
     expect(localStorage.getItem(k)).toBeNull()
+    // A record filed under another request's id.
+    localStorage.setItem(k, JSON.stringify(save(id(6), 'x')))
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
   })
 
   it('survives a storage that throws', () => {

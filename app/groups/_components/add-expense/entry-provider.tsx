@@ -265,7 +265,7 @@ export function ExpenseEntryProvider({
         setAnnouncement('The save could not be confirmed.')
         return
       }
-      clearUnconfirmed(ctx.userId, ctx.groupId)
+      clearUnconfirmed(ctx.userId, ctx.groupId, args.p_request_id)
       setUnconfirmed(null)
       if (outcome.status === 'rejected') {
         setPending((rows) =>
@@ -382,13 +382,15 @@ export function ExpenseEntryProvider({
   }, [build, send])
 
   const discardUnconfirmed = useCallback(() => {
-    clearUnconfirmed(ctx.userId, ctx.groupId)
+    if (unconfirmed) {
+      clearUnconfirmed(ctx.userId, ctx.groupId, unconfirmed.p_request_id)
+    }
     setUnconfirmed(null)
     setConfirmingNew(false)
     setPending((rows) => rows.filter((r) => r.state !== 'unknown'))
     setNotice(null)
     setFormMessage(null)
-  }, [ctx.userId, ctx.groupId])
+  }, [ctx.userId, ctx.groupId, unconfirmed])
 
   const refreshGroup = useCallback(() => {
     setStale(false)
