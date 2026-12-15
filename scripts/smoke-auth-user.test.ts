@@ -54,7 +54,7 @@ const deletes = (fetch: FetchMock) =>
 
 describe('smoke-auth-user delete', () => {
   it('refuses without CONFIRM=<ref> and makes no request', async () => {
-    const fetch = api({ id: ID, user_metadata: { smoke: true } })
+    const fetch = api({ id: ID, app_metadata: { smoke: true } })
     const { message } = await attempt(['delete', ID], fetch, {
       confirm: 'wrongref',
     })
@@ -83,13 +83,36 @@ describe('smoke-auth-user delete', () => {
   })
 
   it('deletes a smoke:true user and verifies the 404', async () => {
-    const fetch = api({ id: ID, user_metadata: { smoke: true } })
+    const fetch = api({ id: ID, app_metadata: { smoke: true } })
     const { lines, error } = await attempt(['delete', ID], fetch, {
       confirm: ref,
     })
     expect(error).toBeUndefined()
     expect(deletes(fetch)).toBe(1)
     expect(lines).toEqual([`deleted ${ID}; GET now returns 404`])
+  })
+
+  it('refuses a user marked only in user_metadata (user-editable)', async () => {
+    const fetch = api({
+      id: ID,
+      email: 'x@example.com',
+      user_metadata: { smoke: true },
+    })
+    const { message } = await attempt(['delete', ID], fetch, { confirm: ref })
+    expect(message).toBe(
+      `user ${ID} is not a designated smoke account; nothing deleted`,
+    )
+    expect(deletes(fetch)).toBe(0)
+  })
+
+  it('deletes a UUID listed in SMOKE_IDS', async () => {
+    const fetch = api({ id: ID, user_metadata: {} })
+    const { error } = await attempt(['delete', ID], fetch, {
+      confirm: ref,
+      smokeIds: [ID],
+    })
+    expect(error).toBeUndefined()
+    expect(deletes(fetch)).toBe(1)
   })
 
   it('deletes an address listed in SMOKE_EMAILS', async () => {
@@ -126,16 +149,29 @@ describe('smoke-auth-user delete', () => {
 })
 
 describe('smoke-auth-user signup', () => {
-  it('marks the user as a smoke account', async () => {
-    const fetch = vi.fn(async () => json({ id: ID }))
+  it('marks the new user through the admin API, not user_metadata', async () => {
+    const fetch: FetchMock = vi.fn(async () => json({ id: ID }))
     const { lines } = await attempt(['signup', 'owner@avi-koenig.dev'], fetch)
-    const body = JSON.parse(
-      (fetch.mock.calls[0] as unknown as [string, RequestInit])[1]
-        .body as string,
-    )
-    expect(body.data).toEqual({ smoke: true })
-    expect(lines[0]).toBe(
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][]
+    expect(JSON.parse(calls[0][1].body as string).data).toBeUndefined()
+    expect(calls[1][0]).toMatch(new RegExp(`/auth/v1/admin/users/${ID}$`))
+    expect(calls[1][1].method).toBe('PUT')
+    expect(JSON.parse(calls[1][1].body as string)).toEqual({
+      app_metadata: { smoke: true },
+    })
+    expect(lines).toEqual([
       `sign-up OK: user ${ID}, confirmation sent to owner@avi-koenig.dev`,
+      `marked ${ID} as a smoke account (app_metadata.smoke)`,
+    ])
+  })
+
+  it('says how to clean up when the marker cannot be set', async () => {
+    const fetch: FetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'PUT' ? json({ msg: SECRET }, 500) : json({ id: ID }),
+    )
+    const { message } = await attempt(['signup', 'a@b.c'], fetch)
+    expect(message).toBe(
+      `smoke marker: HTTP 500; delete ${ID} with SMOKE_IDS=${ID}`,
     )
   })
 
