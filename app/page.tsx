@@ -85,7 +85,7 @@ export default function Home() {
             </h2>
             <ul
               aria-label="Features"
-              className="mt-10 grid gap-px overflow-hidden rounded-lg border border-border bg-border wrap-break-word sm:grid-cols-2 lg:grid-cols-4"
+              className="mt-10 grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-border bg-border wrap-break-word sm:grid-cols-2 lg:grid-cols-4"
             >
               {FEATURES.map(({ icon: Icon, title, body }) => (
                 <li key={title} className="bg-surface p-6">
