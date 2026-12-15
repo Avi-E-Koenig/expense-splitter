@@ -67,6 +67,92 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ select round(num / den) $$`,
       /half-even/,
     ],
+    // #7: ledger tables, RLS, view, seed.
+    [
+      'RLS off',
+      'alter table public.expenses disable row level security',
+      /RLS off: expenses/,
+    ],
+    [
+      'a write grant',
+      'grant insert on public.settlements to authenticated',
+      /authenticated has INSERT on settlements/,
+    ],
+    [
+      'a read grant to anon',
+      'grant select on public.groups to anon',
+      /anon can read groups/,
+    ],
+    [
+      'members.email readable',
+      'grant select (email) on public.members to authenticated',
+      /column grants/,
+    ],
+    [
+      'a write policy',
+      `create policy x on public.groups for insert to authenticated
+       with check (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'a policy for anon',
+      `create policy x on public.categories for select to anon
+       using (group_id is null)`,
+      /unexpected policies/,
+    ],
+    [
+      'a missing policy',
+      'drop policy settlements_select on public.settlements',
+      /5 SELECT policies/,
+    ],
+    [
+      'a security definer view',
+      'alter view public.group_balances set (security_invoker = false)',
+      /security_invoker/,
+    ],
+    [
+      'a split-sum check run immediately',
+      `drop trigger expense_splits_sum on public.expense_splits;
+       create constraint trigger expense_splits_sum
+         after insert or update or delete on public.expense_splits
+         for each row execute function public.check_expense_split_sums()`,
+      /deferred split-sum/,
+    ],
+    [
+      'seed_guest for anon',
+      'grant execute on function public.seed_guest() to anon',
+      /not locked down/,
+    ],
+    [
+      'seed_guest without a pinned search_path',
+      'alter function public.seed_guest() reset search_path',
+      /not locked down/,
+    ],
+    [
+      'seed internals reachable',
+      'grant usage on schema seed to authenticated',
+      /seed or trigger internals/,
+    ],
+    [
+      'a group that does not net to zero',
+      // Self-contained (a fresh CI database has no ledger rows yet): seed
+      // a throwaway guest inside the rolled-back transaction, then skew
+      // one expense's converted amount (a settlement can't unbalance a
+      // group: it moves the same amount both ways). The split-sum trigger
+      // would catch it at commit, which this transaction never reaches.
+      `insert into auth.users (id, is_anonymous)
+         values ('00000000-0000-4000-8000-00000000c0de', true);
+       select set_config('request.jwt.claims',
+         '{"sub": "00000000-0000-4000-8000-00000000c0de", "is_anonymous": true}',
+         true);
+       select public.seed_guest();
+       update public.expenses set group_amount_minor = group_amount_minor + 1
+        where id = (select e.id from public.expenses e
+                      join public.groups g on g.id = e.group_id
+                     where g.owner_id = '00000000-0000-4000-8000-00000000c0de'
+                     limit 1)`,
+      /not netting to zero/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {
