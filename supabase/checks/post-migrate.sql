@@ -241,7 +241,8 @@ begin
 
   -- Functions: owned by the migrating role, search_path pinned. The
   -- definers (is_group_member, seed_guest, save_expense), ledger_amount
-  -- (the view calls it as the caller) and get_group_snapshot (invoker):
+  -- (the view calls it as the caller), get_group_snapshot and
+  -- get_group_list (invokers):
   -- EXECUTE for authenticated only. Trigger, seed and lock internals
   -- (lock_group_ledger): nobody.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
@@ -266,7 +267,8 @@ begin
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
                'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
-               'public.get_group_snapshot(uuid)'::regprocedure))
+               'public.get_group_snapshot(uuid)'::regprocedure,
+               'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
           or has_function_privilege('public', p.oid, 'execute')
           or has_function_privilege('service_role', p.oid, 'execute'));
@@ -319,7 +321,8 @@ end
 $$;
 
 -- #8: the ledger write contract (lock_group_ledger, ledger_receipts),
--- save_expense and get_group_snapshot. The ledger block above already
+-- save_expense, get_group_snapshot and get_group_list. The ledger block
+-- above already
 -- covers owner, search_path, definer flags, EXECUTE grants and the
 -- receipts table's RLS and grants; this adds what is specific to them.
 -- Their behaviour as a stranger is in the smoke below.
@@ -328,6 +331,7 @@ declare
   save constant regprocedure :=
     'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)';
   snap constant regprocedure := 'public.get_group_snapshot(uuid)';
+  list constant regprocedure := 'public.get_group_list()';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
   n integer;
 begin
@@ -335,13 +339,16 @@ begin
   -- signature (#10, #12) must drop the old overload.
   select count(*) into n from pg_catalog.pg_proc p
    where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('save_expense', 'get_group_snapshot', 'lock_group_ledger');
-  if n <> 3 then
-    raise exception 'ledger writes: % save_expense/get_group_snapshot/lock_group_ledger overloads, expected 3', n;
+     and p.proname in ('save_expense', 'get_group_snapshot', 'get_group_list',
+                       'lock_group_ledger');
+  if n <> 4 then
+    raise exception 'ledger writes: % save_expense/get_group_snapshot/get_group_list/lock_group_ledger overloads, expected 4', n;
   end if;
   if (select p.provolatile from pg_catalog.pg_proc p where p.oid = save) <> 'v'
      or (select p.provolatile from pg_catalog.pg_proc p where p.oid = snap) <> 's'
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = snap)
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = list) <> 's'
+     or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = list)
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = lock_fn) then
     raise exception 'ledger writes: volatility or security mode changed';
   end if;
@@ -353,7 +360,7 @@ begin
   ) then
     raise exception 'ledger writes: ledger_receipts primary key changed';
   end if;
-  raise notice 'ledger writes: save_expense, get_group_snapshot, lock, receipts OK';
+  raise notice 'ledger writes: save_expense, snapshot and list reads, lock, receipts OK';
 end
 $$;
 
@@ -401,6 +408,9 @@ begin
   -- with another error).
   if public.get_group_snapshot(current_setting('post_migrate.group')::uuid) is not null then
     raise exception 'ledger smoke: a stranger got a group snapshot';
+  end if;
+  if public.get_group_list() is distinct from '[]'::jsonb then
+    raise exception 'ledger smoke: a stranger got a group list';
   end if;
   begin
     perform public.save_expense(

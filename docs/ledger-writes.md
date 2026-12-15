@@ -50,6 +50,10 @@ The receipt is separate from the expense row on purpose. The row changes when th
 
 The dashboard (#25's `lib/dashboard/queries.ts`) should load a group through it instead of the separate queries (#8 phase 2, or #25's follow-up).
 
+### The sidebar: `get_group_list`
+
+`public.get_group_list()` returns every group the caller can see, newest first. Each entry has the group, its members and **all** of its balances, in exactly the shapes `get_group_snapshot` uses. It's one statement, so it also reads one snapshot. The sidebar runs the same validation as the dashboard (`balancesByMember`: one row per member, nets summing to zero) on that data. It never reads just the caller's own row, which could say "settled up" while the dashboard says the balances don't reconcile. An empty list is `[]`, never NULL.
+
 ## Dates
 
 `occurred_on` has no lower bound, because a user can enter an old receipt. The upper bound is **tomorrow in UTC**. The server doesn't know the user's time zone, and the furthest-ahead zone (UTC+14) is at most one calendar day past UTC. An expense records money already spent, so a later date is treated as a typo. `infinity` is rejected.

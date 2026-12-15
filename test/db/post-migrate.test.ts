@@ -289,6 +289,18 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
+    [
+      'a group list that bypasses RLS',
+      'alter function public.get_group_list() security definer',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      "a group list showing a stranger's groups",
+      `create or replace function public.get_group_list()
+       returns jsonb language sql stable security invoker
+       set search_path = '' as $$ select '[{}]'::jsonb $$`,
+      /stranger got a group list/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {
