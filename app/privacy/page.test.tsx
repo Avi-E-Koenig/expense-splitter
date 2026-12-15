@@ -96,3 +96,17 @@ it('describes the demo marker as choosing the button the demo page offers', () =
   expect(storage).toHaveTextContent(/continue/i)
   expect(storage).not.toHaveTextContent(/keeps your guest progress/i)
 })
+
+// Not live yet (#17 Google button, #12 automatic rates): marked planned.
+it('marks Google sign-in as planned until the button ships', () => {
+  render(<Privacy />)
+  expect(section(/google sign-in/i)).toHaveTextContent(/planned/i)
+  expect(section(/who processes/i)).toHaveTextContent(/google:.*planned/i)
+})
+
+it('marks automatic exchange rates as planned', () => {
+  render(<Privacy />)
+  expect(section(/who processes/i)).toHaveTextContent(
+    /exchangerate-api.*planned|planned.*exchangerate-api/i,
+  )
+})
