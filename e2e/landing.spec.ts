@@ -117,3 +117,48 @@ for (const path of ['/', '/privacy']) {
     expect(report).toEqual({ rootFont: '32px', scroll: 0, wide: [] })
   })
 }
+
+// #64: link previews and crawl basics.
+test('the landing page carries Open Graph and Twitter preview tags', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const meta = (selector: string) =>
+    page.locator(selector).first().getAttribute('content')
+  expect(await meta('meta[property="og:title"]')).toBe(
+    await page.getByRole('heading', { level: 1 }).textContent(),
+  )
+  expect(await meta('meta[property="og:url"]')).toBe(
+    'https://split.avi-koenig.dev',
+  )
+  expect(await meta('meta[name="twitter:card"]')).toBe('summary_large_image')
+  const image = await meta('meta[property="og:image"]')
+  // Absolute (dev resolves it against the dev server, builds against
+  // metadataBase).
+  expect(image).toMatch(/^https?:\/\/[^/]+\/opengraph-image\?/)
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    'href',
+    'https://split.avi-koenig.dev',
+  )
+})
+
+test('the preview image, robots.txt, sitemap.xml and favicon.ico are served', async ({
+  request,
+}) => {
+  const og = await request.get('/opengraph-image')
+  expect(og.status()).toBe(200)
+  expect(og.headers()['content-type']).toBe('image/png')
+  const robots = await request.get('/robots.txt')
+  expect(robots.status()).toBe(200)
+  // A local or CI build is not production: everything is disallowed and
+  // the production sitemap line is absent.
+  const robotsText = await robots.text()
+  expect(robotsText).toMatch(/^Disallow: \/$/m)
+  expect(robotsText).not.toMatch(/^Sitemap:/m)
+  const sitemap = await request.get('/sitemap.xml')
+  expect(sitemap.status()).toBe(200)
+  expect(await sitemap.text()).not.toContain('/guest')
+  const icon = await request.get('/favicon.ico')
+  expect(icon.status()).toBe(200)
+  expect(icon.headers()['content-type']).toMatch(/icon/)
+})

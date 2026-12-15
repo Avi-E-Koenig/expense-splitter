@@ -322,3 +322,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await check('guest', 'Start a fresh demo')
   })
 }
+
+// #64: /guest creates anonymous sessions, so crawlers must not index it.
+test('/guest asks crawlers not to index it', async ({ page }) => {
+  await page.goto('/guest')
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+    'content',
+    'noindex, nofollow',
+  )
+})

@@ -12,8 +12,10 @@ export const config = {
   // answer even when Supabase config is broken) and the auth callback (a
   // Route Handler that writes its own cookies). /auth/confirm stays in:
   // its page reads the session with the read-only client, so the proxy
-  // must have refreshed (and saved) it first.
+  // must have refreshed (and saved) it first. The generated link-preview
+  // images (/opengraph-image, /twitter-image) are public and cacheable:
+  // a request with session cookies must not refresh auth on them.
   matcher: [
-    '/((?!_next/static|_next/image|api/health|auth/callback|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|woff2?)$).*)',
+    '/((?!_next/static|_next/image|api/health|auth/callback|favicon.ico|opengraph-image|twitter-image|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|woff2?)$).*)',
   ],
 }

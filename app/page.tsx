@@ -10,6 +10,8 @@ import {
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { GUEST_DEMO_LIVE, SIGN_UP_LIVE } from '@/lib/features'
+import { sharing } from '@/lib/seo'
+import { HERO_SUBHEAD, HERO_TITLE } from './_landing/copy'
 import { HeroActions } from './_landing/hero-actions'
 import { ProductShot } from './_landing/product-shot'
 
@@ -17,6 +19,7 @@ export const metadata: Metadata = {
   title: 'Expense Splitter: split expenses, settle up, stay friends',
   description:
     'Track shared costs in multiple currencies, split them exactly, and settle up in fewer payments.',
+  ...sharing({ path: '/', title: HERO_TITLE, description: HERO_SUBHEAD }),
 }
 
 type Feature = { icon: LucideIcon; title: string; body: string }
@@ -60,12 +63,10 @@ export default function Home() {
               id="hero-title"
               className="mt-4 text-3xl font-extrabold text-balance wrap-break-word"
             >
-              Split expenses. Settle up. Stay friends.
+              {HERO_TITLE}
             </h1>
             <p className="mt-5 max-w-content text-lg font-regular text-text-secondary">
-              Track who paid for what across trips, flats and team lunches, in
-              multiple currencies. Expense Splitter keeps every balance exact
-              and suggests settlements that clear the group in fewer payments.
+              {HERO_SUBHEAD}
             </p>
             <HeroActions
               guestLive={GUEST_DEMO_LIVE}

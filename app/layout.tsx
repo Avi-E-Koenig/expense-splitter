@@ -4,14 +4,12 @@ import { Suspense } from 'react'
 import { AuthNav, AuthNavPlaceholder } from '@/components/auth/auth-nav'
 import { HashError } from '@/components/hash-error'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { rootMetadata } from '@/lib/seo'
 import { THEME_SCRIPT } from '@/lib/theme'
 import { manrope, plexMono } from './fonts'
 import './globals.css'
 
-export const metadata: Metadata = {
-  title: 'Expense Splitter',
-  description: 'Split expenses. Settle up. Stay friends.',
-}
+export const metadata: Metadata = rootMetadata
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
