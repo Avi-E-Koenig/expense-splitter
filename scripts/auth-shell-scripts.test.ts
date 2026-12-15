@@ -272,8 +272,13 @@ describe('configure-prod-auth.sh', () => {
       security_captcha_provider: 'turnstile',
       security_captcha_secret: 'b'.repeat(64),
     }
+    // Production before D: every field set (D refuses nulls by default).
     const previous = {
-      ...Object.fromEntries(Object.keys(applied).map((k) => [k, null])),
+      ...Object.fromEntries(
+        Object.keys(applied)
+          .slice(0, 6)
+          .map((k) => [k, `old ${k}`]),
+      ),
       rate_limit_email_sent: 2,
       password_min_length: 6,
       security_update_password_require_reauthentication: false,
@@ -444,6 +449,92 @@ describe('configure-prod-auth.sh', () => {
       expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
     })
 
+    it('every Management API call runs curl with -q first (no ~/.curlrc)', () => {
+      const { calls } = run('D', applyRoutes)
+      expect(calls.length).toBeGreaterThan(0)
+      for (const call of calls) expect(call.args[0]).toBe('-q')
+    })
+
+    it('an unset (null) field stops D before any write, unless ALLOW_NULL_BACKUP=1', () => {
+      const unset = { ...previous, mailer_subjects_recovery: null }
+      const routes = {
+        [`GET ${API}`]: [
+          { status: 200, body: { ...settled, ...unset } },
+          { status: 200, body: { ...settled, ...applied } },
+        ],
+        [`PATCH ${API}`]: { status: 200 },
+      }
+      const refused = run('D', routes)
+      expect(refused.status).toBe(1)
+      expect(refused.out).toContain(
+        'NULL (unset; see ALLOW_NULL_BACKUP) mailer_subjects_recovery',
+      )
+      expect(refused.calls.map((c) => c.method)).toEqual(['GET'])
+      expect(backups(refused.home)).toEqual([])
+
+      const allowed = run('D', routes, {
+        CONFIRM: PROD,
+        ALLOW_NULL_BACKUP: '1',
+      })
+      expect(allowed.status).toBe(0)
+      const saved = /Previous values saved to (\S+)/.exec(allowed.out)![1]
+      expect(JSON.parse(readFileSync(saved, 'utf8'))).toEqual(unset)
+    })
+
+    it('a rollback refuses a backup holding null, unless ALLOW_NULL_BACKUP=1', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, {
+        ...previous,
+        mailer_subjects_recovery: null,
+      })
+      const routes = {
+        [`PATCH ${API}`]: { status: 200 },
+        [`GET ${API}`]: {
+          status: 200,
+          body: {
+            ...applied,
+            ...pick(previous, TEMPLATE_KEYS),
+            mailer_subjects_recovery: null,
+          },
+        },
+      }
+      const refused = run(
+        'D-rollback-templates',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(refused.status).toBe(1)
+      expect(refused.calls).toEqual([])
+      const allowed = run(
+        'D-rollback-templates',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup, ALLOW_NULL_BACKUP: '1' },
+        home,
+      )
+      expect(allowed.status).toBe(0)
+    })
+
+    it('a malformed backup is refused without printing its content', () => {
+      const { home } = sandbox({})
+      const backup = join(home, 'auth-backup-D-x.json')
+      writeFileSync(
+        backup,
+        '{"mailer_subjects_recovery": "SECRET-MARKER", oops',
+      )
+      chmodSync(backup, 0o600)
+      const { status, out, calls } = run(
+        'D-rollback-templates',
+        {},
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('content hidden')
+      expect(out).not.toContain('SECRET-MARKER')
+      expect(calls).toEqual([])
+    })
+
     it('D-inspect: one GET, null/set/missing per field, no values', () => {
       const current: Record<string, unknown> = {
         ...settled,
@@ -456,7 +547,8 @@ describe('configure-prod-auth.sh', () => {
         { [`GET ${API}`]: { status: 200, body: current } },
         {},
       )
-      expect(status).toBe(0)
+      // Any unset field: exit 1, so a script or person can't miss it.
+      expect(status).toBe(1)
       expect(calls.map((c) => c.method)).toEqual(['GET'])
       expect(out).toMatch(/null\s+mailer_subjects_recovery/)
       expect(out).toMatch(/MISSING\s+rate_limit_email_sent/)
@@ -472,6 +564,7 @@ describe('configure-prod-auth.sh', () => {
         { [`GET ${API}`]: { status: 200, body: { ...settled, ...applied } } },
         {},
       )
+      expect(all.status).toBe(0)
       expect(all.out).toContain('Every batch D field holds a value')
     })
 

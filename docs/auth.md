@@ -74,7 +74,7 @@ A verified link goes to `next` (made safe), and a password reset always to `/upd
 
 #17 is done only when these pass on production. Batch D, which Avi runs:
 
-1. `scripts/configure-prod-auth.sh D-inspect` (read-only). If any field is `null` or `MISSING`, stop: restoring an unset field by writing null is unproven on hosted Auth.
+1. `scripts/configure-prod-auth.sh D-inspect` (read-only). It exits 1 if any field is `null` or `MISSING`: then stop, because restoring an unset field by writing null is unproven on hosted Auth. D and both rollbacks refuse nulls too. `ALLOW_NULL_BACKUP=1` overrides that, and only after the staging null-probe (#17, step 1) shows that writing null restores the default.
 2. `scripts/configure-prod-auth.sh D` (it saves a backup and prints the rollback commands), then `D-verify` (read-only).
 3. If emails go wrong, roll back with `D-rollback-templates`: it restores only the subjects and templates and keeps the password policy. Use the full `D-rollback` (with `ALLOW_SECURITY_DOWNGRADE=1`) only to undo the password policy on purpose.
 

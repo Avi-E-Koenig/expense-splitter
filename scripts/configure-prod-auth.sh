@@ -26,9 +26,12 @@
 #      password security again: needs ALLOW_SECURITY_DOWNGRADE=1 as well.
 #   Neither rollback checks D's preconditions.
 # D-inspect: read-only. One GET; for each field batch D changes prints only
-# whether production holds a value, null, or nothing (no values). Run it
-# before D: a null there is restored by writing null, not yet proven to
-# work (#17).
+# whether production holds a value, null, or nothing (no values), and exits
+# 1 if any is unset. Run it before D.
+# Unset fields: D and the rollbacks refuse a null (a backup would restore
+# it by writing null, which hosted Auth isn't proven to accept as "back to
+# default"). ALLOW_NULL_BACKUP=1 overrides that, only once the staging
+# null-probe (#17, step 1) has shown that writing null restores the default.
 # <batch>-verify (e.g. D-verify): read-only. One GET, compared with what
 # the batch would set; no confirmation, no write.
 # Default env file: ~/.config/expense-splitter/.env (chmod 600).
@@ -74,25 +77,41 @@ template_keys="mailer_subjects_confirmation mailer_templates_confirmation_conten
 d_keys="$template_keys rate_limit_email_sent password_min_length security_update_password_require_reauthentication"
 export D_KEYS="$d_keys"
 # Reads the JSON object in the file named by argv[1] (never an environment
-# variable, which a caller could have set) and exits 1 unless it holds every
-# D field with a valid type; with argv[2] "strict" (a backup), nothing else.
+# variable, which a caller could have set), once, and exits 1 unless it
+# holds every D field with a valid type. argv[2]: "strict" (a backup: no
+# other field) or "response". argv[3]: "allow-null" accepts null values.
+# With argv[4] (space-separated keys) it prints those fields as JSON: the
+# payload, from the same read that was validated. Errors name fields only;
+# a file that doesn't parse is reported without its content.
 check_backup='
   const types = { rate_limit_email_sent: "integer", password_min_length: "integer",
     security_update_password_require_reauthentication: "boolean" }
   const keys = process.env.D_KEYS.split(" ")
+  const [file, mode, nulls, pick] = process.argv.slice(1)
   let d
-  try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
-  if (!d || typeof d !== "object" || Array.isArray(d)) process.exit(1)
+  try { d = JSON.parse(require("node:fs").readFileSync(file, "utf8")) } catch {}
+  if (!d || typeof d !== "object" || Array.isArray(d)) {
+    console.error("  not a JSON object (content hidden)")
+    process.exit(1)
+  }
   const valid = (k) => {
     if (!Object.hasOwn(d, k)) return false
     const v = d[k], t = types[k] ?? "string"
-    return v === null || (t === "integer" ? Number.isInteger(v) : typeof v === t)
+    if (v === null) return nulls === "allow-null"
+    return t === "integer" ? Number.isInteger(v) : typeof v === t
   }
   const bad = keys.filter((k) => !valid(k))
-  for (const k of bad) console.error(`  MISSING OR INVALID ${k}`)
+  for (const k of bad) {
+    const why = Object.hasOwn(d, k) && d[k] === null ? "NULL (unset; see ALLOW_NULL_BACKUP)" : "MISSING OR INVALID"
+    console.error(`  ${why} ${k}`)
+  }
   const extra = Object.keys(d).filter((k) => !keys.includes(k))
-  process.exit(bad.length || (process.argv[2] === "strict" && extra.length) ? 1 : 0)
+  if (mode === "strict") for (const k of extra) console.error(`  UNEXPECTED ${k}`)
+  if (bad.length || (mode === "strict" && extra.length)) process.exit(1)
+  if (pick) process.stdout.write(JSON.stringify(Object.fromEntries(pick.split(" ").map((k) => [k, d[k]]))))
 '
+nulls=""
+[[ "${ALLOW_NULL_BACKUP:-}" == 1 ]] && nulls=allow-null
 
 # Preflight: every entry the batch needs, checked before any write.
 # Each batch's JSON is built by node from environment variables, so no value
@@ -189,7 +208,6 @@ case "$batch" in
       [[ "${ALLOW_SECURITY_DOWNGRADE:-}" == 1 ]] ||
         fail "D-rollback also lowers the password minimum and turns off reauthentication; set ALLOW_SECURITY_DOWNGRADE=1 to mean it, or use D-rollback-templates for email problems"
     fi
-    node -e "$check_backup" "$backup" strict || fail "$backup is not a batch D backup"
     if [[ "$batch" == D-rollback-templates ]]; then
       plan="restore the six email subject and template fields from $backup (password policy unchanged)"
       keys="$template_keys"
@@ -197,13 +215,14 @@ case "$batch" in
       plan="restore all nine batch D fields from $backup, password policy included"
       keys="$d_keys"
     fi
+    # One read: validated, then kept in memory. The PATCH and the verifying
+    # GET both use this payload, so a file changed later never counts.
+    payload="$(node -e "$check_backup" "$backup" strict "$nulls" "$keys")" ||
+      fail "$backup is not a batch D backup"
     # Set here, so an inherited value of the same name never counts.
-    export RESTORE_FROM="$backup" KEYS="$keys"
-    build='(() => {
-      const d = JSON.parse(require("node:fs").readFileSync(process.env.RESTORE_FROM, "utf8"))
-      return Object.fromEntries(process.env.KEYS.split(" ").map((k) => [k, d[k]]))
-    })()'
-    expect="$(node -e "process.stdout.write(JSON.stringify($build))")"
+    export RESTORE_PAYLOAD="$payload"
+    build='JSON.parse(process.env.RESTORE_PAYLOAD)'
+    expect="$payload"
     secrets=""
     ;;
 esac
@@ -212,7 +231,9 @@ esac
 mgmt() { # <method> [curl args...]
   local method="$1"
   shift
-  curl -sS --max-time 30 -X "$method" \
+  # -q first: never read ~/.curlrc, where a --verbose or --trace would
+  # print the Authorization header.
+  curl -q -sS --max-time 30 -X "$method" \
     -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$token_file")") \
     -H 'Content-Type: application/json' "$@" "$api"
 }
@@ -234,10 +255,12 @@ if [[ "$batch" == D-inspect ]]; then
     const state = (k) => (!Object.hasOwn(d, k) ? "MISSING" : d[k] === null ? "null" : "set")
     for (const k of keys) console.log(`  ${state(k).padEnd(7)} ${k}`)
     const nulls = keys.filter((k) => state(k) !== "set").length
-    console.log(nulls
-      ? `${nulls} field(s) not set: restoring them by writing null is unproven; stop before batch D`
-      : "Every batch D field holds a value: a backup restores exactly")
-  ' "$pre"
+    if (nulls) {
+      console.error(`configure-prod-auth: ${nulls} field(s) not set: restoring them by writing null is unproven; stop before batch D (#17 staging null-probe)`)
+      process.exit(1)
+    }
+    console.log("Every batch D field holds a value: a backup restores exactly")
+  ' "$pre" || exit 1
   exit 0
 fi
 
@@ -276,17 +299,14 @@ else
       }
       process.exit(bad ? 1 : 0)
     ' "$pre" || fail "production is not as batch D expects; nothing changed"
-    # Every field present with a valid type, or stop: a missing field can't
-    # be restored by writing null.
-    node -e "$check_backup" "$pre" || fail "production did not return every batch D field with a valid type; nothing changed"
+    # Every field present, set (unless ALLOW_NULL_BACKUP=1) and with a valid
+    # type, or stop. The backup is written from that same validated read.
+    saved="$(node -e "$check_backup" "$pre" response "$nulls" "$d_keys")" ||
+      fail "production did not return every batch D field set, with a valid type; nothing changed"
     # mktemp: a new file (mode 600) every run, so an earlier backup is never
     # overwritten.
     backup_file="$(mktemp --suffix=.json "$(dirname "$env_file")/auth-backup-D-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
-    node -e '
-      const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-      const out = Object.fromEntries(process.env.D_KEYS.split(" ").map((k) => [k, d[k]]))
-      require("node:fs").writeFileSync(process.argv[2], JSON.stringify(out, null, 2) + "\n")
-    ' "$pre" "$backup_file"
+    printf '%s\n' "$saved" > "$backup_file"
     echo "Previous values saved to $backup_file (earlier backups are kept)"
     echo "  Email problem: BACKUP=$backup_file CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback-templates"
     echo "  Full undo, password policy too: BACKUP=$backup_file ALLOW_SECURITY_DOWNGRADE=1 CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback"
