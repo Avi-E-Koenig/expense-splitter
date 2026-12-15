@@ -56,6 +56,19 @@ describe('RLS as real users', () => {
     bobGroups = (b.body as SeededGroup[]).map((g) => g.group_id)
     expect(aliceGroups).toHaveLength(5)
     expect(bobGroups).toHaveLength(5)
+    // Real data in the private and group-owned corners: custom categories
+    // in both users' groups, and emails on members (seeding leaves them
+    // NULL), so a leak would show up as rows, not as an empty result.
+    await pool.query(
+      `insert into public.categories (group_id, name, icon)
+       values ($1, 'Alice only', 'lock'), ($2, 'Bob only', 'lock')`,
+      [aliceGroups[0], bobGroups[0]],
+    )
+    await pool.query(
+      `update public.members set email = 'private-' || sort_order || '@example.test'
+        where group_id = any ($1::uuid[])`,
+      [[...aliceGroups, ...bobGroups]],
+    )
   })
 
   it.each(TABLES)('%s: a guest reads only their own groups', async (table) => {
@@ -102,6 +115,47 @@ describe('RLS as real users', () => {
     )
     expect(cats).toHaveLength(9)
     expect(cats.every((c) => c.group_id === null)).toBe(true)
+  })
+
+  it("custom categories: your groups' are visible, another user's are not", async () => {
+    const names = (
+      await rows<{ name: string }>(alice, 'categories?select=name')
+    ).map((c) => c.name)
+    expect(names).toContain('Alice only')
+    expect(names).not.toContain('Bob only')
+    expect(names).toHaveLength(10)
+  })
+
+  it('a permanent user linked to a group reads it, and only it, until removed', async () => {
+    const member = await permanentUser()
+    const group = aliceGroups[0]
+    await pool.query(
+      `insert into public.members (group_id, user_id, display_name, avatar_color, sort_order)
+       values ($1, $2, 'Linked', '#123456', 50)`,
+      [group, member.id],
+    )
+    expect(
+      (await rows<{ id: string }>(member, 'groups?select=id')).map((g) => g.id),
+    ).toEqual([group])
+    expect(
+      (await rows(member, `expenses?group_id=eq.${group}`)).length,
+    ).toBeGreaterThan(0)
+    denied(await rest(member, `members?select=email&group_id=eq.${group}`))
+
+    await pool.query(
+      `update public.members set removed_at = now()
+        where group_id = $1 and user_id = $2`,
+      [group, member.id],
+    )
+    for (const table of TABLES) {
+      const col = GROUP_COLUMN[table]
+      expect(
+        await rows(member, `${table}?select=${col}&${col}=eq.${group}`),
+      ).toEqual([])
+    }
+    expect(await rows(member, `group_balances?group_id=eq.${group}`)).toEqual(
+      [],
+    )
   })
 
   it('members.email is not readable, not even in your own group', async () => {
