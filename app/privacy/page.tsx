@@ -1,0 +1,253 @@
+import type { Metadata } from 'next'
+import Link from 'next/link'
+import type { ReactNode } from 'react'
+
+export const metadata: Metadata = {
+  title: 'Privacy · Expense Splitter',
+  description:
+    'What Expense Splitter stores, who processes it, what happens to guest data and how to make a request about your data.',
+}
+
+// Every statement here must describe what the live app does. Features that
+// aren't built yet are labelled "planned" in the text. Claims marked
+// TODO-verify depend on work in flight; the PR for #21 lists them so they're
+// checked against the implementation before #21 closes.
+
+const LAST_UPDATED = '15 December 2026'
+
+const OPERATOR = 'Avi E. Koenig'
+const CONTACT = 'privacy@avi-koenig.dev'
+
+const ADDENDUM_URL = 'https://www.cloudflare.com/turnstile-privacy-policy/'
+
+function Section({
+  id,
+  title,
+  children,
+}: {
+  id: string
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <section aria-labelledby={id} className="mt-12">
+      <h2 id={id} className="text-xl font-semibold">
+        {title}
+      </h2>
+      <div className="mt-3 space-y-3 text-text-secondary [&_strong]:font-semibold [&_strong]:text-text-primary [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">
+        {children}
+      </div>
+    </section>
+  )
+}
+
+function Mail() {
+  return (
+    <a
+      href={`mailto:${CONTACT}`}
+      className="font-semibold text-accent underline underline-offset-4 hover:text-accent-hover"
+    >
+      {CONTACT}
+    </a>
+  )
+}
+
+function External({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      className="font-semibold text-accent underline underline-offset-4 hover:text-accent-hover"
+    >
+      {children}
+    </a>
+  )
+}
+
+export default function Privacy() {
+  return (
+    <main className="mx-auto max-w-content px-4 pt-12 pb-20 sm:px-6">
+      <h1 className="text-2xl font-extrabold">Privacy</h1>
+      <p className="mt-2 font-mono text-sm text-text-tertiary">
+        Last updated <time dateTime="2026-12-15">{LAST_UPDATED}</time>
+      </p>
+      <p className="mt-6 text-lg text-text-secondary">
+        Expense Splitter is a portfolio project run by {OPERATOR}. It stores
+        what it needs to split expenses between people. It shows no ads, runs no
+        advertising or behavioural analytics, and doesn&apos;t sell your data.
+        Questions or requests: <Mail />.
+      </p>
+
+      <Section id="store" title="What we store">
+        <ul>
+          <li>
+            <strong>Your account:</strong> your email address, a hashed password
+            if you sign up with one, and the display name you choose.
+          </li>
+          <li>
+            <strong>What you enter:</strong> groups, members (by name, and
+            optionally an email address), expenses, splits, settlements,
+            categories and exchange rates.
+          </li>
+          <li>
+            <strong>Record details:</strong> who created each expense and when
+            it was last changed.
+          </li>
+          {/* TODO-verify: log contents and retention for each provider. */}
+          <li>
+            <strong>Request logs:</strong> our hosting and sign-in providers
+            keep technical logs of requests, including IP address and browser
+            details, under their own retention policies.
+          </li>
+        </ul>
+        <p>
+          Everyone in a group can see that group&apos;s shared records: its
+          members&apos; names, expenses, splits and settlements.
+        </p>
+      </Section>
+
+      {/* TODO-verify(#7, #25): retention and the session marker. */}
+      <Section id="guest" title="Guest mode">
+        <p>
+          <strong>Try as guest</strong> creates a guest account. No email
+          address is required. It comes with sample groups, and your changes are
+          saved to our database.
+        </p>
+        <ul>
+          <li>
+            <strong>
+              Guest data isn&apos;t deleted automatically. Closing the browser
+              does not delete it.
+            </strong>
+          </li>
+          <li>
+            You may lose access to it when your browser session ends: a new
+            session starts a fresh demo.
+          </li>
+          <li>
+            Please don&apos;t enter sensitive or real financial information in
+            the demo.
+          </li>
+        </ul>
+        <p>
+          Keeping a guest&apos;s data by creating an account is planned, not
+          available yet.
+        </p>
+      </Section>
+
+      {/* TODO-verify(#7): Supabase auth cookie names and lifetime. */}
+      <Section id="storage" title="Browser storage and cookies">
+        <ul>
+          <li>
+            <strong>Sign-in cookies</strong> keep you signed in, as a guest or
+            with an account.
+          </li>
+          <li>
+            <strong>Your theme</strong> (light or dark), if you choose one, is
+            kept in local storage.
+          </li>
+          <li>
+            <strong>A demo marker</strong> in session storage keeps your guest
+            progress across a refresh and starts a fresh demo in a new session.
+          </li>
+        </ul>
+        <p>We set no advertising or analytics cookies.</p>
+      </Section>
+
+      {/* TODO-verify(#17): the button ships and the scopes stay email +
+          profile (Supabase's defaults). */}
+      <Section id="google" title="Google sign-in">
+        <p>
+          If you sign in with Google, we ask Google only for your email address
+          and basic profile. Google then shares a stable account identifier,
+          your email address and whether it&apos;s verified, your name and a
+          link to your profile picture. We don&apos;t get your Google password
+          or access to anything else in your Google account.
+        </p>
+        <p>
+          Linking Google to an existing guest account is planned, not available
+          yet.
+        </p>
+      </Section>
+
+      <Section id="turnstile" title="Bot protection (Cloudflare Turnstile)">
+        <p>
+          Starting a guest session and signing up are protected by Cloudflare
+          Turnstile, which checks that a real browser is making the request,
+          usually without showing you anything. To do that, Cloudflare processes
+          signals such as your IP address and browser and connection (TLS)
+          characteristics. Cloudflare handles this data under its own terms: see{' '}
+          <External href={ADDENDUM_URL}>
+            Cloudflare&apos;s Turnstile Privacy Addendum
+          </External>
+          .
+        </p>
+      </Section>
+
+      {/* TODO-verify(#28): rewrite as current behaviour once it ships. */}
+      <Section id="delete" title="Deleting your account">
+        <p>
+          <strong>Deleting your account from settings is planned.</strong> Until
+          it&apos;s available, email <Mail /> from your account&apos;s address
+          and we&apos;ll delete it.
+        </p>
+        <p>
+          Expenses and settlements you shared with a group also belong to its
+          other members, so they stay in the group after your account is
+          deleted, with your name but no email address or link to an account.
+        </p>
+      </Section>
+
+      <Section id="requests" title="Your requests">
+        <p>
+          To see, correct or delete your data, email <Mail />. That includes a
+          guest account you&apos;ve lost access to: tell us roughly when you
+          used it and what you entered. Guest accounts have no email address, so
+          we may not be able to find yours.
+        </p>
+      </Section>
+
+      {/* TODO-verify: hosting regions are deliberately not stated yet. */}
+      <Section id="processors" title="Who processes your data">
+        <p>These services run Expense Splitter:</p>
+        <ul>
+          <li>
+            <strong>Supabase:</strong> database and sign-in.
+          </li>
+          <li>
+            <strong>Vercel:</strong> website hosting.
+          </li>
+          <li>
+            <strong>Cloudflare:</strong> Turnstile bot protection.
+          </li>
+          <li>
+            <strong>Google:</strong> sign-in, if you use it.
+          </li>
+          <li>
+            <strong>Forward Email:</strong> account emails, such as confirming
+            your address.
+          </li>
+        </ul>
+        <p>
+          Exchange rates come from ExchangeRate-API. We request rates from it
+          and send it nothing about you.
+        </p>
+      </Section>
+
+      <Section id="contact" title="Contact">
+        <p>
+          Expense Splitter is run by {OPERATOR}. Email <Mail /> about anything
+          on this page.
+        </p>
+      </Section>
+
+      <p className="mt-12">
+        <Link
+          href="/"
+          className="font-semibold text-accent underline underline-offset-4 hover:text-accent-hover"
+        >
+          Back to Expense Splitter
+        </Link>
+      </p>
+    </main>
+  )
+}
