@@ -154,9 +154,21 @@ jobs:
         run: scripts/check-fresh.sh
         env:
           GH_TOKEN: ${{ github.token }}
+      # The upload must be exactly this commit: verify-prod-deploy.sh
+      # rejects a deployment marked as built from a dirty tree.
+      - name: The checkout is unmodified
+        run: test -z "$(git status --porcelain)"
       - name: Deploy
-        run: vercel deploy --prod --yes --token "$VERCEL_TOKEN"
+        id: deploy
+        run: |
+          url="$(vercel deploy --prod --yes --token "$VERCEL_TOKEN")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - name: The canonical domain serves this deployment of this commit
+        run: scripts/verify-prod-deploy.sh "$DEPLOYMENT_URL"
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Smoke production
         run: scripts/smoke.sh "$CANONICAL_URL" production
