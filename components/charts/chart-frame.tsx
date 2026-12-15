@@ -133,13 +133,15 @@ export function Tooltip({
   width: number
   lines: readonly string[]
 }) {
-  // Keep a ~160px box inside the chart.
+  // Keep a ~160px box inside the chart, and below a mark near the top so
+  // it never covers the caption.
   const left = Math.max(80, Math.min(width - 80, x))
+  const below = y < 64
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-border bg-surface px-2 py-1 text-sm whitespace-nowrap shadow-md"
-      style={{ left, top: y - 8 }}
+      className={`pointer-events-none absolute z-10 -translate-x-1/2 rounded-md border border-border bg-surface px-2 py-1 text-sm whitespace-nowrap shadow-md ${below ? '' : '-translate-y-full'}`}
+      style={{ left, top: below ? y + 14 : y - 8 }}
     >
       <div className="font-medium">{lines[0]}</div>
       {lines.slice(1).map((line, i) => (
