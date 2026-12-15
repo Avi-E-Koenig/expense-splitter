@@ -306,6 +306,39 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ select '[{}]'::jsonb $$`,
       /stranger got a group list/,
     ],
+    // #9: record_settlement.
+    [
+      'record_settlement for anon',
+      'grant execute on function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'record_settlement as an invoker',
+      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) security invoker',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a STABLE record_settlement',
+      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) stable',
+      /volatility or security mode changed/,
+    ],
+    [
+      'an old record_settlement overload left behind',
+      `create function public.record_settlement(p_group_id uuid) returns jsonb
+       language sql security invoker set search_path = '' as $$ select null::jsonb $$;
+       revoke all on function public.record_settlement(uuid) from public, anon, authenticated, service_role`,
+      /overloads/,
+    ],
+    [
+      'record_settlement accepting a stranger',
+      `create or replace function public.record_settlement(
+         p_group_id uuid, p_request_id uuid, p_from_member uuid,
+         p_to_member uuid, p_amount_minor text, p_currency text,
+         p_occurred_on date, p_note text default null)
+       returns jsonb language sql volatile security definer
+       set search_path = '' as $$ select '{}'::jsonb $$`,
+      /record_settlement accepted a stranger/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {

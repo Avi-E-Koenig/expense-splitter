@@ -240,7 +240,8 @@ begin
   end if;
 
   -- Functions: owned by the migrating role, search_path pinned. The
-  -- definers (is_group_member, seed_guest, save_expense), ledger_amount
+  -- definers (is_group_member, seed_guest, save_expense,
+  -- record_settlement), ledger_amount
   -- (the view calls it as the caller), get_group_snapshot and
   -- get_group_list (invokers):
   -- EXECUTE for authenticated only. Trigger, seed and lock internals
@@ -260,13 +261,15 @@ begin
      and (p.prosecdef is distinct from (p.oid in (
             'public.is_group_member(uuid)'::regprocedure,
             'public.seed_guest()'::regprocedure,
-            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure))
+            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+            'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
                'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -321,7 +324,8 @@ end
 $$;
 
 -- #8: the ledger write contract (lock_group_ledger, ledger_receipts),
--- save_expense, get_group_snapshot and get_group_list. The ledger block
+-- save_expense, get_group_snapshot and get_group_list; #9's
+-- record_settlement. The ledger block
 -- above already
 -- covers owner, search_path, definer flags, EXECUTE grants and the
 -- receipts table's RLS and grants; this adds what is specific to them.
@@ -333,6 +337,8 @@ declare
   snap constant regprocedure := 'public.get_group_snapshot(uuid)';
   list constant regprocedure := 'public.get_group_list()';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
+  settle constant regprocedure :=
+    'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)';
   n integer;
 begin
   -- Exactly one save_expense and one get_group_snapshot: a replacement
@@ -340,11 +346,12 @@ begin
   select count(*) into n from pg_catalog.pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('save_expense', 'get_group_snapshot', 'get_group_list',
-                       'lock_group_ledger');
-  if n <> 4 then
-    raise exception 'ledger writes: % save_expense/get_group_snapshot/get_group_list/lock_group_ledger overloads, expected 4', n;
+                       'lock_group_ledger', 'record_settlement');
+  if n <> 5 then
+    raise exception 'ledger writes: % save_expense/get_group_snapshot/get_group_list/lock_group_ledger/record_settlement overloads, expected 5', n;
   end if;
   if (select p.provolatile from pg_catalog.pg_proc p where p.oid = save) <> 'v'
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = settle) <> 'v'
      or (select p.provolatile from pg_catalog.pg_proc p where p.oid = snap) <> 's'
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = snap)
      or (select p.provolatile from pg_catalog.pg_proc p where p.oid = list) <> 's'
@@ -361,7 +368,7 @@ begin
   ) then
     raise exception 'ledger writes: ledger_receipts primary key changed';
   end if;
-  raise notice 'ledger writes: save_expense, snapshot and list reads, lock, receipts OK';
+  raise notice 'ledger writes: save_expense, record_settlement, snapshot and list reads, lock, receipts OK';
 end
 $$;
 
@@ -422,6 +429,17 @@ begin
   exception when insufficient_privilege then
     if sqlerrm <> 'NOT_A_MEMBER' then
       raise exception 'ledger smoke: save_expense said %, expected NOT_A_MEMBER', sqlerrm;
+    end if;
+  end;
+  -- #9: record_settlement refuses a stranger the same way.
+  begin
+    perform public.record_settlement(
+      current_setting('post_migrate.group')::uuid, gen_random_uuid(),
+      gen_random_uuid(), gen_random_uuid(), '100', 'USD', current_date);
+    raise exception 'ledger smoke: record_settlement accepted a stranger';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'NOT_A_MEMBER' then
+      raise exception 'ledger smoke: record_settlement said %, expected NOT_A_MEMBER', sqlerrm;
     end if;
   end;
   raise notice 'ledger smoke: a stranger sees nothing and writes nothing';

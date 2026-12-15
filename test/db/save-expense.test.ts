@@ -85,6 +85,7 @@ describe('save_expense', () => {
       )
       const after = await ledgerState(apt.groupId)
       expect(after).toEqual({
+        ...before,
         expenses: before.expenses + 1,
         splits: before.splits + 3,
         receipts: before.receipts + 1,
@@ -520,6 +521,7 @@ describe('save_expense', () => {
       const a = first.body as SaveResult
       expect(second.body).toEqual({ ...a, replayed: true })
       expect(await ledgerState(apt.groupId)).toEqual({
+        ...before,
         expenses: before.expenses + 1,
         splits: before.splits + 3,
         receipts: before.receipts + 1,
@@ -582,6 +584,7 @@ describe('save_expense', () => {
       expect(bodies.filter((b) => !b.replayed)).toHaveLength(1)
       expect(new Set(bodies.map((b) => b.ledger_revision)).size).toBe(1)
       expect(await ledgerState(apt.groupId)).toEqual({
+        ...before,
         expenses: before.expenses + 1,
         splits: before.splits + 3,
         receipts: before.receipts + 1,
@@ -751,6 +754,7 @@ describe('save_expense', () => {
       expect(limited).toHaveLength(3)
       expect(pgError(limited[0]!).code).toBe('P0001')
       expect(await ledgerState(g.groupId)).toEqual({
+        ...before,
         expenses: 1000,
         splits: before.splits + g.members.length,
         receipts: before.receipts + 1,

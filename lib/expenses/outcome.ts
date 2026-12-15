@@ -1,0 +1,119 @@
+/**
+ * save_expense's answer → what the form shows. The RPC raises its error
+ * code as the message (supabase/migrations/*_save_expense.sql); `details`
+ * narrows a few of them.
+ *
+ * Only a definite refusal is "rejected". Anything else (no response, a
+ * gateway or server error, an unrecognised answer) is "unknown": the
+ * write may have committed, so the form keeps the request and retries it
+ * unchanged, never under a new id.
+ */
+import type { DraftField, SaveOutcome } from './types'
+
+export interface RpcError {
+  code?: string
+  message?: string
+  details?: string | null
+}
+
+type Rejection = Extract<SaveOutcome, { status: 'rejected' }>
+
+const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
+  INVALID_AMOUNT: { field: 'amount', message: 'Enter an amount like 12.50.' },
+  UNSUPPORTED_CURRENCY: {
+    field: 'amount',
+    message: "This group's currency isn't supported.",
+  },
+  FX_RATE_REQUIRED: {
+    field: 'amount',
+    message: "For now, expenses are in the group's currency only.",
+  },
+  DESCRIPTION_INVALID: { field: 'description', message: 'Add a description.' },
+  NOTES_INVALID: {
+    field: 'notes',
+    message: 'Keep notes under 1001 characters.',
+  },
+  DATE_OUT_OF_RANGE: {
+    field: 'occurredOn',
+    message: "The date can't be in the future.",
+  },
+  PAYER_NOT_MEMBER: {
+    field: 'payerId',
+    message: 'The person who paid is no longer in the group.',
+    stale: true,
+  },
+  CATEGORY_NOT_IN_GROUP: {
+    field: 'categoryId',
+    message: 'That category no longer exists. Choose another.',
+    stale: true,
+  },
+  NOT_A_MEMBER: {
+    message: "You're no longer a member of this group.",
+  },
+  NOT_AUTHENTICATED: { message: 'Your session ended. Sign in again.' },
+  SESSION_CHANGED: {
+    message:
+      'You signed in as someone else in another tab. Reload to continue as them.',
+  },
+  EXPENSE_LIMIT: { message: 'This group has reached 1,000 expenses.' },
+  NULL_INPUT: {
+    message: 'Something was missing. Check the form and try again.',
+  },
+  IDEMPOTENCY_CONFLICT: {
+    message:
+      'This save clashed with an earlier one. Check the list before saving again.',
+  },
+}
+
+/** PARTICIPANTS_INVALID covers several cases: tell them apart. */
+function participants(details: string | null | undefined): Rejection {
+  if (details === 'not an active member') {
+    return {
+      status: 'rejected',
+      code: 'PARTICIPANTS_INVALID',
+      field: 'participantIds',
+      message: 'Someone you picked is no longer in the group.',
+      stale: true,
+    }
+  }
+  return {
+    status: 'rejected',
+    code: 'PARTICIPANTS_INVALID',
+    field: 'participantIds',
+    message:
+      details === 'count'
+        ? 'Pick at least one person to split with.'
+        : 'Check who the expense is split with.',
+  }
+}
+
+/**
+ * The outcome of a failed RPC call. `status` is the HTTP status (0 when
+ * there was no response).
+ */
+export function outcomeOfError(
+  error: RpcError | null | undefined,
+  status: number,
+): SaveOutcome {
+  // No response, or the server/gateway failed: it may have committed.
+  if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
+  const code = error.message ?? ''
+  if (code === 'PARTICIPANTS_INVALID') return participants(error.details)
+  const known = MESSAGES[code]
+  if (known) return { status: 'rejected', code, ...known }
+  // A refusal we don't recognise (e.g. PostgREST's own 4xx): nothing was
+  // written, but say it plainly.
+  if (status >= 400 && status < 500) {
+    return {
+      status: 'rejected',
+      code: code || `HTTP_${status}`,
+      message: "The expense couldn't be saved. Check the form and try again.",
+    }
+  }
+  return { status: 'unknown' }
+}
+
+/** The form fields a rejection points at, for focus and messages. */
+export function rejectionField(outcome: SaveOutcome): DraftField | undefined {
+  return outcome.status === 'rejected' ? outcome.field : undefined
+}
