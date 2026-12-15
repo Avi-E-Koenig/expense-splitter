@@ -1,0 +1,350 @@
+'use client'
+
+import { useEffect, useId, useRef } from 'react'
+import { formatMoney } from '@/lib/money/format'
+import type { DraftField } from '@/lib/expenses/types'
+import { useEntry } from './entry-provider'
+
+const input =
+  'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
+const chip =
+  'inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm font-semibold has-checked:border-accent has-checked:bg-accent-subtle has-focus-visible:outline-2 has-focus-visible:outline-focus'
+
+/**
+ * The add-expense form. Fast path first (amount, description, Save);
+ * everything with a good default sits in Details. Every control has a
+ * label; errors are tied to their control (aria-describedby) and focus
+ * moves to the first one after a failed submit (Details opens first when
+ * that field is inside it).
+ */
+export function ExpenseForm() {
+  const e = useEntry()
+  const { ctx, draft, errors } = e
+  const uid = useId()
+  const fid = (f: DraftField) => `${uid}-${f}`
+  const err = (f: DraftField) =>
+    errors[f]
+      ? { 'aria-invalid': true, 'aria-describedby': `${fid(f)}-error` }
+      : {}
+  const formRef = useRef<HTMLFormElement>(null)
+
+  // Focus a field when asked (after Details has rendered open).
+  useEffect(() => {
+    if (!e.focusRequest) return
+    const el = formRef.current?.querySelector<HTMLElement>(
+      `[data-field="${e.focusRequest.field}"]`,
+    )
+    el?.focus()
+  }, [e.focusRequest, e.detailsOpen])
+
+  const active = ctx.members.filter((m) => m.active)
+  const name = (id: string) => ctx.members.find((m) => m.id === id)?.name ?? ''
+  const selected = draft.participantIds.length
+
+  return (
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={(ev) => {
+        ev.preventDefault()
+        e.submit()
+      }}
+      className="flex flex-col gap-4"
+      aria-busy={e.saving || undefined}
+    >
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={fid('amount')} className="text-sm font-semibold">
+          Amount
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id={fid('amount')}
+            data-field="amount"
+            inputMode="decimal"
+            autoComplete="off"
+            className={`${input} text-lg`}
+            value={draft.amount}
+            onChange={(ev) => e.setField('amount', ev.target.value)}
+            {...err('amount')}
+          />
+          {/* One currency until #12 (FX): shown, not a choice. */}
+          <span className="rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
+            {ctx.currency}
+          </span>
+        </div>
+        <FieldError id={`${fid('amount')}-error`} text={errors.amount} />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={fid('description')} className="text-sm font-semibold">
+          Description
+        </label>
+        <input
+          id={fid('description')}
+          data-field="description"
+          autoComplete="off"
+          maxLength={200}
+          className={input}
+          value={draft.description}
+          onChange={(ev) => e.setField('description', ev.target.value)}
+          {...err('description')}
+        />
+        <FieldError
+          id={`${fid('description')}-error`}
+          text={errors.description}
+        />
+      </div>
+
+      <section
+        aria-label="Split preview"
+        className="rounded-md bg-bg-secondary p-3 text-sm"
+      >
+        {e.preview ? (
+          <ul className="flex flex-col gap-1">
+            {e.preview.map((s) => (
+              <li key={s.memberId} className="flex justify-between">
+                <span>
+                  {name(s.memberId)}
+                  {s.memberId === draft.payerId ? ' (paid)' : ''}
+                </span>
+                <span className="tabular-nums">
+                  {formatMoney(s.minor, ctx.currency)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-text-secondary">
+            Enter an amount to see each share.
+          </p>
+        )}
+      </section>
+
+      <details
+        open={e.detailsOpen}
+        onToggle={(ev) =>
+          e.setDetailsOpen((ev.target as HTMLDetailsElement).open)
+        }
+        className="rounded-md border border-border-subtle"
+      >
+        <summary className="flex min-h-11 cursor-pointer items-center px-3 font-semibold">
+          Details: {name(draft.payerId)} paid, split equally, {selected} of{' '}
+          {active.length}
+        </summary>
+        <div className="flex flex-col gap-4 p-3">
+          <fieldset
+            aria-describedby={
+              errors.payerId ? `${fid('payerId')}-error` : undefined
+            }
+          >
+            <legend className="text-sm font-semibold">Paid by</legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {active.map((m, i) => (
+                <label key={m.id} className={chip}>
+                  <input
+                    type="radio"
+                    name={fid('payerId')}
+                    className="sr-only"
+                    checked={draft.payerId === m.id}
+                    onChange={() => e.setField('payerId', m.id)}
+                    data-field={i === 0 ? 'payerId' : undefined}
+                  />
+                  {m.name}
+                </label>
+              ))}
+            </div>
+            <FieldError id={`${fid('payerId')}-error`} text={errors.payerId} />
+          </fieldset>
+
+          <fieldset
+            aria-describedby={[
+              `${fid('participantIds')}-count`,
+              errors.participantIds && `${fid('participantIds')}-error`,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <legend className="text-sm font-semibold">
+              Split equally between
+            </legend>
+            <p
+              id={`${fid('participantIds')}-count`}
+              aria-live="polite"
+              className="text-sm text-text-secondary"
+            >
+              {selected} of {active.length} selected
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {active.map((m, i) => (
+                <label key={m.id} className={chip}>
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={draft.participantIds.includes(m.id)}
+                    onChange={(ev) =>
+                      e.setField(
+                        'participantIds',
+                        ev.target.checked
+                          ? [...draft.participantIds, m.id]
+                          : draft.participantIds.filter((id) => id !== m.id),
+                      )
+                    }
+                    data-field={i === 0 ? 'participantIds' : undefined}
+                  />
+                  {m.name}
+                </label>
+              ))}
+            </div>
+            <FieldError
+              id={`${fid('participantIds')}-error`}
+              text={errors.participantIds}
+            />
+          </fieldset>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={fid('occurredOn')}
+              className="text-sm font-semibold"
+            >
+              Date
+            </label>
+            <input
+              id={fid('occurredOn')}
+              data-field="occurredOn"
+              type="date"
+              max={ctx.today}
+              className={input}
+              value={draft.occurredOn}
+              onChange={(ev) => e.setField('occurredOn', ev.target.value)}
+              {...err('occurredOn')}
+            />
+            <FieldError
+              id={`${fid('occurredOn')}-error`}
+              text={errors.occurredOn}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={fid('categoryId')}
+              className="text-sm font-semibold"
+            >
+              Category
+            </label>
+            <select
+              id={fid('categoryId')}
+              data-field="categoryId"
+              className={input}
+              value={draft.categoryId}
+              onChange={(ev) => e.setField('categoryId', ev.target.value)}
+              {...err('categoryId')}
+            >
+              {ctx.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <FieldError
+              id={`${fid('categoryId')}-error`}
+              text={errors.categoryId}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={fid('notes')} className="text-sm font-semibold">
+              Notes (optional)
+            </label>
+            <textarea
+              id={fid('notes')}
+              data-field="notes"
+              rows={2}
+              className={`${input} py-2`}
+              value={draft.notes}
+              onChange={(ev) => e.setField('notes', ev.target.value)}
+              {...err('notes')}
+            />
+            <FieldError id={`${fid('notes')}-error`} text={errors.notes} />
+          </div>
+        </div>
+      </details>
+
+      <FormStatus />
+
+      <button
+        type="submit"
+        disabled={e.saving}
+        className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 dark:text-bg-primary"
+      >
+        {e.saving ? 'Saving…' : e.unconfirmed ? 'Try again' : 'Save expense'}
+      </button>
+    </form>
+  )
+}
+
+function FieldError({ id, text }: { id: string; text?: string }) {
+  return text ? (
+    <p id={id} className="text-sm text-error">
+      {text}
+    </p>
+  ) : null
+}
+
+/** Whole-form messages: unconfirmed save, stale group, confirm-new. */
+function FormStatus() {
+  const e = useEntry()
+  if (e.confirmingNew) {
+    return (
+      <div
+        role="group"
+        aria-label="Unconfirmed save"
+        className="rounded-md border border-warning p-3 text-sm"
+      >
+        <p>
+          Your earlier save may have gone through. Saving these changes as a new
+          expense could add it twice. Check the list first.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="min-h-11 rounded-md border border-border px-4 font-semibold"
+            onClick={e.confirmNew}
+          >
+            Save as a new expense
+          </button>
+          <button
+            type="button"
+            className="min-h-11 rounded-md px-4 font-semibold"
+            onClick={e.cancelNew}
+          >
+            Keep editing
+          </button>
+        </div>
+      </div>
+    )
+  }
+  if (!e.formMessage && !e.stale) return null
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      {e.formMessage && <p className="text-error">{e.formMessage}</p>}
+      {e.stale && (
+        <button
+          type="button"
+          className="min-h-11 self-start rounded-md border border-border px-4 font-semibold"
+          onClick={e.refreshGroup}
+        >
+          Refresh the group (keeps what you typed)
+        </button>
+      )}
+      {e.unconfirmed && !e.saving && (
+        <button
+          type="button"
+          className="min-h-11 self-start rounded-md px-4 font-semibold underline"
+          onClick={e.discardUnconfirmed}
+        >
+          Discard the unconfirmed save
+        </button>
+      )}
+    </div>
+  )
+}

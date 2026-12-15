@@ -1,0 +1,361 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { EntryContext, SaveOutcome } from '@/lib/expenses/types'
+import { ExpenseEntryProvider } from './entry-provider'
+import { PendingExpenses, SaveNotice } from './entry-status'
+import { AddExpenseButton, ExpenseSheet } from './expense-sheet'
+
+const nav = vi.hoisted(() => ({
+  search: 'add=expense',
+  push: vi.fn(),
+  replace: vi.fn(),
+  refresh: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: nav.push,
+    replace: nav.replace,
+    refresh: nav.refresh,
+  }),
+  usePathname: () => '/groups/g1',
+  useSearchParams: () => new URLSearchParams(nav.search),
+}))
+const action = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => Promise<SaveOutcome>>(),
+)
+vi.mock('@/app/groups/[id]/expense-actions', () => ({
+  saveExpenseAction: (...a: unknown[]) => action(...a),
+}))
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ALEX = id(1)
+const BEN = id(2)
+const CARA = id(3)
+const ctx: EntryContext = {
+  userId: id(900),
+  groupId: id(800),
+  currency: 'USD',
+  meId: ALEX,
+  today: '2026-12-15',
+  members: [
+    { id: ALEX, name: 'Alex', order: 0, active: true },
+    { id: BEN, name: 'Ben', order: 1, active: true },
+    { id: CARA, name: 'Cara', order: 2, active: true },
+  ],
+  categories: [
+    { id: id(101), name: 'Food & Drink' },
+    { id: id(100), name: 'Other' },
+  ],
+}
+const saved = (expenseId = id(50)): SaveOutcome => ({
+  status: 'saved',
+  result: {
+    expense_id: expenseId,
+    replayed: false,
+    ledger_revision: '1',
+    currency: 'USD',
+    amount_minor: '10000',
+    group_amount_minor: '10000',
+    shares: [
+      { member_id: ALEX, share_minor: '3334', owed_minor: '3334' },
+      { member_id: BEN, share_minor: '3333', owed_minor: '3333' },
+      { member_id: CARA, share_minor: '3333', owed_minor: '3333' },
+    ],
+  },
+})
+
+function Page({ known = [] as string[] }) {
+  return (
+    <ExpenseEntryProvider ctx={ctx} knownExpenseIds={known}>
+      <AddExpenseButton />
+      <SaveNotice />
+      <PendingExpenses />
+      <ExpenseSheet />
+    </ExpenseEntryProvider>
+  )
+}
+
+const amount = () => screen.getByLabelText('Amount')
+const description = () => screen.getByLabelText('Description')
+const save = () =>
+  screen.getByRole('button', { name: /save expense|try again/i })
+
+async function fill(
+  user: ReturnType<typeof userEvent.setup>,
+  a = '100',
+  d = 'Dinner',
+) {
+  await user.clear(amount())
+  await user.type(amount(), a)
+  await user.clear(description())
+  await user.type(description(), d)
+}
+
+beforeEach(() => {
+  nav.search = 'add=expense'
+  nav.push.mockReset()
+  nav.replace.mockReset()
+  nav.refresh.mockReset()
+  action.mockReset()
+  localStorage.clear()
+})
+
+describe('add expense', () => {
+  it('opens from the URL with focus on the amount and sensible defaults', () => {
+    render(<Page />)
+    expect(
+      screen.getByRole('region', { name: 'Add an expense' }),
+    ).toBeInTheDocument()
+    expect(amount()).toHaveFocus()
+    expect(
+      screen.getByText(/Alex paid, split equally, 3 of 3/),
+    ).toBeInTheDocument()
+  })
+
+  it('is closed without the URL param; the button opens it by push', async () => {
+    nav.search = 'tab=balances'
+    const user = userEvent.setup()
+    render(<Page />)
+    expect(screen.queryByRole('region', { name: 'Add an expense' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Add expense' }))
+    expect(nav.push).toHaveBeenCalledWith(
+      '/groups/g1?tab=balances&add=expense',
+      { scroll: false },
+    )
+  })
+
+  it('Esc closes by replace, keeping other params', async () => {
+    nav.search = 'tab=balances&add=expense'
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.keyboard('{Escape}')
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1?tab=balances', {
+      scroll: false,
+    })
+  })
+
+  it('previews each share with the leftover cent to the payer', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.type(amount(), '100')
+    const preview = screen.getByRole('region', { name: 'Split preview' })
+    expect(
+      within(preview).getByText('Alex (paid)').nextSibling,
+    ).toHaveTextContent('$33.34')
+    expect(within(preview).getAllByText('$33.33')).toHaveLength(2)
+  })
+
+  it('a failed check focuses the first problem, opening Details for it', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(save())
+    expect(amount()).toHaveFocus()
+    expect(amount()).toHaveAccessibleDescription('Enter an amount.')
+
+    await fill(user)
+    const details = screen.getByText(/split equally/).closest('details')!
+    expect(details.open).toBe(false)
+    // Untick everyone: the error is inside the collapsed Details.
+    details.open = true
+    for (const name of ['Alex', 'Ben', 'Cara']) {
+      await user.click(within(details).getAllByRole('checkbox', { name })[0]!)
+    }
+    details.open = false
+    await user.click(save())
+    await waitFor(() => expect(details.open).toBe(true))
+    expect(screen.getAllByRole('checkbox')[0]).toHaveFocus()
+    expect(
+      screen.getByText('Pick at least one person to split with.'),
+    ).toBeInTheDocument()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  it('saves once, closes, announces and reconciles the pending row by id', async () => {
+    let resolve!: (o: SaveOutcome) => void
+    action.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await fill(user)
+    await user.click(save())
+    await user.click(screen.getByRole('button', { name: 'Saving…' }))
+    expect(action).toHaveBeenCalledTimes(1)
+    const [userId, args] = action.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ]
+    expect(userId).toBe(ctx.userId)
+    expect(args).toMatchObject({
+      p_amount_minor: '10000',
+      p_description: 'Dinner',
+    })
+    expect(
+      screen.getByText('Saving…', { selector: 'span' }),
+    ).toBeInTheDocument()
+
+    await act(async () => resolve(saved()))
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    expect(
+      screen.getByText('Saved Dinner, $100.00.', {
+        selector: 'p:not(.sr-only)',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector('[aria-live="polite"].sr-only'),
+    ).toHaveTextContent('Saved Dinner, $100.00.')
+    // Still listed until the server's data has it, then gone (no dup).
+    expect(
+      screen.getByRole('list', { name: 'Expenses being saved' }),
+    ).toBeInTheDocument()
+    rerender(<Page known={[id(50)]} />)
+    expect(
+      screen.queryByRole('list', { name: 'Expenses being saved' }),
+    ).toBeNull()
+    expect(localStorage.length).toBe(1) // only the last category
+  })
+
+  it('shows where the saved shares differ from the preview', async () => {
+    const outcome = saved()
+    if (outcome.status === 'saved') {
+      outcome.result.shares[0]!.share_minor = '3333'
+      outcome.result.shares[1]!.share_minor = '3334'
+    }
+    action.mockResolvedValue(outcome)
+    const user = userEvent.setup()
+    render(<Page />)
+    await fill(user)
+    await user.click(save())
+    expect(
+      await screen.findByText('The saved shares differ from the preview:'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Alex: $33.34 → $33.33')).toBeInTheDocument()
+  })
+
+  describe('no answer (unknown)', () => {
+    it('keeps the draft, remembers the request, retries it unchanged', async () => {
+      action.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      expect(
+        await screen.findByText(/couldn't confirm the save/),
+      ).toBeInTheDocument()
+      expect(amount()).toHaveValue('100')
+      expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+      const first = (
+        action.mock.calls[0] as [string, { p_request_id: string }]
+      )[1]
+      expect(
+        localStorage.getItem(
+          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`,
+        ),
+      ).toContain(first.p_request_id)
+
+      action.mockResolvedValueOnce(saved())
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      const second = (
+        action.mock.calls[1] as [string, { p_request_id: string }]
+      )[1]
+      expect(second).toEqual(first)
+      await screen.findByText('Saved Dinner, $100.00.', {
+        selector: 'p:not(.sr-only)',
+      })
+      expect(
+        localStorage.getItem(
+          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`,
+        ),
+      ).toBeNull()
+    })
+
+    it('asks before saving a changed draft under a new id', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      await user.type(amount(), '5')
+      await user.click(save())
+      expect(screen.getByText(/could add it twice/)).toBeInTheDocument()
+      expect(action).toHaveBeenCalledTimes(1)
+
+      action.mockResolvedValueOnce(saved(id(51)))
+      await user.click(
+        screen.getByRole('button', { name: 'Save as a new expense' }),
+      )
+      const [, a1] = action.mock.calls[0] as [string, { p_request_id: string }]
+      const [, a2] = action.mock.calls[1] as [
+        string,
+        { p_request_id: string; p_amount_minor: string },
+      ]
+      expect(a2.p_request_id).not.toBe(a1.p_request_id)
+      expect(a2.p_amount_minor).toBe('100500')
+    })
+
+    it('restores an unconfirmed save after a reload, for the same user and group only', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      const { unmount } = render(<Page />)
+      await fill(user, '42', 'Taxi')
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      unmount()
+
+      render(<Page />)
+      expect(await screen.findByDisplayValue('42.00')).toBeInTheDocument()
+      expect(screen.getByDisplayValue('Taxi')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Try again' }),
+      ).toBeInTheDocument()
+    })
+  })
+
+  describe('refused (rejected)', () => {
+    it('a stale member: message on the field, a refresh that keeps the draft', async () => {
+      action.mockResolvedValue({
+        status: 'rejected',
+        code: 'PARTICIPANTS_INVALID',
+        field: 'participantIds',
+        message: 'Someone you picked is no longer in the group.',
+        stale: true,
+      })
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      expect(
+        await screen.findAllByText(
+          'Someone you picked is no longer in the group.',
+        ),
+      ).not.toHaveLength(0)
+      expect(screen.getByText(/split equally/).closest('details')!.open).toBe(
+        true,
+      )
+      await user.click(
+        screen.getByRole('button', { name: /Refresh the group/ }),
+      )
+      expect(nav.refresh).toHaveBeenCalled()
+      expect(amount()).toHaveValue('100')
+      // A refusal wrote nothing: nothing is left unconfirmed.
+      expect(screen.queryByText('Not confirmed')).toBeNull()
+    })
+
+    it('a session that changed in another tab is refused, not saved as them', async () => {
+      action.mockResolvedValue({
+        status: 'rejected',
+        code: 'SESSION_CHANGED',
+        message:
+          'You signed in as someone else in another tab. Reload to continue as them.',
+      })
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      expect(
+        await screen.findAllByText(/signed in as someone else/),
+      ).not.toHaveLength(0)
+      expect(amount()).toHaveValue('100')
+    })
+  })
+})
