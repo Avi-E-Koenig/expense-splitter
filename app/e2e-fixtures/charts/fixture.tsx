@@ -13,7 +13,7 @@ import {
   spendingOverTime,
 } from '@/lib/charts/shape'
 import type { ChartFilters } from '@/lib/charts/types'
-import { activity, members } from './data'
+import { activity, extremeActivity, extremeMembers, members } from './data'
 
 const FILTERS: { label: string; filters: ChartFilters }[] = [
   { label: 'All', filters: {} },
@@ -23,13 +23,20 @@ const FILTERS: { label: string; filters: ChartFilters }[] = [
   { label: 'Nothing', filters: { from: '2025-01-01' } },
 ]
 
+const DATA = {
+  trip: { activity, members },
+  extreme: { activity: extremeActivity, members: extremeMembers },
+}
+
 // Colours follow the unfiltered order, so a filter never repaints a slice.
-const colorOrder = categoryBreakdown(chartExpenses(activity)).slices.map(
-  (s) => s.name,
-)
+const colorOrderOf = (items: typeof activity) =>
+  categoryBreakdown(chartExpenses(items)).slices.map((s) => s.name)
 
 export function ChartsFixture() {
   const [active, setActive] = useState(0)
+  const [data, setData] = useState<keyof typeof DATA>('trip')
+  const { activity, members } = DATA[data]
+  const colorOrder = colorOrderOf(activity)
   const { filters } = FILTERS[active]
   const expenses = chartExpenses(activity, filters)
   return (
@@ -52,6 +59,14 @@ export function ChartsFixture() {
           </button>
         ))}
       </div>
+      <button
+        type="button"
+        aria-pressed={data === 'extreme'}
+        onClick={() => setData((d) => (d === 'trip' ? 'extreme' : 'trip'))}
+        className="mb-6 min-h-11 rounded-md border border-border px-3 text-sm aria-pressed:bg-accent-subtle"
+      >
+        Extreme data
+      </button>
       <ChartExportProvider
         info={{
           groupName: 'Trip to Japan',
@@ -59,7 +74,7 @@ export function ChartsFixture() {
           ...exportRange(expenses, filters),
         }}
       >
-        <div className="grid gap-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <SpendingChart
             series={spendingOverTime(expenses, filters)}
             currency="USD"
