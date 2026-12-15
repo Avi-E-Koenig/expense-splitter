@@ -15,6 +15,7 @@ it.each([
   /turnstile/i,
   /deleting your account/i,
   /who processes/i,
+  /your requests/i,
   /contact/i,
 ])('has a section about %s', (name) => {
   render(<Privacy />)
@@ -36,4 +37,35 @@ it("links to Cloudflare's Turnstile privacy addendum", () => {
     'href',
     'https://www.cloudflare.com/turnstile-privacy-policy/',
   )
+})
+
+const CONTACT = 'privacy@avi-koenig.dev'
+
+it('names the operator and gives a private contact address', () => {
+  render(<Privacy />)
+  expect(screen.getAllByText(/avi e\. koenig/i).length).toBeGreaterThan(0)
+  for (const link of screen.getAllByRole('link', { name: CONTACT }))
+    expect(link).toHaveAttribute('href', `mailto:${CONTACT}`)
+  expect(screen.queryByRole('link', { name: /github/i })).toBeNull()
+})
+
+it('marks account deletion as planned, not live', () => {
+  render(<Privacy />)
+  const section = screen
+    .getByRole('heading', { level: 2, name: /deleting your account/i })
+    .closest('section')!
+  expect(section).toHaveTextContent(/planned/i)
+})
+
+it('warns guests not to enter real financial information', () => {
+  render(<Privacy />)
+  expect(
+    screen.getByText(/don.t enter sensitive or real financial/i),
+  ).toBeInTheDocument()
+})
+
+it('makes no absolute tracking claim', () => {
+  const { container } = render(<Privacy />)
+  expect(container).not.toHaveTextContent(/no tracking/i)
+  expect(container).not.toHaveTextContent(/only receives what it needs/i)
 })
