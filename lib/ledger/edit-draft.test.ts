@@ -132,6 +132,20 @@ describe('conflictChanges', () => {
     ])
   })
 
+  it.each(['', '2024-13-45', 'soon'])(
+    'shows a date the form holds mid-edit (%j) without formatting it',
+    (occurredOn) => {
+      const mine = { ...draftFromExpense(item, ctx), occurredOn }
+      expect(conflictChanges(item, mine, ctx)).toEqual([
+        {
+          label: 'Date',
+          latest: 'Mar 10, 2024',
+          mine: occurredOn === '' ? '(none)' : occurredOn,
+        },
+      ])
+    },
+  )
+
   it('is empty when the form already matches the latest', () => {
     expect(conflictChanges(item, draftFromExpense(item, ctx), ctx)).toEqual([])
   })

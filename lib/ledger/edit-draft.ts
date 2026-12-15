@@ -4,6 +4,7 @@
  * "balances will recompute" warning, and what a conflict would overwrite.
  */
 import type { ActivityItem, ExpenseItem } from '@/lib/dashboard/rows'
+import { isDay } from '@/lib/dashboard/filters'
 import { formatDay, money } from '@/lib/dashboard/present'
 import { amountToString } from '@/lib/money/decimal'
 import { amountMinor } from '@/lib/expenses/draft'
@@ -100,6 +101,8 @@ export function conflictChanges(
       .join(', ')
   const category = (id: string) =>
     ctx.categories.find((c) => c.id === id)?.name ?? ''
+  // The form may hold anything mid-edit: never format what isn't a day.
+  const day = (d: string) => (isDay(d) ? formatDay(d) : d.trim())
   const mineMinor = amountMinor(draft, ctx)
   const rows: [string, string, string][] = [
     [
@@ -114,7 +117,7 @@ export function conflictChanges(
       people(latest.splits.map((s) => s.memberId)),
       people(draft.participantIds),
     ],
-    ['Date', formatDay(latest.occurredOn), formatDay(draft.occurredOn)],
+    ['Date', day(latest.occurredOn), day(draft.occurredOn)],
     ['Category', latest.category.name, category(draft.categoryId)],
     ['Notes', latest.notes ?? '', draft.notes.trim()],
   ]
