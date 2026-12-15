@@ -1,0 +1,92 @@
+import { readFile } from 'node:fs/promises'
+import { expect, test, type Page } from '@playwright/test'
+import { needsStack } from './support/auth'
+import { parseCsvStrict } from './support/csv'
+import { dashboardGuests, signInAs } from './support/guest'
+
+// #23: the CSV export of the seeded Trip to Japan (read-only, shared owner
+// guest). The file is parsed strictly: BOM, CRLF everywhere, RFC 4180
+// quoting, one width. "Opens in Excel/Sheets/LibreOffice" itself is a
+// manual check.
+
+test.beforeEach(needsStack)
+
+async function download(page: Page) {
+  const link = page
+    .getByRole('region', { name: 'Activity' })
+    .getByRole('link', { name: /^Download CSV/ })
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    link.click(),
+  ])
+  const bytes = await readFile((await file.path())!)
+  return { name: file.suggestedFilename(), bytes }
+}
+
+test('downloads every expense, then only the filtered ones', async ({
+  page,
+  baseURL,
+}) => {
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  const path = `/groups/${owner.groups.grp_japan_2024}`
+  await page.goto(path)
+
+  const all = await download(page)
+  expect(all.name).toBe('trip-to-japan.csv')
+  // UTF-8 BOM, so Excel reads it as UTF-8.
+  expect([...all.bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+  const rows = parseCsvStrict(all.bytes.toString('utf8').slice(1))
+  expect(rows[0]).toEqual([
+    'Date',
+    'Description',
+    'Amount',
+    'Currency',
+    'Category',
+    'Paid by',
+    'Split type',
+    'Alex Chen',
+    'Jordan Park',
+    'Sam Rivera',
+    'Taylor Kim',
+  ])
+  expect(rows).toHaveLength(14) // 13 expenses, no settlements
+  expect(rows).toContainEqual([
+    '2024-03-25',
+    'Izakaya dinner in Dotonbori',
+    '42600',
+    'JPY',
+    'Food & Drink',
+    'Alex Chen',
+    'Shares',
+    '14200',
+    '14200',
+    '7100',
+    '7100',
+  ])
+  // Taylor skipped the castle: an empty cell, not 0.
+  expect(rows.find((r) => r[1] === 'Osaka Castle entry')?.[10]).toBe('')
+
+  await page.goto(
+    `${path}?category=Food+%26+Drink&from=2024-03-01&to=2024-03-31`,
+  )
+  const food = await download(page)
+  expect(food.name).toBe('trip-to-japan_2024-03-01_2024-03-31_filtered.csv')
+  const foodRows = parseCsvStrict(food.bytes.toString('utf8').slice(1))
+  expect(foodRows.slice(1).map((r) => r[1])).toEqual([
+    'Izakaya dinner in Dotonbori',
+    'Osaka street food tour',
+    'Fushimi Inari snacks & drinks',
+    'Sushi Dai at Tsukiji',
+  ])
+})
+
+test('a stranger gets a 404, not the file', async ({ page, baseURL }) => {
+  const { owner, stranger } = dashboardGuests()
+  await signInAs(page.context(), baseURL, stranger)
+  const res = await page.request.get(
+    `/groups/${owner.groups.grp_japan_2024}/export.csv`,
+  )
+  expect(res.status()).toBe(404)
+  expect(res.headers()['cache-control']).toBe('private, no-store')
+})
