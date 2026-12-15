@@ -12,8 +12,9 @@ import { ADD_BUTTON_ID, useEntry } from './entry-provider'
  * side column the page lays out next to the dashboard (see the page's
  * grid), so it never covers anything there. On small screens it does
  * overlay the page's lower part, so while it is open the page reserves
- * that height as scroll padding: anything focused behind it scrolls into
- * view above it (WCAG 2.4.11).
+ * that height twice over: as body padding (real room, so the page's last
+ * controls can scroll above the sheet) and as scroll padding (so anything
+ * focused behind it scrolls into view above it, WCAG 2.4.11).
  *
  * Opening focuses the amount; Esc or Close closes and returns focus to the
  * control that opened it (or the Add button).
@@ -31,12 +32,13 @@ export function ExpenseSheet() {
   useEffect(() => {
     if (!e.isOpen || !ref.current) return
     const root = document.documentElement
+    const body = document.body
     const sync = () => {
       const small =
         window.matchMedia?.('(max-width: 63.999rem)').matches ?? false
-      root.style.scrollPaddingBottom = small
-        ? `${ref.current?.offsetHeight ?? 0}px`
-        : ''
+      const height = small ? `${ref.current?.offsetHeight ?? 0}px` : ''
+      root.style.scrollPaddingBottom = height
+      body.style.paddingBottom = height
     }
     sync()
     const observer =
@@ -45,6 +47,7 @@ export function ExpenseSheet() {
     return () => {
       observer?.disconnect()
       root.style.scrollPaddingBottom = ''
+      body.style.paddingBottom = ''
     }
   }, [e.isOpen])
 
