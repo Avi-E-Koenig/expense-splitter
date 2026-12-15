@@ -1,44 +1,35 @@
 /**
- * What the charts read from the ledger. These are the subsets of the
- * dashboard's ActivityItem / Member types (lib/dashboard/rows.ts, #54) that
- * the charts use, so the dashboard's own rows pass in unchanged. Once #54 is
- * on main they can become Pick<>s of those types.
+ * What the charts read from the ledger: the subsets of the dashboard's rows
+ * (lib/dashboard/rows.ts) they use, so the dashboard's own ActivityItem and
+ * Member values pass in unchanged, and fixtures and tests need only these
+ * fields.
  *
  * Amounts are group-currency minor units, as bigint.
  */
+import type {
+  ExpenseItem,
+  Member,
+  SettlementItem,
+  Split,
+} from '@/lib/dashboard/rows'
 
-export interface ChartSplit {
-  memberId: string
-  /** This member's share, in the group currency. */
-  owed: bigint
-}
+/** A member's share of an expense; `owed` is in the group currency. */
+export type ChartSplit = Pick<Split, 'memberId' | 'owed'>
 
-export interface ChartExpense {
-  kind: 'expense'
-  id: string
-  payerId: string
-  /** A `date` column: "2024-03-27". */
-  occurredOn: string
-  groupAmount: bigint
-  category: { name: string; icon: string }
-  splits: readonly ChartSplit[]
-}
+export type ChartExpense = Pick<
+  ExpenseItem,
+  'kind' | 'id' | 'payerId' | 'occurredOn' | 'groupAmount' | 'category'
+> & { splits: readonly ChartSplit[] }
 
 /** Settlements move money between members; they are never spending. */
-export interface ChartSettlement {
-  kind: 'settlement'
-  id: string
-  occurredOn: string
-  groupAmount: bigint
-}
+export type ChartSettlement = Pick<
+  SettlementItem,
+  'kind' | 'id' | 'occurredOn' | 'groupAmount'
+>
 
 export type ChartActivity = ChartExpense | ChartSettlement
 
-export interface ChartMember {
-  id: string
-  name: string
-  removed: boolean
-}
+export type ChartMember = Pick<Member, 'id' | 'name' | 'removed'>
 
 /**
  * The dashboard's active filters (#14), all combinable. Dates are inclusive
