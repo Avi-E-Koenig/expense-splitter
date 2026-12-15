@@ -31,10 +31,36 @@ describe('guardFormula', () => {
     ['\u2067-1', "'\u2067-1"],
     ['\u2068@x', "'\u2068@x"],
     ['\u2069＝1', "'\u2069＝1"],
-    [' \t\u200B =1', "' \t\u200B =1"],
+    // The TAB also starts a segment a TAB-delimited import reads as its own
+    // cell, so that segment is guarded too (#80).
+    [' \t\u200B =1', "' \t'\u200B =1"],
   ])('neutralises a leading trigger: %j', (input, expected) => {
     expect(guardFormula(input)).toBe(expected)
   })
+
+  it.each([
+    // Semicolon-locale Excel splits a comma CSV on ";": each segment is a
+    // cell there, so a trigger that starts one is guarded (#80).
+    ['Lunch;=1+1;', "Lunch;'=1+1;"],
+    ['a;+1', "a;'+1"],
+    ['a; -1', "a;' -1"],
+    ['a;\u00A0\u200B@x', "a;'\u00A0\u200B@x"],
+    ['a;b;=c', "a;b;'=c"],
+    // The same after a TAB (a TAB-delimited import).
+    ['Lunch\t=1+1', "Lunch\t'=1+1"],
+    ['a\t @x', "a\t' @x"],
+    // Both at once, and a leading trigger too.
+    ['=a;=b\t=c', "'=a;'=b\t'=c"],
+  ])('neutralises a trigger after ; or TAB: %j', (input, expected) => {
+    expect(guardFormula(input)).toBe(expected)
+  })
+
+  it.each(['a;b', 'a; b', 'x\ty', 'a=b;c-d', 'Lunch;12.50'])(
+    'leaves a segment without a trigger alone: %j',
+    (input) => {
+      expect(guardFormula(input)).toBe(input)
+    },
+  )
 
   it.each(['plain', '12.50', 'a=b', 'x-1', '', ' plain', '\u00A012', '\u200B'])(
     'leaves %j alone',
@@ -55,6 +81,12 @@ describe('encodeCell', () => {
     expect(encodeCell('say "hi"')).toBe('"say ""hi"""')
     expect(encodeCell('line1\r\nline2')).toBe('"line1\r\nline2"')
     expect(encodeCell('cr\ronly')).toBe('"cr\ronly"')
+  })
+
+  it('quotes a value with ; or TAB, so a semicolon- or TAB-delimited import keeps it one cell', () => {
+    expect(encodeCell('a;b')).toBe('"a;b"')
+    expect(encodeCell('x\ty')).toBe('"x\ty"')
+    expect(encodeCell('Lunch;=1+1;')).toBe(`"Lunch;'=1+1;"`)
   })
 
   it('always quotes a guarded value (OWASP: prefix and quote)', () => {

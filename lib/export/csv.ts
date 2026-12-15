@@ -4,8 +4,9 @@
  * can both use it.
  *
  * - Records end with CRLF, the last one too (RFC 4180 §2.1-2.2).
- * - A cell is quoted when it holds a comma, a double quote, CR or LF, and
- *   its quotes are doubled (§2.6-2.7). Other cells stay bare.
+ * - A cell is quoted when it holds a comma, a double quote, CR or LF (and
+ *   a ";" or TAB, for importers that split on those), and its quotes are
+ *   doubled (§2.6-2.7). Other cells stay bare.
  * - Every cell goes through `guardFormula` first (OWASP "CSV Injection"):
  *   a value that a spreadsheet could read as a formula gets a leading `'`
  *   and is always quoted.
@@ -28,15 +29,30 @@ export const UTF8_BOM = '\uFEFF'
 const FORMULA_TRIGGER =
   /^[\p{White_Space}\p{Cf}]*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/u
 
-const NEEDS_QUOTES = /[",\r\n]/
+/**
+ * ";" and TAB too: a semicolon-locale Excel reads a comma CSV split on ";",
+ * and a TAB-delimited import splits on TAB. Quoted, the field stays one
+ * cell there as well.
+ */
+const NEEDS_QUOTES = /[",;\t\r\n]/
+
+/** The delimiters other importers split on (see NEEDS_QUOTES), kept. */
+const SEGMENT = /([;\t])/
 
 /**
  * Prefix `'` to a value a spreadsheet would read as a formula, also when
  * the trigger sits behind leading whitespace or invisible characters. The
- * original value is kept whole after the `'`.
+ * same for each segment after a ";" or TAB, which a semicolon- or
+ * TAB-delimited import would read as a cell of its own: "Lunch;=1+1"
+ * becomes "Lunch;'=1+1". Nothing else changes.
  */
 export function guardFormula(value: string): string {
-  return FORMULA_TRIGGER.test(value) ? `'${value}` : value
+  const parts = value.split(SEGMENT)
+  for (let i = 2; i < parts.length; i += 2) {
+    if (FORMULA_TRIGGER.test(parts[i]!)) parts[i] = `'${parts[i]}`
+  }
+  const guarded = parts.join('')
+  return FORMULA_TRIGGER.test(value) ? `'${guarded}` : guarded
 }
 
 /** One cell, guarded and quoted as needed. */
