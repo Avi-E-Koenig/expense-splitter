@@ -1,5 +1,6 @@
 // @vitest-environment node
 import fc from 'fast-check'
+import { DEFAULT_FILTERS } from '@/lib/dashboard/filters'
 import type {
   ActivityItem,
   Balance,
@@ -11,6 +12,7 @@ import {
   editedExpense,
   overlayActivity,
   overlayBalances,
+  overlaidView,
   type Mutation,
 } from './overlay'
 
@@ -123,6 +125,42 @@ describe('overlayActivity', () => {
 
   it('is the snapshot with no mutations', () => {
     expect(overlayActivity(snapshot, [])).toEqual(snapshot)
+  })
+})
+
+describe('overlaidView', () => {
+  const at = (item: ExpenseItem, occurredOn: string): ExpenseItem => ({
+    ...item,
+    occurredOn,
+  })
+  const older = at(expense('older', A, { a: 10n }), '2024-03-01')
+  const newer = at(expense('newer', A, { a: 10n }), '2024-03-20')
+  const edit = (next: ExpenseItem): Mutation => ({
+    kind: 'edit',
+    key: 'k',
+    expenseId: next.id,
+    next,
+  })
+
+  it('re-sorts an edit that moves a row to another date', () => {
+    const view = overlaidView(
+      [newer, older],
+      [edit(at(older, '2024-03-30'))],
+      DEFAULT_FILTERS,
+    )
+    expect(view.map((i) => i.id)).toEqual(['older', 'newer'])
+  })
+
+  it('filters after the overlay: an edit leaves or enters the results', () => {
+    const food = { ...DEFAULT_FILTERS, category: 'Food & Drink' }
+    const gear = { ...older, category: { name: 'Gear', icon: 'x' } }
+    expect(
+      overlaidView([newer, older], [edit(gear)], food).map((i) => i.id),
+    ).toEqual(['newer'])
+    const intoFood = { ...gear, category: newer.category }
+    expect(
+      overlaidView([newer, gear], [edit(intoFood)], food).map((i) => i.id),
+    ).toEqual(['newer', 'older'])
   })
 })
 

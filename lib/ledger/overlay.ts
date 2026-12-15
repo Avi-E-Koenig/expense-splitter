@@ -9,7 +9,13 @@
  * returned the ledger revision its write produced, and the page's
  * snapshot is at or past that revision.
  */
-import type { ActivityItem, Balance, ExpenseItem } from '@/lib/dashboard/rows'
+import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
+import {
+  newestFirst,
+  type ActivityItem,
+  type Balance,
+  type ExpenseItem,
+} from '@/lib/dashboard/rows'
 
 export type Mutation =
   | {
@@ -61,6 +67,22 @@ export function overlayActivity(
     else if (m.kind === 'edit') out.push(m.next)
   }
   return out
+}
+
+/**
+ * The list a page shows: the WHOLE snapshot through the overlay, then the
+ * page's filters, then the snapshot's order. An edit can move a row (a
+ * new date) or take it out of the filtered results (a new category), so
+ * overlaying an already-filtered list would be wrong.
+ */
+export function overlaidView(
+  snapshot: readonly ActivityItem[],
+  mutations: readonly Mutation[],
+  filters: DashboardFilters,
+): ActivityItem[] {
+  return applyFilters(overlayActivity(snapshot, mutations), filters).sort(
+    newestFirst,
+  )
 }
 
 type Totals = Pick<Balance, 'paid' | 'owed' | 'settledOut' | 'settledIn'>

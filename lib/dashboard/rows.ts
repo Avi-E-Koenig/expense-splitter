@@ -219,7 +219,7 @@ export function parseSettlementRow(value: unknown): SettlementItem {
 // Newest first. occurred_on is the date the user picked; created_at (the
 // real time, kept by the seed) orders a day's entries; the id makes ties
 // deterministic.
-function newestFirst(
+export function newestFirst(
   a: { occurredOn: string; createdAt: string; id: string },
   b: { occurredOn: string; createdAt: string; id: string },
 ): number {
