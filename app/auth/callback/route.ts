@@ -47,10 +47,16 @@ export async function GET(request: NextRequest) {
   let route: ReturnType<typeof createRouteClient> | undefined
   try {
     route = createRouteClient(request)
-    const { error } = await route.supabase.auth.exchangeCodeForSession(
+    const { data, error } = await route.supabase.auth.exchangeCodeForSession(
       link.code,
     )
-    if (!error) return route.apply(redirect(link.next))
+    // supabase-js marks a reset's PKCE flow in the stored verifier and
+    // returns it as data.redirectType (not in its types yet). A caller's
+    // ?type= never counts here.
+    const redirectType = (data as { redirectType?: string | null } | null)
+      ?.redirectType
+    const to = redirectType === 'recovery' ? '/update-password' : link.next
+    if (!error) return route.apply(redirect(to))
   } catch {
     // Misconfiguration or a network failure: the same generic error.
   }

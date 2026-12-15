@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test'
 import {
   ageSession,
+  appEmailLink,
   emailCode,
   expiredSessionCookies,
   needsDb,
@@ -8,6 +9,7 @@ import {
   passwordWorks,
   randomPassword,
   signedInAccount,
+  supabaseVerifyUrl,
 } from './support/auth'
 
 // /update-password against real GoTrue (GPT on #52, items 1, 2 and 9):
@@ -104,4 +106,29 @@ test.describe('an old session needs a code (secure_password_change)', () => {
     expect(await passwordWorks(a.email, password)).toBe(true)
     expect(await passwordWorks(a.email, a.password)).toBe(false)
   })
+})
+
+test('after a template rollback, Supabase’s own reset link still lands on /update-password', async ({
+  page,
+  baseURL,
+}) => {
+  // The reset form passes redirectTo, which the default template's
+  // /auth/v1/verify link uses. The browser holds the PKCE verifier the
+  // action set, so the callback exchanges the code.
+  const a = await signedInAccount('pw-rollback')
+  await page.goto('/forgot-password')
+  await page.getByLabel('Email').fill(a.email)
+  const button = page.getByRole('button', { name: 'Send reset link' })
+  await expect(button).toBeEnabled({ timeout: 15_000 })
+  await button.click()
+  await expect(page.getByText(/If an account exists/)).toBeVisible()
+
+  const link = new URL(await appEmailLink(a.email, 'recovery'), baseURL)
+  const hash = link.searchParams.get('token_hash')!
+  expect(hash).toMatch(/^pkce_/)
+  await page.goto(
+    supabaseVerifyUrl(hash, `${baseURL}/auth/callback`, 'recovery'),
+  )
+  await expect(page).toHaveURL(`${baseURL}/update-password`)
+  await expect(page.getByRole('main').getByText(a.email)).toBeVisible()
 })

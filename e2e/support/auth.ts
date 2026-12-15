@@ -229,11 +229,15 @@ export async function guestSession() {
  * Supabase's own verify endpoint for a token hash: what the default
  * templates link to. With a PKCE hash it redirects with a ?code=.
  */
-export function supabaseVerifyUrl(tokenHash: string, redirectTo: string) {
+export function supabaseVerifyUrl(
+  tokenHash: string,
+  redirectTo: string,
+  type: 'signup' | 'recovery' = 'signup',
+) {
   const url = new URL('/auth/v1/verify', supabaseOrigin())
   url.search = new URLSearchParams({
     token: tokenHash,
-    type: 'signup',
+    type,
     redirect_to: redirectTo,
   }).toString()
   return url.href
