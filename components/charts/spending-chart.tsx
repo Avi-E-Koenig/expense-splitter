@@ -21,9 +21,12 @@ const M = { top: 16, right: 16, bottom: 28, left: 56 }
 export function SpendingChart({
   series,
   currency,
+  emptyMessage,
 }: {
   series: SpendingSeries
   currency: CurrencyCode
+  /** Shown when there is nothing to chart. */
+  emptyMessage?: string
 }) {
   const { buckets, granularity } = series
   const [box, width] = useWidth(640)
@@ -66,6 +69,7 @@ export function SpendingChart({
       title="Spending over time"
       summary={summary}
       empty={buckets.length === 0}
+      emptyMessage={emptyMessage}
       table={
         <DataTable
           caption="Spending over time"

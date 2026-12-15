@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
 // The charts on fixed data (app/e2e-fixtures/charts): a USD trip with 14
@@ -125,3 +126,49 @@ test('charts render in both themes', async ({ page }) => {
     )
   }
 })
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`exports a labelled PNG (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.reload()
+    const downloading = page.waitForEvent('download')
+    await page
+      .getByRole('button', { name: 'Export PNG: Spending by category' })
+      .click()
+    const download = await downloading
+    expect(download.suggestedFilename()).toBe(
+      'trip-to-japan_spending-by-category_2024-03-15_2024-03-27.png',
+    )
+    const png = await readFile((await download.path())!)
+    // PNG signature, then IHDR width and height (2x scale).
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    const width = png.readUInt32BE(16)
+    const height = png.readUInt32BE(20)
+    expect(width).toBeGreaterThanOrEqual(2 * 400)
+    expect(height).toBeGreaterThan(2 * 300)
+
+    // Decode it in the page: the background is the theme's surface, and
+    // the header band holds text (pixels that differ from it).
+    const { corner, inked } = await page.evaluate(async (data) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(image, 0, 0)
+      const at = (x: number, y: number) =>
+        Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3))
+      const corner = at(2, 2)
+      const band = ctx.getImageData(48, 48, 400, 120).data
+      let inked = 0
+      for (let i = 0; i < band.length; i += 4) {
+        if (Math.abs(band[i] - corner[0]) > 60) inked++
+      }
+      return { corner, inked }
+    }, png.toString('base64'))
+    expect(corner).toEqual(scheme === 'light' ? [255, 255, 255] : [16, 20, 28])
+    expect(inked).toBeGreaterThan(200)
+  })
+}

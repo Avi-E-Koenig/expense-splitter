@@ -17,6 +17,7 @@ import {
 } from '../_components/add-expense/expense-sheet'
 import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
 import { BalanceCard } from '../_components/balance-card'
+import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
@@ -74,7 +75,7 @@ async function Dashboard({
   const ctx = you && entryContext(dashboard, userId, you.id)
 
   // Source order is the reading order: your position first, then the
-  // members, then activity. From lg up, activity moves to the wide left
+  // members, then activity, then the charts. From lg up, activity moves to the wide left
   // column beside them, and the add-expense form opens at the top of the
   // right column (below lg it slides up over the page instead).
   const page = (
@@ -109,6 +110,7 @@ async function Dashboard({
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
           {ctx && <PendingExpenses />}
           <ActivityList group={group} members={members} activity={activity} />
+          <GroupCharts group={group} members={members} activity={activity} />
         </div>
       </div>
       {ctx && (

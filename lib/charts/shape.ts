@@ -37,7 +37,8 @@ export function chartExpenses(
 
 // ------------------------------------------------------- spending over time
 
-export type Granularity = 'day' | 'week' | 'month'
+export type Granularity =
+  'day' | 'week' | 'month' | 'quarter' | 'year' | 'decade' | 'century'
 
 export interface TimeBucket {
   /** First day, inclusive, "YYYY-MM-DD"; never before an explicit range. */
@@ -54,6 +55,8 @@ export interface SpendingSeries {
 }
 
 const DAY_MS = 86_400_000
+/** The earliest date an expense can have (save_expense). */
+const FIRST_DAY = '0001-01-01'
 const toDate = (day: string) => new Date(`${day}T00:00:00Z`)
 const toDay = (date: Date) => date.toISOString().slice(0, 10)
 
@@ -61,11 +64,42 @@ function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * DAY_MS)
 }
 
-/** Up to a month by day, up to 26 weeks by week, then by month. */
-function granularityFor(days: number): Granularity {
+/**
+ * Most periods a chart shows past the day and week views. Expense dates
+ * run from 0001-01-01 to tomorrow (save_expense), so a group can span
+ * ~2,000 years; the period grows until it fits: ~2,000 years is 21
+ * centuries, not 24,000 months.
+ */
+export const MAX_BUCKETS = 40
+
+// Periods of whole months, in months; a period's index counts from year 0.
+const MONTHS: Record<Exclude<Granularity, 'day' | 'week'>, number> = {
+  month: 1,
+  quarter: 3,
+  year: 12,
+  decade: 120,
+  century: 1200,
+}
+
+const monthIndex = (date: Date) =>
+  date.getUTCFullYear() * 12 + date.getUTCMonth()
+
+/** Up to a month by day, up to 26 weeks by week, then the finest of month,
+ * quarter, year, decade or century that fits in MAX_BUCKETS. */
+function granularityFor(first: Date, last: Date, days: number): Granularity {
   if (days <= 31) return 'day'
   if (days <= 26 * 7) return 'week'
-  return 'month'
+  const units = Object.keys(MONTHS) as (keyof typeof MONTHS)[]
+  return (
+    units.find((unit) => {
+      const size = MONTHS[unit]
+      const count =
+        Math.floor(monthIndex(last) / size) -
+        Math.floor(monthIndex(first) / size) +
+        1
+      return count <= MAX_BUCKETS
+    }) ?? 'century'
+  )
 }
 
 /**
@@ -84,17 +118,34 @@ function bucketStart(date: Date, granularity: Granularity): Date {
     // getUTCDay: Sunday 0. Weeks start on Monday (ISO 8601).
     return addDays(date, -((date.getUTCDay() + 6) % 7))
   }
-  return monthStart(date.getUTCFullYear(), date.getUTCMonth())
+  const size = MONTHS[granularity]
+  const index = Math.floor(monthIndex(date) / size) * size
+  return monthStart(Math.floor(index / 12), index % 12)
 }
 
 function nextStart(start: Date, granularity: Granularity): Date {
   if (granularity === 'day') return addDays(start, 1)
   if (granularity === 'week') return addDays(start, 7)
-  return monthStart(start.getUTCFullYear(), start.getUTCMonth() + 1)
+  return monthStart(
+    start.getUTCFullYear(),
+    start.getUTCMonth() + MONTHS[granularity],
+  )
+}
+
+/** The whole period, unclipped, that `day` falls in. */
+export function naturalPeriod(
+  day: string,
+  granularity: Granularity,
+): { start: string; end: string } {
+  const start = bucketStart(toDate(day), granularity)
+  return {
+    start: toDay(start),
+    end: toDay(addDays(nextStart(start, granularity), -1)),
+  }
 }
 
 /**
- * Spending per day, week or month across the range, with empty periods as
+ * Spending per period (day … century) across the range, with empty periods as
  * zero so the line doesn't skip them. The range is the filter's dates when
  * given, otherwise the first to the last expense.
  */
@@ -110,12 +161,14 @@ export function spendingOverTime(
   const first = toDate(from)
   const last = toDate(to)
   const span = Math.round((last.getTime() - first.getTime()) / DAY_MS) + 1
-  const granularity = granularityFor(span)
+  const granularity = granularityFor(first, last, span)
 
   const buckets: TimeBucket[] = []
   // Keyed by the period's natural start. An explicit range clips the first
   // and last buckets, so their labels never claim days outside it.
-  const clipFrom = range.from ?? ''
+  // The earliest valid date clips a decade or century that would start in
+  // year 0.
+  const clipFrom = range.from ?? FIRST_DAY
   const clipTo = range.to ?? '9999-12-31'
   const index = new Map<string, TimeBucket>()
   for (

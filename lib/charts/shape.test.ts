@@ -3,6 +3,7 @@
 // money summed as bigint.
 import fc from 'fast-check'
 import {
+  MAX_BUCKETS,
   categoryBreakdown,
   chartExpenses,
   memberContributions,
@@ -168,6 +169,44 @@ describe('spendingOverTime', () => {
       })
       expect(sum(got.buckets.map((b) => b.total))).toBe(300n)
     }
+  })
+
+  it('grows the period until it fits, up to the widest span allowed', () => {
+    // save_expense accepts 0001-01-01 up to tomorrow.
+    const cases: [string, string, string, number][] = [
+      ['2024-01-01', '2026-12-31', 'month', 36],
+      ['2020-01-01', '2026-12-31', 'quarter', 28],
+      ['1990-01-01', '2026-12-31', 'year', 37],
+      ['1700-01-01', '2026-12-31', 'decade', 33],
+      ['0001-01-01', '2027-12-31', 'century', 21],
+    ]
+    for (const [from, to, granularity, count] of cases) {
+      const got = spendingOverTime([expense(from, 100n), expense(to, 200n)])
+      expect(got.granularity).toBe(granularity)
+      expect(got.buckets).toHaveLength(count)
+      expect(sum(got.buckets.map((b) => b.total))).toBe(300n)
+    }
+  })
+
+  it('never returns more than MAX_BUCKETS periods past the week view', () => {
+    const day = fc
+      .integer({ min: 0, max: 740_000 })
+      .map((n) =>
+        new Date(Date.UTC(1970, 0, 1) + (n - 719_162) * 86_400_000)
+          .toISOString()
+          .slice(0, 10),
+      )
+    fc.assert(
+      fc.property(day, day, (a, b) => {
+        fc.pre(a >= '0001-01-01' && b >= '0001-01-01')
+        const got = spendingOverTime([expense(a, 1n), expense(b, 2n)])
+        if (got.granularity !== 'day' && got.granularity !== 'week') {
+          expect(got.buckets.length).toBeLessThanOrEqual(MAX_BUCKETS)
+        }
+        expect(got.buckets[0].start >= '0001-01-01').toBe(true)
+        expect(sum(got.buckets.map((x) => x.total))).toBe(3n)
+      }),
+    )
   })
 
   it('spans the filter range when one is given', () => {

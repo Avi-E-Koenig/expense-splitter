@@ -9,13 +9,36 @@
 import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { niceTicks } from './scale'
-import type { Granularity, TimeBucket } from './shape'
+import { naturalPeriod, type Granularity, type TimeBucket } from './shape'
 
 const LOCALE = 'en-US'
 
 /** Exact amount, e.g. "$1,234.56" or "¥84,000". */
 export function money(minor: bigint, currency: CurrencyCode): string {
   return formatMoney(minor, currency, LOCALE)
+}
+
+const centerCompact = new Map<CurrencyCode, Intl.NumberFormat>()
+
+/**
+ * A total short enough for the donut's hole: exact up to 9 characters
+ * ("$1,601.74"), otherwise compact ("$10T"). The exact figure is always
+ * in the caption and legend.
+ */
+export function centerMoney(minor: bigint, currency: CurrencyCode): string {
+  const exact = money(minor, currency)
+  if (exact.length <= 9) return exact
+  let format = centerCompact.get(currency)
+  if (!format) {
+    format = new Intl.NumberFormat(LOCALE, {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      maximumSignificantDigits: 3,
+    })
+    centerCompact.set(currency, format)
+  }
+  return format.format(toMajor(minor, currency))
 }
 
 /** Major units as a float, for geometry only. */
@@ -84,37 +107,98 @@ const utc = (options: Intl.DateTimeFormatOptions) =>
 const fullDay = utc({ month: 'short', day: 'numeric', year: 'numeric' })
 const shortDay = utc({ month: 'short', day: 'numeric' })
 const monthYear = utc({ month: 'long', year: 'numeric' })
-const shortMonth = utc({ month: 'short' })
+const shortMonthYear = utc({ month: 'short', year: '2-digit' })
 
 const date = (day: string) => new Date(`${day}T00:00:00Z`)
 
+const yearOf = (day: string) => date(day).getUTCFullYear()
+const quarterOf = (day: string) => Math.floor(date(day).getUTCMonth() / 3) + 1
+
+/** The bucket covers its whole natural period (not clipped by a range). */
+function isWhole(bucket: TimeBucket, granularity: Granularity): boolean {
+  const natural = naturalPeriod(bucket.start, granularity)
+  return natural.start === bucket.start && natural.end === bucket.end
+}
+
 /**
  * The full name of a period: "Mar 4, 2024", "Mar 4 – 10, 2024", "March
- * 2024". A month clipped by a filter range reads as its real days
- * ("Mar 20 – 31, 2024"), never as the whole month.
+ * 2024", "Q1 2024", "2024", "2020 – 2029", "1901 – 2000". A period clipped
+ * by a filter range reads as its real days ("Mar 20 – 31, 2024"), never
+ * as the whole period.
  */
 export function periodLabel(bucket: TimeBucket, granularity: Granularity) {
   if (granularity === 'day') return fullDay.format(date(bucket.start))
-  if (granularity === 'month' && isWholeMonth(bucket)) {
-    return monthYear.format(date(bucket.start))
+  if (granularity === 'week' || !isWhole(bucket, granularity)) {
+    return fullDay.formatRange(date(bucket.start), date(bucket.end))
   }
-  return fullDay.formatRange(date(bucket.start), date(bucket.end))
+  const year = yearOf(bucket.start)
+  switch (granularity) {
+    case 'month':
+      return monthYear.format(date(bucket.start))
+    case 'quarter':
+      return `Q${quarterOf(bucket.start)} ${year}`
+    case 'year':
+      return String(year)
+    default:
+      return `${year} – ${yearOf(bucket.end)}`
+  }
 }
 
-/** Starts on the 1st and ends on the month's last day. */
-function isWholeMonth({ start, end }: TimeBucket): boolean {
-  const dayAfter = new Date(date(end).getTime() + 86_400_000)
-  return start.endsWith('-01') && dayAfter.getUTCDate() === 1
-}
-
-/** A short axis tick for a period: "Mar 4" or "Mar". */
+/** A short axis tick: "Mar 4", "Mar 24", "Q1 2024", "2024", "1990s". */
 export function periodTick(bucket: TimeBucket, granularity: Granularity) {
-  return (granularity === 'month' ? shortMonth : shortDay).format(
-    date(bucket.start),
-  )
+  const year = yearOf(bucket.start)
+  switch (granularity) {
+    case 'day':
+    case 'week':
+      return shortDay.format(date(bucket.start))
+    case 'month':
+      return shortMonthYear.format(date(bucket.start))
+    case 'quarter':
+      return `Q${quarterOf(bucket.start)} ${year}`
+    case 'year':
+      return String(year)
+    default:
+      return `${year}s`
+  }
 }
 
 /** "1 expense", "3 expenses". */
 export function expenseCount(count: number): string {
   return `${count} ${count === 1 ? 'expense' : 'expenses'}`
+}
+
+/**
+ * Member names short enough for the bar chart's label column, and always
+ * distinct, so a PNG, which has no tooltips, still tells members apart.
+ * A label only one member would get is kept, and reserved. Members whose
+ * labels collide (names cut to the same prefix, or the same name) are
+ * numbered, each taking the next number whose label is still free
+ * ("Maximiliana… 1", "… 2"), so a member literally named "Maximiliana… 1"
+ * keeps that and the others skip it. The full names go into the export's
+ * key.
+ */
+export function memberLabels(names: readonly string[], max = 14): string[] {
+  const cut = (name: string, room: number) => {
+    const chars = [...name]
+    return chars.length > room ? `${chars.slice(0, room - 1).join('')}…` : name
+  }
+  const plain = names.map((name) => cut(name, max))
+  const uses = new Map<string, number>()
+  for (const label of plain) uses.set(label, (uses.get(label) ?? 0) + 1)
+
+  const taken = new Set(plain.filter((label) => uses.get(label) === 1))
+  // The next number to try for each colliding label.
+  const next = new Map<string, number>()
+  return names.map((name, i) => {
+    if (uses.get(plain[i]) === 1) return plain[i]
+    let n = next.get(plain[i]) ?? 1
+    let label: string
+    do {
+      const suffix = ` ${n++}`
+      label = `${cut(name, max - [...suffix].length)}${suffix}`
+    } while (taken.has(label))
+    next.set(plain[i], n)
+    taken.add(label)
+    return label
+  })
 }

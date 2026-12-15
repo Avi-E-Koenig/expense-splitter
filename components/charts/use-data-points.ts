@@ -77,6 +77,9 @@ export function useDataPoints(count: number) {
     },
     tabIndex: index === tabStop ? 0 : -1,
     onFocus: () => {
+      // Focus takes the tooltip from a resting pointer (Tab entry included).
+      cancelHide()
+      setHovered(null)
       setActive(index)
       setFocused(index)
       setDismissed(false)

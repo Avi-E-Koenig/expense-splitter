@@ -3,6 +3,8 @@ import fc from 'fast-check'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   axisMoney,
+  memberLabels,
+  centerMoney,
   minorStep,
   moneyAxis,
   expenseCount,
@@ -17,6 +19,13 @@ describe('chart formatting', () => {
   it('formats exact amounts with the currency’s own decimals', () => {
     expect(money(123456n, 'USD')).toBe('$1,234.56')
     expect(money(84000n, 'JPY')).toBe('¥84,000')
+  })
+
+  it('shortens only a long total for the donut centre', () => {
+    expect(centerMoney(160174n, 'USD')).toBe('$1,601.74')
+    expect(centerMoney(1234567n, 'USD')).toBe('$12.3K')
+    expect(centerMoney(999999999999999999n, 'USD')).toBe('$10,000T')
+    expect(centerMoney(84000n, 'JPY')).toBe('¥84,000')
   })
 
   it('converts minor units to major for geometry', () => {
@@ -96,7 +105,7 @@ describe('chart formatting', () => {
       ),
     ).toBe('March 2024')
     expect(periodTick(bucket, 'week')).toBe('Mar 4')
-    expect(periodTick(bucket, 'month')).toBe('Mar')
+    expect(periodTick(bucket, 'month')).toBe('Mar 24')
   })
 
   it('names a month clipped by a range by its real days', () => {
@@ -108,6 +117,113 @@ describe('chart formatting', () => {
     expect(label('2024-02-01', '2024-02-10')).toBe('Feb 1\u2009–\u200910, 2024')
     expect(label('2024-02-01', '2024-02-29')).toBe('February 2024')
     expect(label('0099-12-01', '0099-12-31')).toBe('December 99')
+  })
+
+  it('names quarters, years, decades and centuries', () => {
+    const b = (start: string, end: string) => ({
+      start,
+      end,
+      total: 0n,
+      count: 0,
+    })
+    expect(periodLabel(b('2024-04-01', '2024-06-30'), 'quarter')).toBe(
+      'Q2 2024',
+    )
+    expect(periodTick(b('2024-04-01', '2024-06-30'), 'quarter')).toBe('Q2 2024')
+    expect(periodLabel(b('2024-01-01', '2024-12-31'), 'year')).toBe('2024')
+    expect(periodLabel(b('2020-01-01', '2029-12-31'), 'decade')).toBe(
+      '2020 – 2029',
+    )
+    expect(periodTick(b('2020-01-01', '2029-12-31'), 'decade')).toBe('2020s')
+    expect(periodLabel(b('1900-01-01', '1999-12-31'), 'century')).toBe(
+      '1900 – 1999',
+    )
+    // Clipped by a range: its real days.
+    expect(periodLabel(b('0001-01-01', '0099-12-31'), 'century')).toBe(
+      'Jan 1, 1\u2009–\u2009Dec 31, 99',
+    )
+  })
+
+  it('shortens member names to distinct labels', () => {
+    expect(memberLabels(['Alex Chen', 'Bo'])).toEqual(['Alex Chen', 'Bo'])
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegelsteinhausen',
+        'Maximiliana Wolfe',
+        'Maximiliana W',
+      ]),
+    ).toEqual(['Maximiliana… 1', 'Maximiliana… 2', 'Maximiliana W'])
+  })
+
+  it('never reuses a label a member already has as their name', () => {
+    // A member literally named like a numbered label keeps it; the cut
+    // names take the next free numbers.
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegel',
+        'Maximiliana Wolfe-Park',
+        'Maximiliana… 1',
+      ]),
+    ).toEqual(['Maximiliana… 2', 'Maximiliana… 3', 'Maximiliana… 1'])
+  })
+
+  it('numbers several colliding groups apart, and same-named members', () => {
+    expect(
+      memberLabels([
+        'Maximiliana Wolfeschlegel',
+        'Samantha Rivera-Lopez',
+        'Maximiliana Wolfe-Park',
+        'Samantha Rivera-Ortiz',
+        'Bo',
+        'Bo',
+      ]),
+    ).toEqual([
+      'Maximiliana… 1',
+      'Samantha Ri… 1',
+      'Maximiliana… 2',
+      'Samantha Ri… 2',
+      'Bo 1',
+      'Bo 2',
+    ])
+  })
+
+  it('never gives two members the same label, even adversarial names', () => {
+    // Shared prefixes, names shaped like numbered labels, exact
+    // duplicates, and suffixes that look like the counter.
+    const piece = fc.constantFrom(
+      'Sam ',
+      'Samantha Rivera-',
+      'Maximiliana',
+      'Maximiliana…',
+      '…',
+      ' ',
+      ' 1',
+      ' 2',
+      ' 10',
+      'X',
+      'Wolfeschlegelsteinhausen',
+    )
+    const name = fc.oneof(
+      // Whole labels the function itself would make.
+      fc.constantFrom('Maximiliana… 1', 'Maximiliana… 2', 'Bo 1', 'Sam R… 10'),
+      fc
+        .array(fc.oneof(piece, fc.string({ maxLength: 3 })), {
+          minLength: 1,
+          maxLength: 4,
+        })
+        .map((parts) => parts.join('')),
+    )
+    fc.assert(
+      fc.property(fc.array(name, { maxLength: 15 }), (names) => {
+        const labels = memberLabels(names)
+        expect(labels).toHaveLength(names.length)
+        expect(new Set(labels).size).toBe(labels.length)
+        for (const label of labels) {
+          expect([...label].length).toBeLessThanOrEqual(14)
+        }
+      }),
+      { numRuns: 500 },
+    )
   })
 
   it('counts expenses', () => {
