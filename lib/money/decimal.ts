@@ -92,6 +92,12 @@ export function checkRange(
   amountMinor: bigint,
   scope: AmountScope = 'transaction',
 ): bigint {
+  // hasOwn, not LIMITS[scope]: an unknown scope reads undefined (or an
+  // inherited key like "toString"), and `abs > undefined` is false, which
+  // would let any amount through. A bad scope is a programming error.
+  if (!Object.hasOwn(LIMITS, scope)) {
+    throw new RangeError(`unknown amount scope: ${String(scope)}`)
+  }
   const abs = amountMinor < 0n ? -amountMinor : amountMinor
   if (abs > LIMITS[scope]) throw new MoneyInputError('AMOUNT_OUT_OF_RANGE')
   return amountMinor

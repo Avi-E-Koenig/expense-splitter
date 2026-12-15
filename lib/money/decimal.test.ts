@@ -1,6 +1,7 @@
 import fc from 'fast-check'
 import { SUPPORTED_CURRENCIES } from './currencies'
 import {
+  checkRange,
   MAX_ABS_AGGREGATE_MINOR,
   MAX_ABS_AMOUNT_MINOR,
   amountToString,
@@ -168,4 +169,23 @@ describe('non-string input is rejected before parsing', () => {
       expect(codeOf(() => parseMinor(input, 'aggregate'))).toBe('NOT_A_STRING')
     },
   )
+})
+
+describe('checkRange', () => {
+  // A scope arrives from code, not users, so a bad one is a programming
+  // error (RangeError), but it must never let an amount through unchecked.
+  it.each(['bogus', 'toString', '__proto__', ''])(
+    'rejects the unknown scope %j instead of passing the amount',
+    (scope) => {
+      expect(() => checkRange(1n, scope as never)).toThrow(RangeError)
+      expect(() => parseMinor('1', scope as never)).toThrow(RangeError)
+    },
+  )
+
+  it('still defaults to the transaction limit when no scope is given', () => {
+    expect(checkRange(MAX_ABS_AMOUNT_MINOR)).toBe(MAX_ABS_AMOUNT_MINOR)
+    expect(() => checkRange(MAX_ABS_AMOUNT_MINOR + 1n)).toThrow(
+      expect.objectContaining({ code: 'AMOUNT_OUT_OF_RANGE' }),
+    )
+  })
 })
