@@ -41,8 +41,8 @@ for (const scheme of SCHEMES) {
         .click()
       await page
         .getByRole('radiogroup', { name: 'Split method' })
-        .getByRole('radio', { name: 'Percentages' })
-        .check()
+        .getByText('Percentages', { exact: true })
+        .click()
       await expectNoAxeViolations(page, 'percentages')
 
       await page

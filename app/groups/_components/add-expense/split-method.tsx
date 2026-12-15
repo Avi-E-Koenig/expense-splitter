@@ -1,7 +1,6 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { formatMoney } from '@/lib/money/format'
 import type { SplitType } from '@/lib/expenses/split-contract'
 import { participantsInOrder, splitState } from '@/lib/expenses/split-draft'
 import { useEntry } from './entry-provider'
@@ -36,7 +35,7 @@ const segment =
  * control: native radios, so arrow keys move the selection and a screen
  * reader announces it ("Shares, radio button, 4 of 4, checked") as the
  * APG radio group pattern asks. A non-equal method adds an input per
- * participant and a live allocated/remaining readout; every input is tied
+ * participant (each share shows in the Split preview above) and a live allocated/remaining readout; every input is tied
  * to its own message, the readout and the totals message.
  */
 export function SplitMethod({ errorId }: { errorId: string }) {
@@ -52,7 +51,6 @@ export function SplitMethod({ errorId }: { errorId: string }) {
   const state = splitState(draft, ctx)
   const type = draft.splitType
   const members = participantsInOrder(draft, ctx)
-  const preview = new Map((e.preview ?? []).map((p) => [p.memberId, p.minor]))
   const suffix =
     type === 'exact' ? ctx.currency : type === 'percentage' ? '%' : 'shares'
 
@@ -132,13 +130,6 @@ export function SplitMethod({ errorId }: { errorId: string }) {
                     <span className="w-14 text-sm text-text-secondary">
                       {suffix}
                     </span>
-                    {type !== 'exact' && (
-                      <span className="w-20 text-right text-sm tabular-nums">
-                        {preview.has(m.id)
-                          ? formatMoney(preview.get(m.id)!, ctx.currency)
-                          : ''}
-                      </span>
-                    )}
                   </div>
                   {memberError && (
                     <p id={`${id}-error`} className="text-sm text-error">

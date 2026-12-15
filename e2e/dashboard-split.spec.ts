@@ -37,8 +37,8 @@ async function choose(page: Page, method: string, amount: string) {
   await page.getByRole('button', { name: 'Split equally', exact: true }).click()
   await page
     .getByRole('radiogroup', { name: 'Split method' })
-    .getByRole('radio', { name: method })
-    .check()
+    .getByText(method, { exact: true })
+    .click()
   return description
 }
 
