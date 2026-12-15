@@ -7,6 +7,7 @@ import {
   describeFilters,
   withFilters,
   filtersToSearch,
+  isDay,
   isFiltering,
   parseFilters,
   toChartFilters,
@@ -59,6 +60,7 @@ describe('parseFilters', () => {
     ['an unknown member', { member: '00000000-0000-4000-8000-0000000000ff' }],
     ['a malformed date', { from: '2024-3-1' }],
     ['an impossible date', { to: '2024-02-30' }],
+    ['year 0000', { from: '0000-12-31' }],
     ['an unknown role', { role: 'owner' }],
     ['a repeated parameter', { category: ['Gear', 'Transport'] }],
   ])('drops %s', (_, params) => {
@@ -82,6 +84,22 @@ describe('parseFilters', () => {
     expect(
       parseFilters({ from: '2024-03-05', to: '2024-03-05' }, known).rangeError,
     ).toBe(false)
+  })
+})
+
+describe('isDay', () => {
+  it.each([
+    ['0001-01-01', true],
+    ['0000-12-31', false],
+    ['0000-01-01', false],
+    ['9999-12-31', true],
+    ['2024-02-29', true],
+    ['2023-02-29', false],
+    ['2024-13-01', false],
+    ['2024-00-10', false],
+    ['2024-01-00', false],
+  ])('%s → %s', (day, valid) => {
+    expect(isDay(day)).toBe(valid)
   })
 })
 

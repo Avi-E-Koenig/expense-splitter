@@ -59,7 +59,8 @@ export function isDay(value: string): boolean {
   const m = DAY.exec(value)
   if (!m) return false
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
-  if (mo < 1 || mo > 12 || d < 1) return false
+  // Year 0000 doesn't exist; the ledger's floor is 0001-01-01.
+  if (y < 1 || mo < 1 || mo > 12 || d < 1) return false
   const days = new Date(Date.UTC(y, mo, 0)).getUTCDate()
   return d <= days
 }
