@@ -91,33 +91,33 @@ export function expensesToCsv(
   input: ExpensesCsvInput,
   options: CsvOptions = {},
 ): string {
-  const names = new Map<string, string>()
-  for (const member of input.members) {
-    if (names.has(member.id)) {
+  // One label per member, used for both the share column header and
+  // "Paid by", so a duplicate name reads the same in both places.
+  const headers = memberColumnHeaders(input.members.map((m) => m.name))
+  const labels = new Map<string, string>()
+  input.members.forEach((member, i) => {
+    if (labels.has(member.id)) {
       throw new Error(`duplicate member id: ${member.id}`)
     }
-    names.set(member.id, member.name)
-  }
-  const nameOf = (id: string): string => {
-    const name = names.get(id)
-    if (name === undefined) throw new Error(`unknown member id: ${id}`)
-    return name
+    labels.set(member.id, headers[i])
+  })
+  const labelOf = (id: string): string => {
+    const label = labels.get(id)
+    if (label === undefined) throw new Error(`unknown member id: ${id}`)
+    return label
   }
 
-  const header = [
-    ...EXPENSE_CSV_COLUMNS,
-    ...memberColumnHeaders(input.members.map((m) => m.name)),
-  ]
+  const header = [...EXPENSE_CSV_COLUMNS, ...headers]
 
   const rows = input.expenses.map((expense) => {
-    for (const id of expense.shares.keys()) nameOf(id)
+    for (const id of expense.shares.keys()) labelOf(id)
     return [
       expense.occurredOn,
       expense.description,
       amountToString(expense.amountMinor, expense.currency),
       expense.currency,
       expense.category ?? '',
-      nameOf(expense.payerId),
+      labelOf(expense.payerId),
       SPLIT_TYPE_LABELS[expense.splitType],
       ...input.members.map((member) => {
         const share = expense.shares.get(member.id)

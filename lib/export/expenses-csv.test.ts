@@ -298,6 +298,26 @@ describe('expensesToCsv', () => {
     ).toThrow(/unknown member/)
   })
 
+  it('uses the same disambiguated label for "Paid by" as for the share column', () => {
+    const members = [
+      { id: ids.a, name: 'Sam' },
+      { id: ids.b, name: 'Sam' },
+    ]
+    const csv = expensesToCsv(
+      {
+        members,
+        expenses: [
+          row({ payerId: ids.a, shares: [[ids.a, 1000n]] }),
+          row({ payerId: ids.b, shares: [[ids.b, 1000n]] }),
+        ],
+      },
+      noBom,
+    )
+    const rows = parseCsv(csv)
+    expect(rows[0].slice(7)).toEqual(['Sam', 'Sam (2)'])
+    expect(rows.slice(1).map((r) => r[5])).toEqual(['Sam', 'Sam (2)'])
+  })
+
   it('throws on a duplicate member id', () => {
     expect(() =>
       expensesToCsv({
