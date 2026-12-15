@@ -80,8 +80,9 @@ export default function Privacy() {
       <Section id="store" title="What we store">
         <ul>
           <li>
-            <strong>Your account:</strong> your email address, a hashed password
-            if you sign up with one, and the display name you choose.
+            <strong>Your account:</strong> your email address and a hashed
+            password. Names are kept per group, as the member name each group
+            uses for you.
           </li>
           <li>
             <strong>What you enter:</strong> groups, members (by name, and
@@ -105,12 +106,13 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#7, #25): retention and the session marker. */}
+      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker). */}
       <Section id="guest" title="Guest mode">
         <p>
           <strong>Try as guest</strong> creates a guest account. No email
-          address is required. It comes with sample groups, and your changes are
-          saved to our database.
+          address is required. It comes with sample groups, stored in our
+          database. Anything you add to the demo, such as an expense, is stored
+          there too.
         </p>
         <ul>
           <li>
@@ -120,8 +122,11 @@ export default function Privacy() {
             </strong>
           </li>
           <li>
-            You may lose access to it when your browser session ends: a new
-            session starts a fresh demo.
+            Only this browser can open your demo, through its sign-in cookie
+            (see below). If you clear your cookies, or choose{' '}
+            <strong>Start a new demo</strong>, this browser&apos;s access is
+            replaced by the new demo&apos;s and you lose access to the earlier
+            one. We also try to revoke the earlier session; that is best effort.
           </li>
           <li>
             Please don&apos;t enter sensitive or real financial information in
@@ -129,53 +134,66 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Keeping a guest&apos;s data by creating an account is planned, not
-          available yet.
+          Keeping a guest&apos;s data by creating an account isn&apos;t
+          available through the app yet.
         </p>
       </Section>
 
-      {/* TODO-verify(#7): Supabase auth cookie names and lifetime. */}
+      {/* Checked against #7: @supabase/ssr's sb-<ref>-auth-token cookies
+          (path /, SameSite Lax, Secure on https, 400 days). */}
       <Section id="storage" title="Browser storage and cookies">
         <ul>
           <li>
             <strong>Sign-in cookies</strong> keep you signed in, as a guest or
-            with an account.
+            with an account. Each one expires 400 days after it was last
+            renewed, and it&apos;s renewed whenever your session refreshes while
+            you use the app. Your session can end sooner, for example when you
+            sign out or a new demo replaces it. Revoking a session is best
+            effort: a short-lived sign-in token already issued stays valid until
+            it expires (about an hour).
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is
             kept in local storage.
           </li>
           <li>
-            <strong>A demo marker</strong> in session storage keeps your guest
-            progress across a refresh and starts a fresh demo in a new session.
+            <strong>A demo marker</strong> in session storage tells the demo
+            page whether you started the demo in this browser session, so it
+            knows whether to offer <strong>Continue</strong> or a new demo
+            first.
           </li>
         </ul>
         <p>We set no advertising or analytics cookies.</p>
       </Section>
 
-      {/* TODO-verify(#17): the button ships and the scopes stay email +
+      {/* Provider on in prod (docs/m0-checklist.md batch B, check 3).
+          TODO-verify(#17): the button ships and the scopes stay email +
           profile (Supabase's defaults). */}
       <Section id="google" title="Google sign-in">
         <p>
+          Google sign-in is switched on with our sign-in provider, Supabase. The{' '}
+          <strong>Sign in with Google</strong> button isn&apos;t in the app yet.
           If you sign in with Google, we ask Google only for your email address
           and basic profile. Google then shares a stable account identifier,
           your email address and whether it&apos;s verified, your name and a
-          link to your profile picture. We don&apos;t get your Google password
-          or access to anything else in your Google account.
+          link to your profile picture, and Supabase stores them with your
+          account. We don&apos;t get your Google password or access to anything
+          else in your Google account.
         </p>
         <p>
-          Linking Google to an existing guest account is planned, not available
-          yet.
+          Linking Google to an existing guest account isn&apos;t available
+          through the app yet.
         </p>
       </Section>
 
       <Section id="turnstile" title="Bot protection (Cloudflare Turnstile)">
         <p>
-          Starting a guest session and signing up are protected by Cloudflare
-          Turnstile, which checks that a real browser is making the request,
-          usually without showing you anything. To do that, Cloudflare processes
-          signals such as your IP address and browser and connection (TLS)
-          characteristics. Cloudflare handles this data under its own terms: see{' '}
+          Starting a guest session, signing up, signing in and resetting a
+          password are protected by Cloudflare Turnstile, which checks that a
+          real browser is making the request, usually without showing you
+          anything. To do that, Cloudflare processes signals such as your IP
+          address and browser and connection (TLS) characteristics. Cloudflare
+          handles this data under its own terms: see{' '}
           <External href={ADDENDUM_URL}>
             Cloudflare&apos;s Turnstile Privacy Addendum
           </External>
@@ -183,30 +201,92 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#28): rewrite as current behaviour once it ships. */}
+      {/* TODO-verify(#28): rewrite as current behaviour once it ships. Until
+          then, no promised outcome: groups.owner_id and
+          ledger_receipts.created_by are non-null references to auth.users. */}
       <Section id="delete" title="Deleting your account">
         <p>
           <strong>Deleting your account from settings is planned.</strong> Until
-          it&apos;s available, email <Mail /> from your account&apos;s address
-          and we&apos;ll delete it.
+          it&apos;s available, deletion is on request: email <Mail /> from your
+          account&apos;s address. We handle each request by hand, and we&apos;ll
+          tell you what we deleted and anything we had to keep, and why.
         </p>
         <p>
-          Expenses and settlements you shared with a group also belong to its
-          other members, so they stay in the group after your account is
-          deleted, with your name but no email address or link to an account.
+          Expenses and settlements you shared with a group are also part of the
+          other members&apos; records, so deleting them can affect those
+          members. We&apos;ll explain the options for your groups when you
+          write.
         </p>
       </Section>
 
-      <Section id="requests" title="Your requests">
+      <Section id="bases" title="Why we use your data (legal bases)">
+        <ul>
+          <li>
+            <strong>To run the service you asked for</strong> (your account,
+            guest demo, groups and records, sign-in and account emails):
+            performance of our contract with you.
+          </li>
+          <li>
+            <strong>To keep the service secure and working</strong> (bot
+            protection, request logs, preventing abuse): our legitimate
+            interests in protecting the service and its users.
+          </li>
+          <li>
+            <strong>To answer your requests</strong> and meet legal obligations:
+            our legal obligations, or our legitimate interest in answering you.
+          </li>
+        </ul>
+      </Section>
+
+      <Section id="retention" title="How long we keep it">
+        <ul>
+          <li>
+            <strong>Your account:</strong> until it&apos;s deleted (see above).
+          </li>
+          <li>
+            <strong>Guest accounts:</strong> no automatic deletion. Guest
+            records are kept until we delete them after a verified request, or
+            until the project is shut down.
+          </li>
+          <li>
+            <strong>Shared records:</strong> for as long as the group exists,
+            because they&apos;re part of every member&apos;s record of the
+            group.
+          </li>
+          <li>
+            <strong>Request logs:</strong> on our current plans, Supabase keeps
+            API and database logs for 1 day and auth audit logs for 24 hours (
+            <External href="https://supabase.com/pricing">
+              Supabase&apos;s schedule
+            </External>
+            ), and Vercel keeps runtime logs for 1 hour (
+            <External href="https://vercel.com/docs/limits">
+              Vercel&apos;s schedule
+            </External>
+            ).
+          </li>
+          <li>
+            <strong>Emails you send us:</strong> as long as needed to handle
+            your request.
+          </li>
+        </ul>
+      </Section>
+
+      <Section id="requests" title="Your requests and rights">
         <p>
-          To see, correct or delete your data, email <Mail />. That includes a
-          guest account you&apos;ve lost access to: tell us roughly when you
-          used it and what you entered. Guest accounts have no email address, so
-          we may not be able to find yours.
+          You can ask to access, correct or delete your data, to restrict how we
+          use it, to object to our use of it based on legitimate interests, and
+          to receive the data you gave us in a portable format. Email <Mail />.
+          That includes a guest account you&apos;ve lost access to: tell us
+          roughly when you used it and what you entered. Guest accounts have no
+          email address, so we may not be able to find yours.
+        </p>
+        <p>
+          You can also complain to a data protection supervisory authority, for
+          example the one where you live or work.
         </p>
       </Section>
 
-      {/* TODO-verify: hosting regions are deliberately not stated yet. */}
       <Section id="processors" title="Who processes your data">
         <p>These services run Expense Splitter:</p>
         <ul>
@@ -228,15 +308,95 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Exchange rates come from ExchangeRate-API. We request rates from it
-          and send it nothing about you.
+          Automatic exchange rates from ExchangeRate-API are planned. We&apos;ll
+          only request rates from it and send it nothing about you.
         </p>
+      </Section>
+
+      {/* Regions: Supabase project eu-west-1; vercel.json "regions": ["dub1"]
+          (Hobby allows one region). Routing middleware (proxy.ts) isn't bound
+          by the function region (vercel.com/docs/functions/configuring-
+          functions/region). Keep both in step with this text. */}
+      <Section id="regions" title="Where your data is">
+        <ul>
+          <li>
+            <strong>Database and sign-in:</strong> Supabase, in the EU
+            (Ireland).
+          </li>
+          <li>
+            <strong>Application functions</strong> run on Vercel in the EU
+            (Dublin, Ireland).
+          </li>
+          <li>
+            <strong>Request routing:</strong> Vercel&apos;s routing layer, which
+            reads and refreshes your session cookie, runs independently of that
+            region, so it may process your requests outside the EU.
+          </li>
+          <li>
+            <strong>Pages and static files</strong> are served through
+            Vercel&apos;s global network, so your request may first reach a
+            server near you, inside or outside the EU.
+          </li>
+        </ul>
+      </Section>
+
+      {/* Safeguards quoted from each provider's own terms (checked
+          2026-12-15). Vercel's DPA covers Pro and Enterprise only, so on
+          Hobby its Privacy Notice applies. Don't name a safeguard a
+          provider's document doesn't. */}
+      <Section id="transfers" title="Transfers outside the EU">
+        <p>
+          Some of these providers, or their own subprocessors, may process data
+          outside the EU, mainly in the United States:
+        </p>
+        <ul>
+          <li>
+            <strong>Vercel:</strong> its{' '}
+            <External href="https://vercel.com/legal/privacy-notice">
+              Privacy Notice
+            </External>{' '}
+            says it complies with the EU-U.S. Data Privacy Framework and uses
+            standard contractual clauses or other appropriate legal mechanisms.
+          </li>
+          <li>
+            <strong>Supabase:</strong> standard contractual clauses, under its{' '}
+            <External href="https://supabase.com/legal/dpa">
+              Data Processing Addendum
+            </External>
+            .
+          </li>
+          <li>
+            <strong>Forward Email:</strong> Forward Email&apos;s published{' '}
+            <External href="https://forwardemail.net/en/dpa">
+              Data Processing Agreement
+            </External>{' '}
+            provides for the EEA standard contractual clauses.
+          </li>
+          <li>
+            <strong>Cloudflare:</strong> the EU standard contractual clauses and
+            the Data Privacy Framework, under its{' '}
+            <External href="https://www.cloudflare.com/cloudflare-customer-dpa/">
+              customer DPA
+            </External>
+            .
+          </li>
+          <li>
+            <strong>Google</strong> (sign-in only): Google states it relies on
+            the EU-U.S. Data Privacy Framework and, where required, standard
+            contractual clauses (
+            <External href="https://policies.google.com/privacy/frameworks">
+              Google&apos;s data transfer frameworks
+            </External>
+            ).
+          </li>
+        </ul>
       </Section>
 
       <Section id="contact" title="Contact">
         <p>
-          Expense Splitter is run by {OPERATOR}. Email <Mail /> about anything
-          on this page.
+          Expense Splitter is run by {OPERATOR}, who decides how your data is
+          used (the data controller). Email <Mail /> about anything on this
+          page.
         </p>
       </Section>
 

@@ -1,0 +1,120 @@
+/**
+ * Chart text: axis ticks, periods, percentages, and the one place a money
+ * bigint becomes a number (to place a mark). Exact amounts for labels,
+ * tooltips and tables go through formatMoney, never through a number.
+ *
+ * en-US like the dashboard (lib/dashboard/present.ts): the page renders on
+ * the server, and per-visitor locales come with settings (#27).
+ */
+import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
+import { formatMoney } from '@/lib/money/format'
+import { niceTicks } from './scale'
+import type { Granularity, TimeBucket } from './shape'
+
+const LOCALE = 'en-US'
+
+/** Exact amount, e.g. "$1,234.56" or "¥84,000". */
+export function money(minor: bigint, currency: CurrencyCode): string {
+  return formatMoney(minor, currency, LOCALE)
+}
+
+/** Major units as a float, for geometry only. */
+export function toMajor(minor: bigint, currency: CurrencyCode): number {
+  return Number(minor) / 10 ** minorUnits(currency)
+}
+
+/** One minor unit in major units: 0.01 for USD, 1 for JPY, 0.001 for KWD. */
+export function minorStep(currency: CurrencyCode): number {
+  return 10 ** -minorUnits(currency)
+}
+
+// en-US compact units, as Intl picks them for a value's magnitude.
+const COMPACT = [1e12, 1e9, 1e6, 1e3]
+
+/** Decimals that show a 1/2/5 × 10ⁿ step exactly: 0.5 → 1, 0.02 → 2, 500 → 0. */
+const decimalsFor = (step: number) =>
+  Math.max(0, -Math.floor(Math.log10(step) + 1e-9))
+
+/**
+ * A short axis label in major units ("$1.5K", "$0.05"), with just enough
+ * decimals that neighbouring ticks `step` apart never read the same.
+ */
+export function axisMoney(
+  major: number,
+  currency: CurrencyCode,
+  step: number,
+): string {
+  const unit = COMPACT.find((u) => Math.abs(major) >= u) ?? 1
+  const digits =
+    unit === 1
+      ? Math.min(minorUnits(currency), decimalsFor(step))
+      : decimalsFor(step / unit)
+  return new Intl.NumberFormat(LOCALE, {
+    style: 'currency',
+    currency,
+    notation: unit === 1 ? 'standard' : 'compact',
+    minimumFractionDigits: unit === 1 ? digits : 0,
+    maximumFractionDigits: digits,
+  }).format(major)
+}
+
+/**
+ * A money axis from zero: ticks never closer than one minor unit (no
+ * "$0.005" or "¥0.5"), each with a label.
+ */
+export function moneyAxis(
+  maxMajor: number,
+  currency: CurrencyCode,
+  count = 4,
+): { ticks: number[]; labels: string[] } {
+  const ticks = niceTicks(0, Math.max(0, maxMajor), count, minorStep(currency))
+  const step = ticks[1] - ticks[0]
+  return { ticks, labels: ticks.map((t) => axisMoney(t, currency, step)) }
+}
+
+/** 0.3333 → "33.3%", 0.0004 → "<0.1%", 0 → "0%". */
+export function percent(fraction: number): string {
+  if (fraction === 0) return '0%'
+  if (fraction < 0.001) return '<0.1%'
+  return `${(Math.round(fraction * 1000) / 10).toString()}%`
+}
+
+const utc = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: 'UTC' })
+const fullDay = utc({ month: 'short', day: 'numeric', year: 'numeric' })
+const shortDay = utc({ month: 'short', day: 'numeric' })
+const monthYear = utc({ month: 'long', year: 'numeric' })
+const shortMonth = utc({ month: 'short' })
+
+const date = (day: string) => new Date(`${day}T00:00:00Z`)
+
+/**
+ * The full name of a period: "Mar 4, 2024", "Mar 4 – 10, 2024", "March
+ * 2024". A month clipped by a filter range reads as its real days
+ * ("Mar 20 – 31, 2024"), never as the whole month.
+ */
+export function periodLabel(bucket: TimeBucket, granularity: Granularity) {
+  if (granularity === 'day') return fullDay.format(date(bucket.start))
+  if (granularity === 'month' && isWholeMonth(bucket)) {
+    return monthYear.format(date(bucket.start))
+  }
+  return fullDay.formatRange(date(bucket.start), date(bucket.end))
+}
+
+/** Starts on the 1st and ends on the month's last day. */
+function isWholeMonth({ start, end }: TimeBucket): boolean {
+  const dayAfter = new Date(date(end).getTime() + 86_400_000)
+  return start.endsWith('-01') && dayAfter.getUTCDate() === 1
+}
+
+/** A short axis tick for a period: "Mar 4" or "Mar". */
+export function periodTick(bucket: TimeBucket, granularity: Granularity) {
+  return (granularity === 'month' ? shortMonth : shortDay).format(
+    date(bucket.start),
+  )
+}
+
+/** "1 expense", "3 expenses". */
+export function expenseCount(count: number): string {
+  return `${count} ${count === 1 ? 'expense' : 'expenses'}`
+}

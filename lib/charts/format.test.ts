@@ -1,0 +1,117 @@
+// @vitest-environment node
+import fc from 'fast-check'
+import type { CurrencyCode } from '@/lib/money/currencies'
+import {
+  axisMoney,
+  minorStep,
+  moneyAxis,
+  expenseCount,
+  money,
+  percent,
+  periodLabel,
+  periodTick,
+  toMajor,
+} from './format'
+
+describe('chart formatting', () => {
+  it('formats exact amounts with the currency’s own decimals', () => {
+    expect(money(123456n, 'USD')).toBe('$1,234.56')
+    expect(money(84000n, 'JPY')).toBe('¥84,000')
+  })
+
+  it('converts minor units to major for geometry', () => {
+    expect(toMajor(123456n, 'USD')).toBe(1234.56)
+    expect(toMajor(84000n, 'JPY')).toBe(84000)
+    expect(toMajor(1234n, 'KWD')).toBe(1.234)
+  })
+
+  it('shortens axis amounts', () => {
+    expect(axisMoney(0, 'USD', 500)).toBe('$0')
+    expect(axisMoney(1500, 'USD', 500)).toBe('$1.5K')
+    expect(axisMoney(2_000_000, 'JPY', 1_000_000)).toBe('¥2M')
+    expect(axisMoney(1_250_000, 'USD', 50_000)).toBe('$1.25M')
+  })
+
+  it('labels a tiny axis in whole minor units, never all "$0"', () => {
+    expect(moneyAxis(0.01, 'USD')).toEqual({
+      ticks: [0, 0.01],
+      labels: ['$0.00', '$0.01'],
+    })
+    expect(moneyAxis(0.05, 'USD').labels).toEqual([
+      '$0.00',
+      '$0.01',
+      '$0.02',
+      '$0.03',
+      '$0.04',
+      '$0.05',
+    ])
+    // JPY has no minor unit: no ¥0.5 ticks.
+    expect(moneyAxis(3, 'JPY').ticks).toEqual([0, 1, 2, 3])
+  })
+
+  it('never gives two ticks the same label or a sub-minor-unit step', () => {
+    const currency = fc.constantFrom<CurrencyCode>('USD', 'JPY', 'KWD')
+    fc.assert(
+      fc.property(
+        currency,
+        fc.bigInt({ min: 0n, max: 10n ** 15n }),
+        fc.integer({ min: 1, max: 8 }),
+        (code, maxMinor, count) => {
+          const { ticks, labels } = moneyAxis(
+            toMajor(maxMinor, code),
+            code,
+            count,
+          )
+          expect(new Set(labels).size).toBe(labels.length)
+          const unit = minorStep(code)
+          for (const t of ticks) {
+            const minor = t / unit
+            expect(Math.abs(minor - Math.round(minor))).toBeLessThan(1e-6)
+          }
+        },
+      ),
+    )
+  })
+
+  it('rounds percentages to one decimal and never shows a tiny share as 0', () => {
+    expect(percent(1 / 3)).toBe('33.3%')
+    expect(percent(1)).toBe('100%')
+    expect(percent(0)).toBe('0%')
+    expect(percent(0.0004)).toBe('<0.1%')
+  })
+
+  it('names periods by granularity', () => {
+    const bucket = {
+      start: '2024-03-04',
+      end: '2024-03-10',
+      total: 0n,
+      count: 0,
+    }
+    expect(periodLabel(bucket, 'day')).toBe('Mar 4, 2024')
+    expect(periodLabel(bucket, 'week')).toBe('Mar 4\u2009–\u200910, 2024') // Intl's thin spaces
+    expect(
+      periodLabel(
+        { ...bucket, start: '2024-03-01', end: '2024-03-31' },
+        'month',
+      ),
+    ).toBe('March 2024')
+    expect(periodTick(bucket, 'week')).toBe('Mar 4')
+    expect(periodTick(bucket, 'month')).toBe('Mar')
+  })
+
+  it('names a month clipped by a range by its real days', () => {
+    const label = (start: string, end: string) =>
+      periodLabel({ start, end, total: 0n, count: 0 }, 'month')
+    expect(label('2024-03-20', '2024-03-31')).toBe(
+      'Mar 20\u2009–\u200931, 2024',
+    )
+    expect(label('2024-02-01', '2024-02-10')).toBe('Feb 1\u2009–\u200910, 2024')
+    expect(label('2024-02-01', '2024-02-29')).toBe('February 2024')
+    expect(label('0099-12-01', '0099-12-31')).toBe('December 99')
+  })
+
+  it('counts expenses', () => {
+    expect(expenseCount(1)).toBe('1 expense')
+    expect(expenseCount(2)).toBe('2 expenses')
+  })
+})
