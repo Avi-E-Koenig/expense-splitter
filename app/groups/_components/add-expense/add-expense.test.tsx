@@ -284,6 +284,34 @@ describe('add expense', () => {
       ]
       expect(a2.p_request_id).not.toBe(a1.p_request_id)
       expect(a2.p_amount_minor).toBe('100500')
+      // The earlier request is retired: no record, no row left pending.
+      expect(
+        localStorage.getItem(
+          `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}:${a1.p_request_id}`,
+        ),
+      ).toBeNull()
+      expect(screen.queryByText('Not confirmed')).toBeNull()
+    })
+
+    it('an edit closes the confirmation; reverting retries the same request', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      render(<Page />)
+      await fill(user)
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      await user.type(amount(), '5')
+      await user.click(save())
+      expect(screen.getByText(/could add it twice/)).toBeInTheDocument()
+      // The prompt was about that draft: any edit takes it away.
+      await user.type(amount(), '{Backspace}')
+      expect(screen.queryByText(/could add it twice/)).toBeNull()
+      // Back to the original payload: Save is a retry, no prompt.
+      action.mockResolvedValueOnce(saved())
+      await user.click(save())
+      const [, a1] = action.mock.calls[0] as [string, unknown]
+      const [, a2] = action.mock.calls[1] as [string, unknown]
+      expect(a2).toEqual(a1)
     })
 
     it('a retry refused before the RPC keeps the request', async () => {

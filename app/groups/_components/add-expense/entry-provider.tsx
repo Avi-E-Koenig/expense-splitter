@@ -238,6 +238,8 @@ export function ExpenseEntryProvider({
   const setField = useCallback(
     <K extends keyof Draft>(field: K, value: Draft[K]) => {
       setDraft((d) => ({ ...d, [field]: value }))
+      // The confirmation was about the draft as it was.
+      setConfirmingNew(false)
       setErrors((e) =>
         e[field as DraftField] ? { ...e, [field]: undefined } : e,
       )
@@ -374,27 +376,48 @@ export function ExpenseEntryProvider({
     [draft, ctx],
   )
 
-  const submit = useCallback(() => {
-    if (inFlight.current) return
+  /** Validate the draft; on a problem, show it and focus it. */
+  const check = useCallback((): boolean => {
     const found = validateDraft(draft, ctx)
     const first = firstErrorField(found)
-    if (first) {
-      setErrors(found)
-      setFormMessage(null)
-      focusField(first)
-      return
-    }
+    if (!first) return true
+    setErrors(found)
+    setFormMessage(null)
+    focusField(first)
+    return false
+  }, [draft, ctx, focusField])
+
+  const submit = useCallback(() => {
+    if (inFlight.current || !check()) return
     const plan = planSend(build, unconfirmed, newId)
     if (plan.kind === 'confirm-new') {
       setConfirmingNew(true)
       return
     }
     void send(plan)
-  }, [draft, ctx, focusField, build, unconfirmed, send])
+  }, [check, build, unconfirmed, send])
 
+  /**
+   * "Save as a new expense": checked again from scratch, since the draft
+   * is whatever it is now. Back to the original payload → that's a retry
+   * of the same request, not a new one.
+   */
   const confirmNew = useCallback(() => {
+    if (inFlight.current) return
+    setConfirmingNew(false)
+    if (!check()) return
+    const plan = planSend(build, unconfirmed, newId)
+    if (plan.kind === 'send') {
+      void send(plan)
+      return
+    }
+    // The user gave the earlier request up (the prompt warned it may have
+    // gone through): retire its record and its row, then send the new one.
+    const old = plan.unconfirmed.p_request_id
+    clearUnconfirmed(ctx.userId, ctx.groupId, old)
+    setPending((rows) => rows.filter((r) => r.requestId !== old))
     void send(planNew(build, newId))
-  }, [build, send])
+  }, [check, build, unconfirmed, send, ctx.userId, ctx.groupId])
 
   const discardUnconfirmed = useCallback(() => {
     if (unconfirmed) {
