@@ -36,15 +36,22 @@ const FORMULA_TRIGGER =
  */
 const NEEDS_QUOTES = /[",;\t\r\n]/
 
-/** The delimiters other importers split on (see NEEDS_QUOTES), kept. */
-const SEGMENT = /([;\t])/
+/**
+ * Where another importer may start a new cell: ";" and TAB (see
+ * NEEDS_QUOTES), and a line break (CRLF, CR or LF), which a lenient or
+ * semicolon importer can read as a new record. Captured, so the breaks
+ * are written back exactly as they were.
+ */
+const SEGMENT = /(;|\t|\r\n|\r|\n)/
 
 /**
  * Prefix `'` to a value a spreadsheet would read as a formula, also when
  * the trigger sits behind leading whitespace or invisible characters. The
- * same for each segment after a ";" or TAB, which a semicolon- or
- * TAB-delimited import would read as a cell of its own: "Lunch;=1+1"
- * becomes "Lunch;'=1+1". Nothing else changes.
+ * same for each segment after a ";", a TAB or a line break, which a
+ * semicolon- or TAB-delimited import (or one that splits records on any
+ * break) would read as a cell of its own: "Lunch;=1+1" becomes
+ * "Lunch;'=1+1", "Lunch\r\n=1+1" becomes "Lunch\r\n'=1+1". Nothing else
+ * changes; line breaks stay as they were.
  */
 export function guardFormula(value: string): string {
   const parts = value.split(SEGMENT)

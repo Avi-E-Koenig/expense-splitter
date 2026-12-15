@@ -49,18 +49,31 @@ describe('guardFormula', () => {
     // The same after a TAB (a TAB-delimited import).
     ['Lunch\t=1+1', "Lunch\t'=1+1"],
     ['a\t @x', "a\t' @x"],
+    // After a line break (CRLF, CR or LF), the breaks kept as they were.
+    ['Lunch\r\n=1+1;', "Lunch\r\n'=1+1;"],
+    ['Lunch\r=1+1', "Lunch\r'=1+1"],
+    ['Lunch\n=1+1', "Lunch\n'=1+1"],
+    ['a\r\n  +1\nb\r\n@c', "a\r\n'  +1\nb\r\n'@c"],
+    ['a\r\n\r\n=1', "a\r\n\r\n'=1"],
+    ['a\n\u200B=1', "a\n'\u200B=1"],
     // Both at once, and a leading trigger too.
     ['=a;=b\t=c', "'=a;'=b\t'=c"],
   ])('neutralises a trigger after ; or TAB: %j', (input, expected) => {
     expect(guardFormula(input)).toBe(expected)
   })
 
-  it.each(['a;b', 'a; b', 'x\ty', 'a=b;c-d', 'Lunch;12.50'])(
-    'leaves a segment without a trigger alone: %j',
-    (input) => {
-      expect(guardFormula(input)).toBe(input)
-    },
-  )
+  it.each([
+    'a;b',
+    'a; b',
+    'x\ty',
+    'a=b;c-d',
+    'Lunch;12.50',
+    'line1\r\nline2',
+    'a\r\n\r\nb',
+    'a\rb\nc',
+  ])('leaves a segment without a trigger alone: %j', (input) => {
+    expect(guardFormula(input)).toBe(input)
+  })
 
   it.each(['plain', '12.50', 'a=b', 'x-1', '', ' plain', '\u00A012', '\u200B'])(
     'leaves %j alone',
@@ -87,6 +100,7 @@ describe('encodeCell', () => {
     expect(encodeCell('a;b')).toBe('"a;b"')
     expect(encodeCell('x\ty')).toBe('"x\ty"')
     expect(encodeCell('Lunch;=1+1;')).toBe(`"Lunch;'=1+1;"`)
+    expect(encodeCell('Lunch\r\n=1+1;')).toBe(`"Lunch\r\n'=1+1;"`)
   })
 
   it('always quotes a guarded value (OWASP: prefix and quote)', () => {
