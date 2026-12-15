@@ -126,9 +126,10 @@ jobs:
         run: |
           eval "$(npx supabase status -o env)"
           export E2E_SUPABASE=1 MAILPIT_URL
-          # Local stack only (e2e checks it): backdates a session to test
-          # the password-change reauthentication, and the dashboard setup
-          # writes its extreme-content group.
+          # Local stack only (e2e checks it with the fail-closed local
+          # guard): backdates a session to test the password-change
+          # reauthentication, counts the guest spec's seed rows, and the
+          # dashboard setup writes its extreme-content group.
           export DB_URL
           export NEXT_PUBLIC_SUPABASE_URL="$API_URL"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY"

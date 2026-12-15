@@ -3,14 +3,12 @@ import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { loadDashboard } from '@/lib/dashboard/queries'
+import { isUuid } from '@/lib/uuid'
 import { ActivityList } from '../_components/activity-list'
 import { BalanceCard } from '../_components/balance-card'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
-
-// A UUID, so a malformed id is a 404 without a database round trip.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const FALLBACK_TITLE = 'Group · Expense Splitter'
 
@@ -21,7 +19,7 @@ export async function generateMetadata({
   // The title needs the session too: request time, never prerendered.
   await connection()
   const id = (await params).id.toLowerCase()
-  const dashboard = UUID.test(id) ? await loadDashboard(id) : null
+  const dashboard = isUuid(id) ? await loadDashboard(id) : null
   return {
     title: dashboard
       ? `${dashboard.group.name} · Expense Splitter`
@@ -49,7 +47,8 @@ async function Dashboard({
   await connection()
   // A UUID in any case names the same group; ids compare in lower case.
   const id = (await params).id.toLowerCase()
-  if (!UUID.test(id)) notFound()
+  // A malformed id is a 404 without a database round trip.
+  if (!isUuid(id)) notFound()
 
   // RLS returns the group only to an active member: anyone else gets a
   // 404, the same as for a group that doesn't exist.

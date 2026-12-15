@@ -15,5 +15,9 @@ export default defineConfig({
     include: ['test/db/**/*.test.ts'],
     setupFiles: ['./test/db/setup.ts'],
     testTimeout: 120_000,
+    // One file at a time: save-expense.test.ts installs a short-lived
+    // sabotage trigger that post-migrate.test.ts's trigger allow-list
+    // would otherwise see.
+    fileParallelism: false,
   },
 })

@@ -109,9 +109,12 @@ describe('isProtected', () => {
     expect(isProtected(path, prefixes)).toBe(expected)
   })
 
-  it('protects /update-password by default', () => {
+  it('protects the group routes and /update-password by default', () => {
+    expect(isProtected('/groups/abc')).toBe(true)
     expect(isProtected('/update-password')).toBe(true)
+    expect(isProtected('/guest')).toBe(false)
     expect(isProtected('/sign-in')).toBe(false)
+    expect(isProtected('/')).toBe(false)
   })
 })
 

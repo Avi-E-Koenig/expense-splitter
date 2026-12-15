@@ -113,7 +113,7 @@ do $$
 declare
   tables constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'groups', 'guest_seeds',
-    'members', 'settlements'
+    'ledger_receipts', 'members', 'settlements'
   ];
   readable constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'groups', 'settlements'
@@ -162,7 +162,7 @@ begin
   end if;
 
   -- Policies: exactly the expected ones (table, name, SELECT, role,
-  -- permissive, predicate); none on guest_seeds.
+  -- permissive, predicate); none on guest_seeds or ledger_receipts.
   select array_agg(format('%s|%s|%s|%s|%s|%s', c.relname, p.polname, p.polcmd,
                           (select array_agg(r::regrole::text order by r)
                              from unnest(p.polroles) r),
@@ -206,8 +206,9 @@ begin
   end loop;
   if has_column_privilege('authenticated', 'public.members', 'email', 'SELECT')
      or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
-     or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT') then
-    raise exception 'ledger: members/guest_seeds column grants are wrong';
+     or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
+     or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT') then
+    raise exception 'ledger: members/guest_seeds/ledger_receipts column grants are wrong';
   end if;
 
   -- The view runs as the caller, so the tables' RLS applies.
@@ -238,9 +239,12 @@ begin
     raise exception 'ledger: triggers not enabled: %', bad;
   end if;
 
-  -- Functions: owned by the migrating role, search_path pinned. The two
-  -- definers and ledger_amount (the view calls it as the caller):
-  -- EXECUTE for authenticated only. Trigger and seed internals: nobody.
+  -- Functions: owned by the migrating role, search_path pinned. The
+  -- definers (is_group_member, seed_guest, save_expense), ledger_amount
+  -- (the view calls it as the caller), get_group_snapshot and
+  -- get_group_list (invokers):
+  -- EXECUTE for authenticated only. Trigger, seed and lock internals
+  -- (lock_group_ledger): nobody.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
     from pg_catalog.pg_proc p
    where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
@@ -255,12 +259,16 @@ begin
    where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
      and (p.prosecdef is distinct from (p.oid in (
             'public.is_group_member(uuid)'::regprocedure,
-            'public.seed_guest()'::regprocedure))
+            'public.seed_guest()'::regprocedure,
+            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
-               'public.ledger_amount(numeric)'::regprocedure))
+               'public.ledger_amount(numeric)'::regprocedure,
+               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.get_group_snapshot(uuid)'::regprocedure,
+               'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
           or has_function_privilege('public', p.oid, 'execute')
           or has_function_privilege('service_role', p.oid, 'execute'));
@@ -308,7 +316,52 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 7 tables, 6 policies, 9 triggers, view, seed locked down, smoke OK';
+  raise notice 'ledger: 8 tables, 6 policies, 9 triggers, view, seed locked down, smoke OK';
+end
+$$;
+
+-- #8: the ledger write contract (lock_group_ledger, ledger_receipts),
+-- save_expense, get_group_snapshot and get_group_list. The ledger block
+-- above already
+-- covers owner, search_path, definer flags, EXECUTE grants and the
+-- receipts table's RLS and grants; this adds what is specific to them.
+-- Their behaviour as a stranger is in the smoke below.
+do $$
+declare
+  save constant regprocedure :=
+    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)';
+  snap constant regprocedure := 'public.get_group_snapshot(uuid)';
+  list constant regprocedure := 'public.get_group_list()';
+  lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
+  n integer;
+begin
+  -- Exactly one save_expense and one get_group_snapshot: a replacement
+  -- signature (#10, #12) must drop the old overload.
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'get_group_snapshot', 'get_group_list',
+                       'lock_group_ledger');
+  if n <> 4 then
+    raise exception 'ledger writes: % save_expense/get_group_snapshot/get_group_list/lock_group_ledger overloads, expected 4', n;
+  end if;
+  if (select p.provolatile from pg_catalog.pg_proc p where p.oid = save) <> 'v'
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = snap) <> 's'
+     or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = snap)
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = list) <> 's'
+     or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = list)
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = lock_fn) <> 'v'
+     or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = lock_fn) then
+    raise exception 'ledger writes: volatility or security mode changed';
+  end if;
+  -- The idempotency key: one receipt per (group, request).
+  if not exists (
+    select 1 from pg_catalog.pg_constraint c
+     where c.conrelid = 'public.ledger_receipts'::regclass and c.contype = 'p'
+       and pg_catalog.pg_get_constraintdef(c.oid) = 'PRIMARY KEY (group_id, request_id)'
+  ) then
+    raise exception 'ledger writes: ledger_receipts primary key changed';
+  end if;
+  raise notice 'ledger writes: save_expense, snapshot and list reads, lock, receipts OK';
 end
 $$;
 
@@ -351,7 +404,27 @@ begin
   if n <> 0 then
     raise exception 'ledger smoke: a stranger can read % ledger rows', n;
   end if;
-  raise notice 'ledger smoke: a stranger sees nothing';
+  -- #8: no snapshot of someone else's group; save_expense refuses before
+  -- writing anything (this transaction is read-only: a write would fail
+  -- with another error).
+  if public.get_group_snapshot(current_setting('post_migrate.group')::uuid) is not null then
+    raise exception 'ledger smoke: a stranger got a group snapshot';
+  end if;
+  if public.get_group_list() is distinct from '[]'::jsonb then
+    raise exception 'ledger smoke: a stranger got a group list';
+  end if;
+  begin
+    perform public.save_expense(
+      current_setting('post_migrate.group')::uuid, gen_random_uuid(), '100',
+      'USD', gen_random_uuid(), array[gen_random_uuid()], current_date,
+      gen_random_uuid(), 'smoke');
+    raise exception 'ledger smoke: save_expense accepted a stranger';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'NOT_A_MEMBER' then
+      raise exception 'ledger smoke: save_expense said %, expected NOT_A_MEMBER', sqlerrm;
+    end if;
+  end;
+  raise notice 'ledger smoke: a stranger sees nothing and writes nothing';
 end
 $$;
 reset role;
