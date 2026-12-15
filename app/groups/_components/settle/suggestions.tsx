@@ -108,7 +108,12 @@ export function SettleSuggestions({
               </ul>
             </div>
           )}
-          <Comparison plan={plan} name={name} group={group} />
+          <Comparison
+            plan={plan}
+            name={name}
+            group={group}
+            order={members.map((m) => m.id)}
+          />
           <HowWeGotThis
             members={members}
             balances={balances}
@@ -213,13 +218,20 @@ function Comparison({
   plan,
   name,
   group,
+  order,
 }: {
   plan: SettlePlan
   name: (id: string) => string
   group: Group
+  /** Members in the group's order: both pictures place them alike. */
+  order: readonly string[]
 }) {
   const { direct, suggested, fewer } = comparison(plan)
   const after = [...plan.suggestions, ...plan.small]
+  const involved = new Set(
+    [...plan.direct, ...after].flatMap((d) => [d.from, d.to]),
+  )
+  const nodes = order.filter((id) => involved.has(id))
   const listId = useId()
   return (
     <div className="space-y-2">
@@ -238,6 +250,7 @@ function Comparison({
           name={name}
           group={group}
           describedBy={`${listId}-direct`}
+          nodes={nodes}
         />
         <DebtPanel
           title={`Suggested (${suggested})`}
@@ -245,6 +258,7 @@ function Comparison({
           name={name}
           group={group}
           describedBy={`${listId}-after`}
+          nodes={nodes}
         />
       </div>
     </div>
@@ -257,17 +271,24 @@ function DebtPanel({
   name,
   group,
   describedBy,
+  nodes,
 }: {
   title: string
   debts: readonly Debt[]
   name: (id: string) => string
   group: Group
   describedBy: string
+  nodes: readonly string[]
 }) {
   return (
     <figure className="rounded-lg border border-border p-2">
       <figcaption className="text-xs font-semibold">{title}</figcaption>
-      <DebtGraph debts={debts} name={name} describedBy={describedBy} />
+      <DebtGraph
+        debts={debts}
+        name={name}
+        describedBy={describedBy}
+        nodes={nodes}
+      />
       {debts.length === 0 ? (
         <p id={describedBy} className="text-sm">
           Nobody owes anyone.
@@ -297,14 +318,17 @@ function DebtGraph({
   debts,
   name,
   describedBy,
+  nodes,
 }: {
   debts: readonly Debt[]
   name: (id: string) => string
   describedBy: string
+  /** Everyone in either picture, so both place each member alike. */
+  nodes: readonly string[]
 }) {
   const markerId = useId()
-  const ids = [...new Set(debts.flatMap((d) => [d.from, d.to]))]
-  if (ids.length === 0) return null
+  const ids = nodes
+  if (debts.length === 0 || ids.length === 0) return null
   const R = 70
   const at = (id: string) => {
     const i = ids.indexOf(id)
