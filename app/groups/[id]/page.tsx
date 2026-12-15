@@ -11,6 +11,7 @@ import {
   describeFilters,
   effectiveFilters,
   filterChips,
+  filtersToSearch,
   isFiltering,
   parseFilters,
   toChartFilters,
@@ -194,6 +195,7 @@ async function Dashboard({
             members={members}
             activity={shown}
             emptyMessage={emptyMessage}
+            exportHref={`/groups/${id}/export.csv${filtersToSearch(filters)}`}
           />
           <GroupCharts
             group={group}
