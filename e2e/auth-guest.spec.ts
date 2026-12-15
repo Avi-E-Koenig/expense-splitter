@@ -1,17 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
-import {
-  type APIResponse,
-  type BrowserContext,
-  type Page,
-  expect,
-  test,
-} from '@playwright/test'
-import {
-  needsStack,
-  readSession,
-  signedInAccount,
-  userOf,
-} from './support/auth'
+import { type APIResponse, type Page, expect, test } from '@playwright/test'
+import { needsStack, signedInAccount } from './support/auth'
+import { seedRowsOf } from './support/db'
+import { identityOf, readyButton, submit } from './support/guest'
 
 // Server behaviour against the local stack: Chromium only, and each run
 // creates guests. Turnstile is the real script with the always-pass keys.
@@ -19,21 +10,21 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only')
 test.beforeEach(needsStack)
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
-const GROUP_URL = /\/groups\/[0-9a-f-]{36}$/
-const TOKEN_WAIT = { timeout: 20_000 }
+const NOT_FOUND = 'This page could not be found.'
+const CHANGED = /Who’s signed in here changed/
 
-const sessionCookies = async (context: BrowserContext) =>
-  (await context.cookies()).filter((c) => c.name.startsWith('sb-'))
-const sessionUser = async (context: BrowserContext) =>
-  readSession(await context.cookies())?.session.user.id ?? null
+/** Requests the page sends to Auth that sign someone in. */
+function signInRequests(page: Page) {
+  const seen: string[] = []
+  page.on('request', (r) => {
+    if (/\/auth\/v1\/(signup|token)\b/.test(r.url())) seen.push(r.url())
+  })
+  return seen
+}
 
-/** Clicks a guest form's button once Turnstile has issued a token. */
-async function submit(page: Page, name: string | RegExp) {
-  const button = page.getByRole('button', { name })
-  await expect(button).toBeEnabled(TOKEN_WAIT)
-  await button.click()
-  await expect(page).toHaveURL(GROUP_URL)
-  return page.url()
+async function expectAxeClean(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+  expect(violations).toEqual([])
 }
 
 test('opening or prefetching /guest signs nobody in', async ({
@@ -65,13 +56,14 @@ test('opening or prefetching /guest signs nobody in', async ({
     }
   }
 
+  // In a browser: the widget loads and issues a token, but nothing signs
+  // in until the button is pressed.
+  const signIns = signInRequests(page)
   await page.goto('/guest')
-  await expect(
-    page.getByRole('button', { name: 'Start the demo' }),
-  ).toBeEnabled(TOKEN_WAIT)
-  expect(await sessionCookies(context)).toEqual([])
-  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
-  expect(violations).toEqual([])
+  await readyButton(page, 'Start the demo')
+  expect(signIns).toEqual([])
+  expect(await identityOf(context)).toBeNull()
+  await expectAxeClean(page)
 })
 
 test('a visitor starts a demo; a refresh and a return keep it', async ({
@@ -83,14 +75,15 @@ test('a visitor starts a demo; a refresh and a return keep it', async ({
   await expect(
     page.getByRole('heading', { name: 'Trip to Japan' }),
   ).toBeVisible()
-  const uid = await sessionUser(context)
-  expect(uid).toBeTruthy()
+  const guest = await identityOf(context)
+  expect(guest).toMatchObject({ anonymous: true })
+  expect(await seedRowsOf(guest!.id)).toEqual({ groups: 5, seeds: 1 })
 
   await page.reload()
   await expect(
     page.getByRole('heading', { name: 'Trip to Japan' }),
   ).toBeVisible()
-  expect(await sessionUser(context)).toBe(uid)
+  expect((await identityOf(context))?.id).toBe(guest!.id)
 
   // Same browser session: continuing is the main action.
   await page.goto('/guest')
@@ -100,11 +93,22 @@ test('a visitor starts a demo; a refresh and a return keep it', async ({
   await expect(
     page.getByRole('button', { name: 'Start a fresh demo' }),
   ).toHaveAccessibleDescription(/you’ll lose access to it/)
-  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
-  expect(violations).toEqual([])
+  await expectAxeClean(page)
   await page.getByRole('link', { name: 'Continue the demo' }).click()
   await expect(page).toHaveURL(group)
-  expect(await sessionUser(context)).toBe(uid)
+  expect((await identityOf(context))?.id).toBe(guest!.id)
+})
+
+test('a double submit starts one demo, seeded once', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/guest')
+  const button = await readyButton(page, 'Start the demo')
+  await button.dblclick()
+  await expect(page).toHaveURL(/\/groups\//)
+  const guest = await identityOf(context)
+  expect(await seedRowsOf(guest!.id)).toEqual({ groups: 5, seeds: 1 })
 })
 
 test('"Start a fresh demo" leaves the old guest behind', async ({
@@ -113,16 +117,65 @@ test('"Start a fresh demo" leaves the old guest behind', async ({
 }) => {
   await page.goto('/guest')
   const oldGroup = await submit(page, 'Start the demo')
-  const oldUid = await sessionUser(context)
+  const old = await identityOf(context)
 
   await page.goto('/guest')
   const newGroup = await submit(page, 'Start a fresh demo')
+  const fresh = await identityOf(context)
+  expect(fresh).toMatchObject({ anonymous: true })
+  expect(fresh!.id).not.toBe(old!.id)
   expect(newGroup).not.toBe(oldGroup)
-  expect(await sessionUser(context)).not.toBe(oldUid)
 
   await page.goto(oldGroup)
-  await expect(page.getByText('This page could not be found.')).toBeVisible()
+  await expect(page.getByText(NOT_FOUND)).toBeVisible()
 })
+
+for (const [why, status, code, message] of [
+  [
+    'the CAPTCHA is rejected',
+    400,
+    'captcha_failed',
+    /human check didn’t go through/,
+  ],
+  [
+    'the sign-in limit is hit',
+    429,
+    'over_request_rate_limit',
+    /Too many demos/,
+  ],
+] as const) {
+  test(`a fresh demo that fails because ${why} keeps the current guest`, async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/guest')
+    const group = await submit(page, 'Start the demo')
+    const guest = await identityOf(context)
+
+    // Auth's answer to the browser's sign-in, as it would send it.
+    await page.route('**/auth/v1/signup**', (route) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          // Exposed, as Auth does, so supabase-js reads `code` from the body.
+          'access-control-expose-headers': 'x-supabase-api-version',
+          'x-supabase-api-version': '2024-01-01',
+        },
+        body: JSON.stringify({ code, message: why }),
+      }),
+    )
+    await page.goto('/guest')
+    await (await readyButton(page, 'Start a fresh demo')).click()
+    await expect(page.getByText(message)).toBeVisible()
+    expect((await identityOf(context))?.id).toBe(guest!.id)
+    await page.goto(group)
+    await expect(
+      page.getByRole('heading', { name: 'Trip to Japan' }),
+    ).toBeVisible()
+  })
+}
 
 test('a new browser session gets a fresh demo; the old one is unreadable', async ({
   browser,
@@ -132,7 +185,7 @@ test('a new browser session gets a fresh demo; the old one is unreadable', async
   const page1 = await first.newPage()
   await page1.goto('/guest')
   const oldGroup = await submit(page1, 'Start the demo')
-  const oldUid = await sessionUser(first)
+  const old = await identityOf(first)
   // Cookies outlive the browser session; sessionStorage doesn't.
   const cookies = await first.cookies()
   await first.close()
@@ -149,12 +202,58 @@ test('a new browser session gets a fresh demo; the old one is unreadable', async
   ).toHaveAttribute('href', new URL(oldGroup).pathname)
   await submit(page, 'Start a new demo')
 
-  const newUid = await sessionUser(second)
-  expect(newUid).toBeTruthy()
-  expect(newUid).not.toBe(oldUid)
+  const fresh = await identityOf(second)
+  expect(fresh).toMatchObject({ anonymous: true })
+  expect(fresh!.id).not.toBe(old!.id)
   await page.goto(oldGroup)
-  await expect(page.getByText('This page could not be found.')).toBeVisible()
+  await expect(page.getByText(NOT_FOUND)).toBeVisible()
   await second.close()
+})
+
+test('a stale tab can’t replace the guest another tab started', async ({
+  context,
+}) => {
+  const tabA = await context.newPage()
+  await tabA.goto('/guest')
+  await submit(tabA, 'Start the demo')
+  await tabA.goto('/guest')
+  await readyButton(tabA, 'Start a fresh demo')
+
+  // Tab B replaces the guest tab A is still showing.
+  const tabB = await context.newPage()
+  await tabB.goto('/guest')
+  // A new tab has no sessionStorage marker: it offers "a new demo".
+  await submit(tabB, 'Start a new demo')
+  const current = await identityOf(context)
+
+  await (await readyButton(tabA, 'Start a fresh demo')).click()
+  await expect(tabA.getByText(CHANGED)).toBeVisible()
+  expect((await identityOf(context))?.id).toBe(current!.id)
+})
+
+test('a stale guest form can’t replace an account signed in since', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await page.goto('/guest')
+  await submit(page, 'Start the demo')
+  await page.goto('/guest')
+  const button = await readyButton(page, 'Start a fresh demo')
+
+  // Another tab signs in with an account: the cookies change under this page.
+  const account = await signedInAccount('guest-stale')
+  await context.clearCookies()
+  await context.addCookies(
+    account.cookies.map((c) => ({ ...c, url: baseURL! })),
+  )
+
+  await button.click()
+  await expect(page.getByText(CHANGED)).toBeVisible()
+  expect(await identityOf(context)).toMatchObject({
+    anonymous: false,
+    email: account.email,
+  })
 })
 
 test('an account session is never replaced', async ({
@@ -169,5 +268,5 @@ test('an account session is never replaced', async ({
   await page.goto('/guest')
   await expect(page.getByText(/You’re signed in with an account/)).toBeVisible()
   await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
-  expect(await userOf(await context.cookies())).toBe(account.email)
+  expect(await identityOf(context)).toMatchObject({ email: account.email })
 })
