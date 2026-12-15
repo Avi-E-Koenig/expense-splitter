@@ -12,6 +12,8 @@ export const metadata: Metadata = {
   title: 'Try the demo · Expense Splitter',
   description:
     'Explore Expense Splitter with sample groups, no account needed.',
+  // Starting a demo creates an anonymous session: keep crawlers away.
+  robots: { index: false, follow: false },
 }
 
 /**
