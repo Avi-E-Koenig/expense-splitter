@@ -1,5 +1,5 @@
 /**
- * Split types reduced to integer weights for `allocate` (Avi implements these).
+ * Split types reduced to integer weights for `allocate`.
  *
  * Every split type becomes `AllocationPart[]`, so one algorithm (allocate)
  * does all rounding:
@@ -19,22 +19,39 @@
  *
  * Invalid input throws `AllocationError` with the matching code.
  */
-import type { AllocationPart, MinorUnits, SplitMember } from './types'
+import {
+  AllocationError,
+  type AllocationPart,
+  type MinorUnits,
+  type SplitMember,
+} from './types'
+
+// Copy only id and order: callers may pass richer objects (with shares,
+// percent…), and the parts allocate sees should hold nothing else.
+const part = (m: SplitMember, weight: bigint): AllocationPart => ({
+  id: m.id,
+  order: m.order,
+  weight,
+})
 
 /** Equal split among the included members: weight 1n each. No checks. */
 export function equalWeights(
   members: readonly SplitMember[],
 ): AllocationPart[] {
-  void members
-  throw new Error('not implemented')
+  return members.map((m) => part(m, 1n))
 }
 
 /** Shares split. `shares` must be >= 0n (INVALID_SHARES otherwise). */
 export function sharesWeights(
   members: readonly (SplitMember & { readonly shares: bigint })[],
 ): AllocationPart[] {
-  void members
-  throw new Error('not implemented')
+  return members.map((m) => {
+    // typeof guards a runtime number (1.5 from JSON) the type can't stop.
+    if (typeof m.shares !== 'bigint' || m.shares < 0n) {
+      throw new AllocationError('INVALID_SHARES', `shares for ${m.id}`)
+    }
+    return part(m, m.shares)
+  })
 }
 
 /**
@@ -51,16 +68,25 @@ export const PERCENT_PATTERN = /^(0|[1-9]\d{0,2})(\.\d{1,2})?$/
 
 /** Parse a percentage string into basis points: "33.33" → 3333n. */
 export function percentToBasisPoints(percent: string): bigint {
-  void percent
-  throw new Error('not implemented')
+  const match =
+    typeof percent === 'string' ? PERCENT_PATTERN.exec(percent) : null
+  if (!match) throw new AllocationError('INVALID_PERCENT', `${percent}`)
+  const whole = match[1]
+  // match[2] is "" or ".d" / ".dd"; pad to exactly 2 decimals.
+  const fraction = (match[2] ?? '').slice(1).padEnd(2, '0')
+  return BigInt(whole + fraction)
 }
 
 /** Percentage split. The basis points must total 10000n (PERCENT_NOT_100). */
 export function percentWeights(
   members: readonly (SplitMember & { readonly percent: string })[],
 ): AllocationPart[] {
-  void members
-  throw new Error('not implemented')
+  const parts = members.map((m) => part(m, percentToBasisPoints(m.percent)))
+  const total = parts.reduce((sum, p) => sum + p.weight, 0n)
+  if (total !== 10000n) {
+    throw new AllocationError('PERCENT_NOT_100', `total ${total} bp`)
+  }
+  return parts
 }
 
 /**
@@ -81,7 +107,21 @@ export function exactWeights(
   originalTotalMinor: MinorUnits,
   members: readonly (SplitMember & { readonly amountMinor: MinorUnits })[],
 ): AllocationPart[] {
-  void originalTotalMinor
-  void members
-  throw new Error('not implemented')
+  if (originalTotalMinor <= 0n) {
+    throw new AllocationError('NON_POSITIVE_EXPENSE_TOTAL')
+  }
+  let sum = 0n
+  for (const m of members) {
+    if (m.amountMinor < 0n) {
+      throw new AllocationError('NEGATIVE_EXACT_AMOUNT', `amount for ${m.id}`)
+    }
+    sum += m.amountMinor
+  }
+  if (sum !== originalTotalMinor) {
+    throw new AllocationError(
+      'EXACT_SUM_MISMATCH',
+      `${sum} != ${originalTotalMinor}`,
+    )
+  }
+  return members.map((m) => part(m, m.amountMinor))
 }
