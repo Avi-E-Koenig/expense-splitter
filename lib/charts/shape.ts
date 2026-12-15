@@ -145,6 +145,8 @@ export interface CategorySlice {
 
 export interface CategoryBreakdown {
   total: bigint
+  /** Distinct categories, counting each one folded into "Other". */
+  categories: number
   slices: CategorySlice[]
 }
 
@@ -206,7 +208,7 @@ export function categoryBreakdown(
     ]
   }
   for (const slice of slices) slice.fraction = fractionOf(slice.total, total)
-  return { total, slices }
+  return { total, categories: sorted.length, slices }
 }
 
 // ------------------------------------------------------------ by member

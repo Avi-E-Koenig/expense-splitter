@@ -44,7 +44,7 @@ export function CategoryDonut({
 
   const top = slices[0]
   const summary = top
-    ? `${money(total, currency)} in ${slices.length} ${slices.length === 1 ? 'category' : 'categories'}. Largest: ${top.name}, ${percent(top.fraction)}.`
+    ? `${money(total, currency)} in ${breakdown.categories} ${breakdown.categories === 1 ? 'category' : 'categories'}. Largest: ${top.name}, ${percent(top.fraction)}.`
     : 'No spending in this range.'
 
   return (

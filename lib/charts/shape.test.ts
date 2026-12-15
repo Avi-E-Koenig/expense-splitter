@@ -222,6 +222,7 @@ describe('categoryBreakdown', () => {
       names.map((n, i) => expense('2024-01-01', BigInt(100 - i), n)),
     )
     expect(got.slices).toHaveLength(8)
+    expect(got.categories).toBe(9)
     expect(got.slices.at(-1)).toMatchObject({
       name: 'Other',
       isOther: true,
