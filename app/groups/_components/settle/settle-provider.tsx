@@ -195,6 +195,9 @@ function SettleState({
     if (!stored) return
     /* eslint-disable react-hooks/set-state-in-effect -- one-time restore
        from storage, which the server render can't see */
+    // The ref now, not after the re-render: the pair effect below runs in
+    // this same pass and must see it (a reload on a shortcut URL).
+    unconfirmedRef.current = stored.args
     setDraft(settleDraftFromRequest(stored.args, ctx))
     amountEdited.current = true
     dateDefaulted.current = false

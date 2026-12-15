@@ -310,6 +310,35 @@ describe('settle up', () => {
     }
   })
 
+  it('a reload with another shortcut in the URL keeps the stored unconfirmed payment', async () => {
+    // A previous visit sent a partial $10.00 to Alex with no answer…
+    const stored = {
+      p_group_id: ctx.groupId,
+      p_request_id: id(77),
+      p_from_member: ME,
+      p_to_member: ALEX,
+      p_amount_minor: '1000',
+      p_currency: 'USD',
+      p_occurred_on: '2026-12-14',
+      p_note: 'cash',
+    }
+    localStorage.setItem(
+      `expense-splitter:unconfirmed-settlement:${ctx.userId}:${ctx.groupId}:${id(77)}`,
+      JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
+    )
+    // …and the page reloads on Sam's shortcut URL.
+    nav.search = pair(ME, SAM)
+    render(<Page />)
+    expect(screen.getByLabelText('To (who was paid)')).toHaveValue(ALEX)
+    expect(amount()).toHaveValue('10.00')
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-14')
+    expect(submit()).toHaveTextContent('Try again')
+    action.mockResolvedValueOnce(recorded('1000', '2000'))
+    const user = userEvent.setup()
+    await user.click(submit())
+    expect(action.mock.calls[0][1]).toEqual(stored)
+  })
+
   it('a replay confirms the payment without claiming balances', async () => {
     nav.search = pair(ME, ALEX)
     const replay = recorded('3000', '0')
