@@ -4,18 +4,15 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createActionClient } from '@/lib/supabase/server'
 import {
+  currentSession,
   detachedClient,
-  seedFirstGroup,
-  sessionUser,
+  exchangeGuestSession,
   type PendingCookie,
+  revokeSession,
+  seedFirstGroup,
+  verifiedGuestToken,
 } from './handoff'
-import {
-  GUEST_MODES,
-  NOBODY,
-  type GuestError,
-  type GuestMode,
-  type GuestState,
-} from './state'
+import { GUEST_MODES, NOBODY, type GuestMode, type GuestState } from './state'
 
 /** One non-empty string value for `name`, or null (missing or repeated). */
 function one(data: FormData, name: string) {
@@ -34,17 +31,19 @@ const isMode = (v: string | null): v is GuestMode =>
  *
  * start / fresh: the browser has already signed a new guest in (so Auth's
  * per-IP limit sees the visitor, see browser-sign-in.ts) and sends its
- * tokens. Here they are verified with Auth, the new guest is seeded, and
- * only then does this browser's session change: the old guest's session
- * is revoked and the new one's cookies are set. A failure before that
- * leaves the old session as it was.
+ * tokens. Here the access token is verified, the refresh token is
+ * exchanged and must give back the same guest and session, the new guest
+ * is seeded, its cookies are set, and only then is the old guest's
+ * session revoked. A failure before the cookies are set leaves the old
+ * session as it was.
  *
  * seed: a guest whose seed failed earlier retries it with their own
  * session; seed_guest() is idempotent, so no CAPTCHA or new sign-in.
  *
- * Nothing here trusts an id from the form: identities come from Auth.
- * seen_user / seen_session only bind the request to the session the page
- * showed, so a stale tab can't replace a session it never displayed.
+ * Nothing here trusts an id from the form: identities come from Auth, and
+ * an Auth outage fails closed (never read as "nobody"). seen_user /
+ * seen_session only bind the request to the session the page showed, so
+ * a stale tab can't replace a session it never displayed.
  */
 export async function startGuestDemo(
   _prev: GuestState,
@@ -62,21 +61,19 @@ export async function startGuestDemo(
   try {
     // Cookie writes go through next/headers: a failed write throws here.
     const current = await createActionClient()
-    const claims = (await current.auth.getClaims()).data?.claims ?? null
-    if (
-      (claims?.sub ?? NOBODY) !== seenUser ||
-      (claims?.session_id ?? NOBODY) !== seenSession
-    ) {
+    const now = await currentSession(current)
+    if (now.kind === 'unavailable') return { error: 'unavailable' }
+    const shown =
+      now.kind === 'user'
+        ? { user: now.user.id, session: now.sessionId }
+        : { user: NOBODY, session: NOBODY }
+    if (shown.user !== seenUser || shown.session !== seenSession) {
       return { error: 'changed' }
     }
-
-    let oldGuest = false
-    if (claims) {
-      const user = await sessionUser(current)
-      if (user === 'unavailable') return { error: 'unavailable' }
-      if (user && !user.is_anonymous) return { error: 'account' }
-      oldGuest = user?.id === claims.sub
+    if (now.kind === 'user' && !now.user.is_anonymous) {
+      return { error: 'account' }
     }
+    const oldGuest = now.kind === 'user' ? now : null
     // fresh and seed act on the guest the page showed: it must still be one.
     if (mode !== 'start' && !oldGuest) return { error: 'changed' }
 
@@ -85,20 +82,28 @@ export async function startGuestDemo(
       if (!first) return { error: 'failed' }
       target = `/groups/${first}`
     } else {
-      const handoff = await adoptNewGuest(access!, refresh!)
-      if ('error' in handoff) return handoff
-      // Nobody was signed in: keep the new guest even if the seed failed,
-      // so a retry is a plain `seed` (no second sign-in).
-      if (!handoff.first && oldGuest) return { error: 'failed' }
-      // "local" drops the old session's cookies before revoking its refresh
-      // token; a failed revoke still leaves it behind.
-      if (oldGuest) await current.auth.signOut({ scope: 'local' })
-      const store = await cookies()
-      for (const { name, value, options } of handoff.cookies) {
-        store.set(name, value, options)
+      const fresh = detachedClient()
+      const token = await verifiedGuestToken(fresh.supabase, access!)
+      if (!token) return { error: 'failed' }
+      // The current guest's own tokens sent back: not a new guest. Refused
+      // before anything is exchanged, seeded or revoked.
+      if (oldGuest && token.sub === oldGuest.user.id) {
+        return { error: 'changed' }
       }
-      if (!handoff.first) return { error: 'failed' }
-      target = `/groups/${handoff.first}`
+      if (!(await exchangeGuestSession(fresh.supabase, refresh!, token))) {
+        return { error: 'failed' }
+      }
+      const first = await seedFirstGroup(fresh.supabase)
+      // A failed seed keeps the old guest. With nobody signed in there is
+      // nothing to lose: keep the new guest, so a retry is a plain `seed`.
+      if (!first && oldGuest) return { error: 'failed' }
+      await setSessionCookies(fresh.cookies())
+      if (oldGuest && !(await revokeSession(oldGuest.accessToken))) {
+        // The new session is set either way; the old one expires on its own.
+        console.error('guest: revoking the replaced guest session failed')
+      }
+      if (!first) return { error: 'failed' }
+      target = `/groups/${first}`
     }
   } catch {
     return { error: 'failed' }
@@ -108,22 +113,17 @@ export async function startGuestDemo(
 }
 
 /**
- * The browser's new tokens, verified with Auth (setSession asks getUser)
- * and required to be a guest, then seeded. Returns the session cookies to
- * set and the first group, or null when the seed failed.
+ * Sets the new session's cookies on the response and deletes any chunk of
+ * the old session cookie the new one doesn't overwrite (a session split
+ * into name.0, name.1 can be followed by a shorter one).
  */
-async function adoptNewGuest(
-  accessToken: string,
-  refreshToken: string,
-): Promise<
-  { cookies: PendingCookie[]; first: string | null } | { error: GuestError }
-> {
-  const fresh = detachedClient()
-  const { data, error } = await fresh.supabase.auth.setSession({
-    access_token: accessToken,
-    refresh_token: refreshToken,
-  })
-  if (error || !data.user?.is_anonymous) return { error: 'failed' }
-  const first = await seedFirstGroup(fresh.supabase)
-  return { cookies: fresh.cookies(), first }
+async function setSessionCookies(next: PendingCookie[]) {
+  const store = await cookies()
+  for (const { name, value, options } of next) store.set(name, value, options)
+  const names = new Set(next.map((c) => c.name))
+  const bases = new Set(next.map((c) => c.name.replace(/\.\d+$/, '')))
+  for (const { name } of store.getAll()) {
+    const base = name.replace(/\.\d+$/, '')
+    if (bases.has(base) && !names.has(name)) store.delete(name)
+  }
 }

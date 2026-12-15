@@ -6,35 +6,49 @@ import {
 } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Ordered record of what reached the outside world.
+let log: string[] = []
+
 // The request's own session (createActionClient).
 const getClaims = vi.fn()
 const getUser = vi.fn()
-const signOut = vi.fn()
+const getSession = vi.fn()
 const currentRpc = vi.fn()
 vi.mock('@/lib/supabase/server', () => ({
   createActionClient: async () => ({
-    auth: { getClaims, getUser, signOut },
+    auth: { getClaims, getUser, getSession },
     rpc: currentRpc,
   }),
 }))
 
-// The detached client holding the browser's new tokens.
-const setSession = vi.fn()
+// The detached client that takes the browser's new tokens.
+const tokenClaims = vi.fn()
+const refreshSession = vi.fn()
 const freshRpc = vi.fn()
+const revoke = vi.fn()
 const NEW_COOKIE = { name: 'sb-x-auth-token', value: 'new', options: {} }
 vi.mock('./handoff', async (original) => ({
   ...(await original<typeof import('./handoff')>()),
   detachedClient: () => ({
-    supabase: { auth: { setSession }, rpc: freshRpc },
+    supabase: {
+      auth: { getClaims: tokenClaims, refreshSession },
+      rpc: freshRpc,
+    },
     cookies: () => [NEW_COOKIE],
   }),
+  revokeSession: (token: string) => revoke(token),
 }))
 
-// The response's cookies; `log` records the order of revoke and set.
-let log: string[] = []
+// The response's cookies, over the request's.
+let requestCookies: string[] = []
 const cookieSet = vi.fn((name: string) => log.push(`set ${name}`))
+const cookieDelete = vi.fn((name: string) => log.push(`delete ${name}`))
 vi.mock('next/headers', () => ({
-  cookies: async () => ({ set: cookieSet }),
+  cookies: async () => ({
+    set: cookieSet,
+    delete: cookieDelete,
+    getAll: () => requestCookies.map((name) => ({ name, value: 'x' })),
+  }),
 }))
 // redirect() throws in Next; the thrown URL is what the test reads.
 vi.mock('next/navigation', () => ({
@@ -47,7 +61,6 @@ const { startGuestDemo } = await import('./actions')
 
 const GROUP = '11111111-1111-4111-8111-111111111111'
 const OLD_GROUP = '22222222-2222-4222-8222-222222222222'
-const GUEST = { sub: 'guest-1', session_id: 'sess-1', is_anonymous: true }
 const seeded = (id = GROUP) => ({
   data: [{ group_id: id, sample_id: 'grp_japan_2024' }],
   error: null,
@@ -83,48 +96,88 @@ const seedForm = () =>
 const run = (data: FormData) =>
   startGuestDemo({ error: null }, data).catch((e: Error) => e.message)
 
-const signedIn = (claims: Record<string, unknown> | null) =>
-  getClaims.mockResolvedValue({ data: claims ? { claims } : null, error: null })
-const authSays = (user: Record<string, unknown> | null, error?: unknown) =>
-  getUser.mockResolvedValue({ data: { user }, error: error ?? null })
-const newGuestIs = (user: Record<string, unknown> | null, error?: unknown) =>
-  setSession.mockResolvedValue({
-    data: { user, session: user ? {} : null },
-    error: error ?? null,
+/** The request's session: who the JWT says, and who Auth says. */
+function requestIs(
+  who: { id: string; session: string; anonymous: boolean } | null,
+) {
+  getClaims.mockResolvedValue({
+    data: who ? { claims: { sub: who.id, session_id: who.session } } : null,
+    error: null,
   })
+  getUser.mockResolvedValue(
+    who
+      ? {
+          data: { user: { id: who.id, is_anonymous: who.anonymous } },
+          error: null,
+        }
+      : { data: { user: null }, error: new AuthSessionMissingError() },
+  )
+  getSession.mockResolvedValue({
+    data: { session: who ? { access_token: `old-${who.id}` } : null },
+  })
+}
+const GUEST_1 = { id: 'guest-1', session: 'sess-1', anonymous: true }
+const ACCOUNT = { id: 'acct', session: 'sess-9', anonymous: false }
+
+/** What the detached client's Auth says about tokens. */
+const claimsOf = (sub: string, session: string, anonymous = true) => ({
+  data: { claims: { sub, session_id: session, is_anonymous: anonymous } },
+  error: null,
+})
+function newTokensAre(opts: {
+  access?: ReturnType<typeof claimsOf> | { data: null; error: unknown }
+  refreshed?: { sub: string; session: string; anonymous?: boolean }
+  refreshError?: unknown
+}) {
+  const access = opts.access ?? claimsOf('guest-2', 'sess-2')
+  const r = opts.refreshed ?? { sub: 'guest-2', session: 'sess-2' }
+  tokenClaims.mockImplementation(async (jwt: string) =>
+    jwt === 'acc2' ? claimsOf(r.sub, r.session, r.anonymous ?? true) : access,
+  )
+  refreshSession.mockResolvedValue(
+    opts.refreshError
+      ? { data: { session: null, user: null }, error: opts.refreshError }
+      : {
+          data: {
+            session: { access_token: 'acc2' },
+            user: { id: r.sub, is_anonymous: r.anonymous ?? true },
+          },
+          error: null,
+        },
+  )
+}
 
 const nothingReplaced = () => {
-  expect(signOut).not.toHaveBeenCalled()
   expect(cookieSet).not.toHaveBeenCalled()
+  expect(revoke).not.toHaveBeenCalled()
 }
 
 beforeEach(() => {
   log = []
-  getClaims.mockReset()
-  signedIn(null)
-  getUser.mockReset()
-  authSays(null, new AuthSessionMissingError())
-  signOut.mockReset().mockImplementation(async () => {
-    log.push('revoke old')
-    return { error: null }
-  })
+  requestCookies = []
+  for (const f of [getClaims, getUser, getSession, tokenClaims, refreshSession])
+    f.mockReset()
+  requestIs(null)
+  newTokensAre({})
   currentRpc.mockReset().mockResolvedValue(seeded(OLD_GROUP))
-  setSession.mockReset()
-  newGuestIs({ id: 'guest-2', is_anonymous: true })
-  freshRpc.mockReset().mockResolvedValue(seeded())
+  freshRpc.mockReset().mockImplementation(async () => {
+    log.push('seed new')
+    return seeded()
+  })
+  revoke.mockReset().mockImplementation(async (token: string) => {
+    log.push(`revoke ${token}`)
+    return true
+  })
   cookieSet.mockClear()
+  cookieDelete.mockClear()
 })
 
 describe('start: nobody signed in', () => {
-  it('verifies the browser’s tokens, seeds, then sets the session', async () => {
+  it('verifies and exchanges the browser’s tokens, seeds, then sets the session', async () => {
     expect(await run(startForm())).toBe(`REDIRECT /groups/${GROUP}`)
-    expect(setSession).toHaveBeenCalledWith({
-      access_token: 'acc',
-      refresh_token: 'ref',
-    })
-    expect(freshRpc).toHaveBeenCalledWith('seed_guest')
-    expect(cookieSet).toHaveBeenCalledWith('sb-x-auth-token', 'new', {})
-    expect(signOut).not.toHaveBeenCalled()
+    expect(tokenClaims).toHaveBeenCalledWith('acc')
+    expect(refreshSession).toHaveBeenCalledWith({ refresh_token: 'ref' })
+    expect(log).toEqual(['seed new', 'set sb-x-auth-token'])
   })
 
   it('keeps the new guest when the seed fails, so a retry is a plain seed', async () => {
@@ -133,45 +186,104 @@ describe('start: nobody signed in', () => {
     expect(cookieSet).toHaveBeenCalledWith('sb-x-auth-token', 'new', {})
 
     // The retry, as the new guest the page now shows.
-    signedIn(GUEST)
-    authSays({ id: 'guest-1', is_anonymous: true })
+    requestIs(GUEST_1)
     currentRpc.mockResolvedValue(seeded())
-    setSession.mockClear()
+    refreshSession.mockClear()
     expect(await run(seedForm())).toBe(`REDIRECT /groups/${GROUP}`)
-    expect(setSession).not.toHaveBeenCalled()
+    expect(refreshSession).not.toHaveBeenCalled()
   })
 
   it('someone signed in since the page rendered: nothing happens', async () => {
-    signedIn(GUEST)
+    requestIs(GUEST_1)
     expect(await run(startForm())).toEqual({ error: 'changed' })
-    expect(setSession).not.toHaveBeenCalled()
+    expect(refreshSession).not.toHaveBeenCalled()
     nothingReplaced()
+  })
+
+  it('an Auth outage while reading the session is not "nobody"', async () => {
+    getClaims.mockResolvedValue({
+      data: null,
+      error: new AuthRetryableFetchError('fetch failed', 0),
+    })
+    expect(await run(startForm())).toEqual({ error: 'unavailable' })
+    expect(tokenClaims).not.toHaveBeenCalled()
+    nothingReplaced()
+  })
+
+  it('a session Auth rejects (refresh token gone) does count as nobody', async () => {
+    getClaims.mockResolvedValue({
+      data: null,
+      error: new AuthApiError('gone', 400, 'refresh_token_not_found'),
+    })
+    expect(await run(startForm())).toBe(`REDIRECT /groups/${GROUP}`)
+  })
+
+  it('removes chunks of an older, longer session cookie', async () => {
+    requestCookies = ['sb-x-auth-token.0', 'sb-x-auth-token.1', 'theme']
+    expect(await run(startForm())).toBe(`REDIRECT /groups/${GROUP}`)
+    expect(cookieDelete.mock.calls.map(([n]) => n).sort()).toEqual([
+      'sb-x-auth-token.0',
+      'sb-x-auth-token.1',
+    ])
   })
 })
 
 describe('fresh: replace this browser’s guest', () => {
-  beforeEach(() => {
-    signedIn(GUEST)
-    authSays({ id: 'guest-1', is_anonymous: true })
+  beforeEach(() => requestIs(GUEST_1))
+
+  it('seeds the new guest, sets its cookies, then revokes the old session by its own token', async () => {
+    expect(await run(freshForm())).toBe(`REDIRECT /groups/${GROUP}`)
+    expect(log).toEqual([
+      'seed new',
+      'set sb-x-auth-token',
+      'revoke old-guest-1',
+    ])
   })
 
-  it('seeds the new guest first, then revokes the old one, then sets cookies', async () => {
+  it('a failed revoke is logged, and the new session stays', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    revoke.mockResolvedValue(false)
     expect(await run(freshForm())).toBe(`REDIRECT /groups/${GROUP}`)
-    expect(signOut).toHaveBeenCalledWith({ scope: 'local' })
-    expect(freshRpc.mock.invocationCallOrder[0]).toBeLessThan(
-      signOut.mock.invocationCallOrder[0],
+    expect(cookieSet).toHaveBeenCalledWith('sb-x-auth-token', 'new', {})
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('revoking the replaced guest session failed'),
     )
-    expect(log).toEqual(['revoke old', 'set sb-x-auth-token'])
   })
 
   it.each([
     [
-      'the tokens are rejected by Auth',
-      () => newGuestIs(null, new AuthApiError('bad jwt', 403, 'bad_jwt')),
+      'the access token doesn’t verify',
+      () =>
+        newTokensAre({
+          access: {
+            data: null,
+            error: new AuthApiError('bad', 403, 'bad_jwt'),
+          },
+        }),
     ],
     [
-      'the tokens belong to an account',
-      () => newGuestIs({ id: 'acct', is_anonymous: false }),
+      'the access token is an account’s',
+      () => newTokensAre({ access: claimsOf('acct', 'sess-9', false) }),
+    ],
+    [
+      'the refresh token is rejected',
+      () =>
+        newTokensAre({
+          refreshError: new AuthApiError(
+            'used',
+            400,
+            'refresh_token_already_used',
+          ),
+        }),
+    ],
+    [
+      'the refresh token belongs to another session',
+      () =>
+        newTokensAre({ refreshed: { sub: 'guest-2', session: 'sess-other' } }),
+    ],
+    [
+      'the refresh token belongs to another user',
+      () => newTokensAre({ refreshed: { sub: 'guest-3', session: 'sess-2' } }),
     ],
     [
       'the seed fails',
@@ -192,22 +304,38 @@ describe('fresh: replace this browser’s guest', () => {
     nothingReplaced()
   })
 
-  it('stale claims: Auth says the guest is now an account, so nothing is replaced', async () => {
-    authSays({ id: 'guest-1', is_anonymous: false })
-    expect(await run(freshForm())).toEqual({ error: 'account' })
-    expect(setSession).not.toHaveBeenCalled()
+  it('the current guest’s own tokens are refused before any exchange, seed or revoke', async () => {
+    newTokensAre({ access: claimsOf('guest-1', 'sess-1') })
+    expect(await run(freshForm())).toEqual({ error: 'changed' })
+    expect(refreshSession).not.toHaveBeenCalled()
+    expect(freshRpc).not.toHaveBeenCalled()
     nothingReplaced()
   })
 
-  it('Auth unreachable is not "no session": nothing is replaced', async () => {
-    authSays(null, new AuthRetryableFetchError('fetch failed', 0))
+  it('stale claims: Auth says the guest is now an account, so nothing is replaced', async () => {
+    getUser.mockResolvedValue({
+      data: { user: { id: 'guest-1', is_anonymous: false } },
+      error: null,
+    })
+    expect(await run(freshForm())).toEqual({ error: 'account' })
+    expect(refreshSession).not.toHaveBeenCalled()
+    nothingReplaced()
+  })
+
+  it('Auth unreachable for getUser is not "no session": nothing is replaced', async () => {
+    getUser.mockResolvedValue({
+      data: { user: null },
+      error: new AuthRetryableFetchError('fetch failed', 0),
+    })
     expect(await run(freshForm())).toEqual({ error: 'unavailable' })
-    expect(setSession).not.toHaveBeenCalled()
     nothingReplaced()
   })
 
   it('a guest Auth no longer knows is treated as changed', async () => {
-    authSays(null, new AuthApiError('session gone', 403, 'session_not_found'))
+    getUser.mockResolvedValue({
+      data: { user: null },
+      error: new AuthApiError('session gone', 403, 'session_not_found'),
+    })
     expect(await run(freshForm())).toEqual({ error: 'changed' })
     nothingReplaced()
   })
@@ -218,16 +346,15 @@ describe('fresh: replace this browser’s guest', () => {
     ['nobody', { seen_user: 'none', seen_session: 'none' }],
   ])('a stale tab that showed %s changes nothing', async (_, seen) => {
     expect(await run(freshForm(seen))).toEqual({ error: 'changed' })
-    expect(setSession).not.toHaveBeenCalled()
+    expect(refreshSession).not.toHaveBeenCalled()
     nothingReplaced()
   })
 })
 
 describe('an account session', () => {
+  beforeEach(() => requestIs(ACCOUNT))
+
   it('a stale guest form never replaces it', async () => {
-    // The page showed guest-1; the same browser is now an account.
-    signedIn({ sub: 'acct', session_id: 'sess-9', is_anonymous: false })
-    authSays({ id: 'acct', is_anonymous: false })
     for (const data of [freshForm(), startForm(), seedForm()]) {
       expect(await run(data)).toEqual({ error: 'changed' })
     }
@@ -235,8 +362,6 @@ describe('an account session', () => {
   })
 
   it('a form bound to the account is still refused', async () => {
-    signedIn({ sub: 'acct', session_id: 'sess-9', is_anonymous: false })
-    authSays({ id: 'acct', is_anonymous: false })
     const bound = { seen_user: 'acct', seen_session: 'sess-9' }
     expect(await run(freshForm(bound))).toEqual({ error: 'account' })
     nothingReplaced()
@@ -245,10 +370,9 @@ describe('an account session', () => {
 
 describe('seed: retry for the current guest', () => {
   it('seeds with the guest’s own session, no sign-in', async () => {
-    signedIn(GUEST)
-    authSays({ id: 'guest-1', is_anonymous: true })
+    requestIs(GUEST_1)
     expect(await run(seedForm())).toBe(`REDIRECT /groups/${OLD_GROUP}`)
-    expect(setSession).not.toHaveBeenCalled()
+    expect(refreshSession).not.toHaveBeenCalled()
     nothingReplaced()
   })
 
@@ -276,14 +400,16 @@ describe('form validation', () => {
     async (_, bad) => {
       expect(await run(startForm(bad))).toEqual({ error: 'failed' })
       expect(getClaims).not.toHaveBeenCalled()
-      expect(setSession).not.toHaveBeenCalled()
+      expect(tokenClaims).not.toHaveBeenCalled()
     },
   )
 })
 
-it('a failed cookie write surfaces as an error', async () => {
+it('a failed cookie write surfaces as an error, and nothing is revoked', async () => {
+  requestIs(GUEST_1)
   cookieSet.mockImplementationOnce(() => {
     throw new Error('cookies() write failed')
   })
-  expect(await run(startForm())).toEqual({ error: 'failed' })
+  expect(await run(freshForm())).toEqual({ error: 'failed' })
+  expect(revoke).not.toHaveBeenCalled()
 })

@@ -1,7 +1,9 @@
 import { type CookieOptions, createServerClient } from '@supabase/ssr'
 import {
+  AuthInvalidJwtError,
   type SupabaseClient,
   type User,
+  createClient,
   isAuthApiError,
   isAuthSessionMissingError,
 } from '@supabase/supabase-js'
@@ -9,7 +11,7 @@ import { supabasePublicConfig } from '@/lib/deploy-env'
 import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { isUuid } from '@/lib/uuid'
 
-// Server-side helpers for the guest action. Imported only by actions.ts.
+// Server-side session helpers for /guest (its page and its action).
 
 export type PendingCookie = {
   name: string
@@ -18,10 +20,72 @@ export type PendingCookie = {
 }
 
 /**
- * A Supabase client for tokens the browser just got, detached from the
- * request: its cookie writes collect in `cookies` instead of reaching the
- * response, so nothing replaces the page's session until the caller
- * copies them over.
+ * The session a request carries, decided by Auth. "unavailable" means
+ * Auth couldn't be asked (network, 5xx): callers fail closed and never
+ * read it as nobody.
+ */
+export type CurrentSession =
+  | { kind: 'nobody' }
+  | { kind: 'unavailable' }
+  | { kind: 'user'; user: User; sessionId: string; accessToken: string }
+
+/**
+ * An Auth error that means "this session is gone" (missing, expired past
+ * refresh, revoked, a JWT that doesn't verify), as opposed to an outage.
+ */
+function sessionGone(error: unknown) {
+  return (
+    isAuthSessionMissingError(error) ||
+    error instanceof AuthInvalidJwtError ||
+    (isAuthApiError(error) && error.status >= 400 && error.status < 500)
+  )
+}
+
+/**
+ * Who is signed in: the verified JWT (getClaims) for the session id, and
+ * Auth itself (getUser) for the user and whether it is still a guest. A
+ * guest who converted may hold a JWT that still says is_anonymous.
+ */
+export async function currentSession(
+  supabase: SupabaseClient,
+): Promise<CurrentSession> {
+  const claims = await supabase.auth.getClaims()
+  if (claims.error) {
+    return sessionGone(claims.error)
+      ? { kind: 'nobody' }
+      : { kind: 'unavailable' }
+  }
+  const sub = claims.data?.claims.sub
+  const sessionId = claims.data?.claims.session_id
+  if (!sub) return { kind: 'nobody' }
+
+  const user = await supabase.auth.getUser()
+  if (user.error) {
+    return sessionGone(user.error)
+      ? { kind: 'nobody' }
+      : { kind: 'unavailable' }
+  }
+  const session = (await supabase.auth.getSession()).data.session
+  // The three reads must agree on one session, or nothing is decided.
+  if (
+    user.data.user.id !== sub ||
+    typeof sessionId !== 'string' ||
+    !session?.access_token
+  ) {
+    return { kind: 'unavailable' }
+  }
+  return {
+    kind: 'user',
+    user: user.data.user,
+    sessionId,
+    accessToken: session.access_token,
+  }
+}
+
+/**
+ * A Supabase client detached from the request: its cookie writes collect
+ * in `cookies` instead of reaching the response, so nothing replaces the
+ * page's session until the caller copies them over.
  */
 export function detachedClient() {
   const { url, key } = supabasePublicConfig(process.env)
@@ -41,22 +105,65 @@ export function detachedClient() {
   return { supabase, cookies: () => [...jar.values()] }
 }
 
-/**
- * Who the session really is, asked of Auth (getUser), not read from the
- * JWT: a guest who converted to an account may still hold a token that
- * says is_anonymous. null when there is no usable session (none, or Auth
- * rejected it); "unavailable" when Auth couldn't be asked.
- */
-export async function sessionUser(
+/** The verified claims of a guest's access token, or null. */
+export async function verifiedGuestToken(
   supabase: SupabaseClient,
-): Promise<User | null | 'unavailable'> {
-  const { data, error } = await supabase.auth.getUser()
-  if (!error) return data.user
-  if (isAuthSessionMissingError(error)) return null
-  if (isAuthApiError(error) && [401, 403].includes(error.status ?? 0)) {
+  accessToken: string,
+) {
+  const { data, error } = await supabase.auth.getClaims(accessToken)
+  const claims = data?.claims
+  if (
+    error ||
+    !claims?.sub ||
+    typeof claims.session_id !== 'string' ||
+    claims.is_anonymous !== true
+  ) {
     return null
   }
-  return 'unavailable'
+  return { sub: claims.sub, sessionId: claims.session_id }
+}
+
+/**
+ * Exchanges the browser's refresh token on the detached client and keeps
+ * the result only if it is the same guest and the same session as the
+ * verified access token: a mismatched pair could otherwise refresh into
+ * someone else later. The client then holds (and will write) only the
+ * pair Auth returned.
+ */
+export async function exchangeGuestSession(
+  supabase: SupabaseClient,
+  refreshToken: string,
+  expected: { sub: string; sessionId: string },
+) {
+  const { data, error } = await supabase.auth.refreshSession({
+    refresh_token: refreshToken,
+  })
+  if (error || !data.session || !data.user) return false
+  const fresh = await verifiedGuestToken(supabase, data.session.access_token)
+  return (
+    fresh?.sub === expected.sub &&
+    fresh.sessionId === expected.sessionId &&
+    data.user.id === expected.sub &&
+    data.user.is_anonymous === true
+  )
+}
+
+/**
+ * Revokes one session by its own access token (POST /logout, scope
+ * local): no cookies involved, so it can't touch the session that was
+ * just set. Returns whether Auth confirmed it.
+ */
+export async function revokeSession(accessToken: string) {
+  const { url, key } = supabasePublicConfig(process.env)
+  const client = createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  })
+  const { error } = await client.auth.admin.signOut(accessToken, 'local')
+  return !error
 }
 
 /**

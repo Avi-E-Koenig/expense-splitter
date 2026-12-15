@@ -4,6 +4,7 @@ import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { firstSampleGroup } from '@/lib/guest/samples'
 import { createReadOnlyClient } from '@/lib/supabase/server'
+import { currentSession } from './handoff'
 import { GuestChoice, GuestForm } from './guest-form'
 import { NOBODY } from './state'
 
@@ -32,9 +33,19 @@ async function Guest() {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
   const supabase = await createReadOnlyClient()
-  const claims = (await supabase.auth.getClaims()).data?.claims
+  const now = await currentSession(supabase)
 
-  if (claims && !claims.is_anonymous) {
+  if (now.kind === 'unavailable') {
+    // Fail closed: an Auth outage is not "nobody", so no form is offered.
+    return (
+      <p className="mt-4">
+        We couldn’t check who’s signed in just now. Reload the page in a moment
+        to try again.
+      </p>
+    )
+  }
+
+  if (now.kind === 'user' && !now.user.is_anonymous) {
     return (
       <>
         <p className="mt-4">
@@ -51,16 +62,16 @@ async function Guest() {
     )
   }
 
-  if (claims) {
+  if (now.kind === 'user') {
     // Who the page shows: the action acts only if this is still who's
     // signed in when the button is pressed.
-    const seen = { user: claims.sub, session: claims.session_id ?? NOBODY }
+    const seen = { user: now.user.id, session: now.sessionId }
     // The guest's seeded groups, through RLS; the first in sample order is
     // where seed_guest() would land them too.
     const { data } = await supabase
       .from('groups')
       .select('id, sample_id')
-      .eq('owner_id', claims.sub)
+      .eq('owner_id', now.user.id)
       .not('sample_id', 'is', null)
     const first = firstSampleGroup(data ?? [])
     if (first)
