@@ -1,9 +1,9 @@
 /**
  * The money-domain contract (issue #5). Types and rules only; no logic.
  *
- * Avi implements `allocate` (allocate.ts) and the split-type reductions
- * (weights.ts) against this file. Change it only by agreement: the PL/pgSQL
- * port and the TS-vs-SQL differential tests mirror it.
+ * `allocate` (allocate.ts) and the split-type reductions (weights.ts)
+ * implement this file. Change it only by agreement: the PL/pgSQL port and
+ * the TS-vs-SQL differential tests mirror it.
  *
  * Units: every amount is an integer count of the currency's minor unit
  * (cents for USD, yen for JPY, fils for KWD) held as a `bigint`. Never a
