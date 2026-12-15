@@ -110,3 +110,22 @@ it('marks automatic exchange rates as planned', () => {
     /exchangerate-api.*planned|planned.*exchangerate-api/i,
   )
 })
+
+it('lists only the account fields sign-up collects', () => {
+  render(<Privacy />)
+  expect(section(/what we store/i)).not.toHaveTextContent(
+    /display name you choose/i,
+  )
+})
+
+it('names every form Turnstile protects', () => {
+  render(<Privacy />)
+  const turnstile = section(/turnstile/i)
+  for (const form of [
+    /guest session/i,
+    /signing up/i,
+    /signing in/i,
+    /resetting a password/i,
+  ])
+    expect(turnstile).toHaveTextContent(form)
+})

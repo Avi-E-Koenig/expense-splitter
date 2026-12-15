@@ -80,8 +80,9 @@ export default function Privacy() {
       <Section id="store" title="What we store">
         <ul>
           <li>
-            <strong>Your account:</strong> your email address, a hashed password
-            if you sign up with one, and the display name you choose.
+            <strong>Your account:</strong> your email address and a hashed
+            password. Names are kept per group, as the member name each group
+            uses for you.
           </li>
           <li>
             <strong>What you enter:</strong> groups, members (by name, and
@@ -178,11 +179,12 @@ export default function Privacy() {
 
       <Section id="turnstile" title="Bot protection (Cloudflare Turnstile)">
         <p>
-          Starting a guest session and signing up are protected by Cloudflare
-          Turnstile, which checks that a real browser is making the request,
-          usually without showing you anything. To do that, Cloudflare processes
-          signals such as your IP address and browser and connection (TLS)
-          characteristics. Cloudflare handles this data under its own terms: see{' '}
+          Starting a guest session, signing up, signing in and resetting a
+          password are protected by Cloudflare Turnstile, which checks that a
+          real browser is making the request, usually without showing you
+          anything. To do that, Cloudflare processes signals such as your IP
+          address and browser and connection (TLS) characteristics. Cloudflare
+          handles this data under its own terms: see{' '}
           <External href={ADDENDUM_URL}>
             Cloudflare&apos;s Turnstile Privacy Addendum
           </External>
