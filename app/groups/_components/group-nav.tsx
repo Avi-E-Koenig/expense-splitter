@@ -1,0 +1,48 @@
+import type { GroupListEntry } from '@/lib/dashboard/queries'
+import { position } from '@/lib/dashboard/present'
+import { NavDisclosure } from './nav-disclosure'
+import { NavLink } from './nav-link'
+import { SignedAmount, TONE_TEXT } from './money'
+
+const STATE = { owed: 'you are owed', owe: 'you owe', settled: 'settled up' }
+
+/** The user's groups with their net in each; the open one is aria-current. */
+export function GroupNav({ groups }: { groups: GroupListEntry[] }) {
+  return (
+    <nav aria-label="Groups">
+      <NavDisclosure groups={groups.map(({ id, name }) => ({ id, name }))}>
+        <ul className="space-y-1">
+          {groups.map((g) => (
+            <li key={g.id}>
+              <NavLink groupId={g.id}>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {g.name}
+                </span>
+                <Net group={g} />
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </NavDisclosure>
+    </nav>
+  )
+}
+
+function Net({ group }: { group: GroupListEntry }) {
+  // No balance to show: say so, never a made-up 0.
+  if (group.yourNet === null) {
+    return (
+      <span className="text-xs text-text-secondary">
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">balance unavailable</span>
+      </span>
+    )
+  }
+  const { tone } = position(group.yourNet, group.currency)
+  return (
+    <span className={`text-xs ${TONE_TEXT[tone]}`}>
+      <span className="sr-only">{STATE[tone]} </span>
+      <SignedAmount net={group.yourNet} currency={group.currency} />
+    </span>
+  )
+}
