@@ -1,18 +1,37 @@
 // @vitest-environment node
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const exchangeCodeForSession = vi.fn()
-const apply = vi.fn(<T extends NextResponse>(res: T) => {
-  res.cookies.set('sb-x-auth-token', 'session')
-  return res
+type Write = { name: string; value: string; options: object }
+type SetAll = (cookies: Write[], headers: Record<string, string>) => void
+// The real cookie queue (sessionCookies); the mocked exchange writes to it
+// the way supabase-js would.
+const exchangeCodeForSession =
+  vi.fn<(code: string, setAll: SetAll) => unknown>()
+vi.mock('@/lib/supabase/server', async () => {
+  const { sessionCookies } = await import('@/lib/supabase/cookies')
+  return {
+    createRouteClient: (request: NextRequest) => {
+      const session = sessionCookies(request)
+      return {
+        supabase: {
+          auth: {
+            exchangeCodeForSession: (code: string) =>
+              exchangeCodeForSession(code, session.methods.setAll),
+          },
+        },
+        apply: session.apply,
+      }
+    },
+  }
 })
-vi.mock('@/lib/supabase/server', () => ({
-  createRouteClient: () => ({
-    supabase: { auth: { exchangeCodeForSession } },
-    apply,
-  }),
-}))
+
+const VERIFIER = 'sb-x-auth-token-flow-f1-code-verifier'
+const removed = (name: string): Write => ({
+  name,
+  value: '',
+  options: { maxAge: 0 },
+})
 
 const { GET } = await import('./route')
 
@@ -23,7 +42,7 @@ async function get(query: string) {
     new NextRequest(`https://split.example/auth/callback${query}`),
   )
   expect(res.status).toBe(303)
-  expect(res.headers.get('cache-control')).toBe('no-store')
+  expect(res.headers.get('cache-control')).toMatch(/(^|, )no-store$/)
   expect(res.headers.get('referrer-policy')).toBe('no-referrer')
   const to = new URL(res.headers.get('location')!)
   expect(to.origin).toBe('https://split.example')
@@ -31,14 +50,26 @@ async function get(query: string) {
 }
 
 beforeEach(() => {
-  exchangeCodeForSession.mockResolvedValue({ error: null })
+  exchangeCodeForSession.mockReset().mockImplementation(async (_, setAll) => {
+    setAll(
+      [
+        { name: 'sb-x-auth-token', value: 'session', options: {} },
+        removed(VERIFIER),
+      ],
+      {},
+    )
+    return { error: null }
+  })
 })
 afterEach(() => vi.unstubAllEnvs())
 
 describe('GET /auth/callback', () => {
   it('exchanges a PKCE code, sets the session and goes to next', async () => {
     const { to, res } = await get('?code=abc&next=%2Fgroups%2Fx%3Ftab%3D1')
-    expect(exchangeCodeForSession).toHaveBeenCalledWith('abc')
+    expect(exchangeCodeForSession).toHaveBeenCalledWith(
+      'abc',
+      expect.any(Function),
+    )
     expect(to.pathname + to.search).toBe('/groups/x?tab=1')
     expect(res.cookies.get('sb-x-auth-token')?.value).toBe('session')
   })
@@ -86,11 +117,31 @@ describe('GET /auth/callback', () => {
     exchangeCodeForSession.mockResolvedValueOnce({ error: new Error('bad') })
     exchangeCodeForSession.mockRejectedValueOnce(new Error('network'))
     for (let i = 0; i < 2; i++) {
-      const { to, res } = await get('?code=abc&next=%2Fgroups')
+      const { to } = await get('?code=abc&next=%2Fgroups')
       expect(to.pathname).toBe('/sign-in')
       expect(to.searchParams.get('next')).toBe('/groups')
-      expect(res.cookies.getAll()).toEqual([])
     }
+  })
+
+  it('on failure, clears the spent PKCE verifier but never the session', async () => {
+    // supabase-js removes the verifier after a failed exchange; a refresh
+    // of an existing session may be queued too, and must not apply.
+    exchangeCodeForSession.mockImplementationOnce(async (_, setAll) => {
+      setAll(
+        [
+          { name: 'sb-x-auth-token', value: 'other', options: {} },
+          removed(VERIFIER),
+          removed('sb-x-auth-token-flows-code-verifier'),
+        ],
+        {},
+      )
+      return { error: new Error('bad') }
+    })
+    const { res } = await get('?code=abc')
+    expect(res.cookies.getAll().map((c) => [c.name, c.value])).toEqual([
+      [VERIFIER, ''],
+      ['sb-x-auth-token-flows-code-verifier', ''],
+    ])
   })
 
   it('redirects to the canonical origin in production', async () => {

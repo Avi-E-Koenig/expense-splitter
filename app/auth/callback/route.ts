@@ -44,12 +44,22 @@ export async function GET(request: NextRequest) {
   }
   if (link.kind === 'invalid') return failed()
 
+  let route: ReturnType<typeof createRouteClient> | undefined
   try {
-    const { supabase, apply } = createRouteClient(request)
-    const { error } = await supabase.auth.exchangeCodeForSession(link.code)
-    return error ? failed() : apply(redirect(link.next))
+    route = createRouteClient(request)
+    const { error } = await route.supabase.auth.exchangeCodeForSession(
+      link.code,
+    )
+    if (!error) return route.apply(redirect(link.next))
   } catch {
     // Misconfiguration or a network failure: the same generic error.
-    return failed()
   }
+  // Failed: apply only the removal of the PKCE verifier (spent either
+  // way). Session cookies are never touched here, so a valid session
+  // already in this browser stays as it was.
+  return route ? route.apply(failed(), isPkceVerifier) : failed()
 }
+
+// supabase-js names: <key>-code-verifier, <key>-flow-<id>-code-verifier
+// and the index <key>-flows-code-verifier (possibly chunked: .0, .1, …).
+const isPkceVerifier = (name: string) => /-code-verifier(\.\d+)?$/.test(name)

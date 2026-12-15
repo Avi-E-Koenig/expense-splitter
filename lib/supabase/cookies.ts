@@ -24,14 +24,19 @@ export function sessionCookies(request: NextRequest) {
         Object.assign(headers, cacheHeaders)
       },
     },
-    apply<T extends NextResponse>(response: T): T {
-      for (const { name, value, options } of pending) {
+    /** `only`: apply just the queued cookies whose name passes. */
+    apply<T extends NextResponse>(
+      response: T,
+      only: (name: string) => boolean = () => true,
+    ): T {
+      const writes = pending.filter(({ name }) => only(name))
+      for (const { name, value, options } of writes) {
         response.cookies.set(name, value, options)
       }
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v)
       // A response that sets session cookies must never be cached and
       // served to someone else, whatever @supabase/ssr passed.
-      if (pending.length)
+      if (writes.length)
         response.headers.set('Cache-Control', 'private, no-store')
       return response
     },
