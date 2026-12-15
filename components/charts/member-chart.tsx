@@ -30,7 +30,7 @@ export function MemberChart({
   const [box, width] = useWidth(640)
   const hatch = `hatch-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   // Two marks per member: paid at 2i, share at 2i + 1.
-  const { props, shown, focused } = useDataPoints(rows.length * 2)
+  const { props, tooltipProps, shown, focused } = useDataPoints(rows.length * 2)
 
   const height = M.top + rows.length * ROW + M.bottom
   const values = rows.flatMap((r) => [
@@ -211,6 +211,7 @@ export function MemberChart({
         </svg>
         {shown !== null && values[shown] !== undefined && (
           <Tooltip
+            {...tooltipProps}
             x={x(values[shown])}
             y={barY(shown)}
             width={width}

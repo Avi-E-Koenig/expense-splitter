@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   categoryBreakdown,
@@ -93,6 +93,42 @@ describe('SpendingChart', () => {
     expect(tooltip()).toHaveTextContent('Mar 1, 2024$120.00 · 1 expense')
     await user.keyboard('{Escape}')
     expect(tooltip()).toBeNull()
+  })
+
+  it('dismisses a hover tooltip with Escape when no mark has focus', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <SpendingChart series={series} currency="USD" />,
+    )
+    const tooltip = () =>
+      container.querySelector('[aria-hidden="true"].absolute')
+    const [first] = within(
+      screen.getByRole('group', { name: 'Spending per day' }),
+    ).getAllByRole('img')
+    await user.hover(first)
+    expect(tooltip()).toHaveTextContent('Mar 1, 2024')
+    expect(document.activeElement).toBe(document.body)
+    await user.keyboard('{Escape}')
+    expect(tooltip()).toBeNull()
+  })
+
+  it('keeps a hover tooltip open while the pointer moves onto it', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <SpendingChart series={series} currency="USD" />,
+    )
+    const tooltip = () =>
+      container.querySelector<HTMLElement>('[aria-hidden="true"].absolute')
+    const [first] = within(
+      screen.getByRole('group', { name: 'Spending per day' }),
+    ).getAllByRole('img')
+    await user.hover(first)
+    await user.hover(tooltip()!)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(tooltip()).toHaveTextContent('Mar 1, 2024')
+
+    await user.unhover(tooltip()!)
+    await waitFor(() => expect(tooltip()).toBeNull())
   })
 
   it('shows the same data as a table on request', async () => {

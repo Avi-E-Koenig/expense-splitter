@@ -27,7 +27,7 @@ export function SpendingChart({
 }) {
   const { buckets, granularity } = series
   const [box, width] = useWidth(640)
-  const { props, shown, focused } = useDataPoints(buckets.length)
+  const { props, tooltipProps, shown, focused } = useDataPoints(buckets.length)
 
   const total = buckets.reduce((sum, b) => sum + b.total, 0n)
   const count = buckets.reduce((sum, b) => sum + b.count, 0)
@@ -181,6 +181,7 @@ export function SpendingChart({
         </svg>
         {shown !== null && buckets[shown] && (
           <Tooltip
+            {...tooltipProps}
             x={x(shown)}
             y={y(values[shown])}
             width={width}

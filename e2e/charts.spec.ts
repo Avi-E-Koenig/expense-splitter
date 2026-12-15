@@ -61,12 +61,23 @@ test('keyboard: one tab stop, arrows between points, Escape hides the tooltip', 
   ).toBeFocused()
 })
 
-test('hover shows the tooltip', async ({ page }) => {
+test('hover tooltips can be hovered and dismissed with Escape', async ({
+  page,
+}) => {
   await page
     .getByRole('group', { name: 'Paid and share per member' })
     .getByRole('img', { name: 'Alex Chen, Paid $912.80' })
     .hover()
   await expect(tooltip(page)).toContainText('Paid $912.80')
+
+  // The pointer crosses onto the tooltip: it stays (WCAG 1.4.13 hoverable).
+  await tooltip(page).hover()
+  await page.waitForTimeout(400)
+  await expect(tooltip(page)).toContainText('Paid $912.80')
+
+  // Nothing has focus, and Escape still dismisses it.
+  await page.keyboard.press('Escape')
+  await expect(tooltip(page)).toHaveCount(0)
 })
 
 test.describe('touch', () => {

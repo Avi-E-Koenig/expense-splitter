@@ -121,6 +121,7 @@ export function DataTable({
 /**
  * The tooltip: a visual copy of the focused or hovered mark's accessible
  * name, so it is hidden from assistive tech (they read the name itself).
+ * It takes the pointer, so it can be hovered (WCAG 1.4.13).
  * Positioned in the chart's own pixels; it never takes layout space.
  */
 export function Tooltip({
@@ -128,11 +129,15 @@ export function Tooltip({
   y,
   width,
   lines,
+  onPointerEnter,
+  onPointerLeave,
 }: {
   x: number
   y: number
   width: number
   lines: readonly string[]
+  onPointerEnter?: () => void
+  onPointerLeave?: () => void
 }) {
   // Keep a ~160px box inside the chart, and below a mark near the top so
   // it never covers the caption.
@@ -141,7 +146,9 @@ export function Tooltip({
   return (
     <div
       aria-hidden
-      className={`pointer-events-none absolute z-10 -translate-x-1/2 rounded-md border border-border bg-surface px-2 py-1 text-sm whitespace-nowrap shadow-md ${below ? '' : '-translate-y-full'}`}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      className={`absolute z-10 -translate-x-1/2 rounded-md border border-border bg-surface px-2 py-1 text-sm whitespace-nowrap shadow-md ${below ? '' : '-translate-y-full'}`}
       style={{ left, top: below ? y + 14 : y - 8 }}
     >
       <div className="font-medium">{lines[0]}</div>

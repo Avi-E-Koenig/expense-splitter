@@ -30,7 +30,7 @@ export function CategoryDonut({
 }) {
   const { slices, total } = breakdown
   const order = colorOrder ?? slices.map((s) => s.name)
-  const { props, shown, focused } = useDataPoints(slices.length)
+  const { props, tooltipProps, shown, focused } = useDataPoints(slices.length)
 
   const label = (i: number) => {
     const s = slices[i]
@@ -127,6 +127,7 @@ export function CategoryDonut({
           </svg>
           {shown !== null && arcs[shown] && (
             <Tooltip
+              {...tooltipProps}
               x={C + OUTER * Math.sin(arcs[shown].mid)}
               y={C - OUTER * Math.cos(arcs[shown].mid)}
               width={SIZE}

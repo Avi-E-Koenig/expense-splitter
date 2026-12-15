@@ -1,20 +1,58 @@
 'use client'
 
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 
 /**
  * Keyboard, pointer and touch behaviour shared by every chart's marks.
  *
  * - One tab stop per chart (roving tabindex): Tab enters on the last-used
  *   mark, arrows move between marks, Home/End jump to the ends.
- * - The tooltip follows focus, hover and tap alike, and Escape hides it
- *   without moving focus (WCAG 1.4.13: dismissible).
+ * - The tooltip follows focus, hover and tap alike (WCAG 1.4.13):
+ *   dismissible, as Escape hides it wherever focus is, without moving
+ *   focus; hoverable, as the pointer can move from the mark onto the
+ *   tooltip without it closing; persistent, as it stays until then.
  */
+const HIDE_DELAY_MS = 150
+
 export function useDataPoints(count: number) {
   const [active, setActive] = useState(0)
   const [shown, setShown] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
   const refs = useRef<(SVGElement | null)[]>([])
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const cancelHide = () => clearTimeout(hideTimer.current)
+  // A short grace period lets the pointer cross the gap onto the tooltip.
+  const hideSoon = (index: number) => {
+    cancelHide()
+    hideTimer.current = setTimeout(
+      () =>
+        setShown((s) =>
+          s === index && document.activeElement !== refs.current[index]
+            ? null
+            : s,
+        ),
+      HIDE_DELAY_MS,
+    )
+  }
+
+  // Escape dismisses a hover tooltip too, when no mark has focus.
+  useEffect(() => {
+    if (shown === null) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setShown(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [shown])
+
+  useEffect(() => () => clearTimeout(hideTimer.current), [])
 
   // A filter can shrink the series under the tab stop.
   const tabStop = Math.min(active, Math.max(0, count - 1))
@@ -43,13 +81,11 @@ export function useDataPoints(count: number) {
       setShown((s) => (s === index ? null : s))
     },
     // pointerenter fires for mouse, pen and a touch tap alike.
-    onPointerEnter: () => setShown(index),
-    onPointerLeave: () =>
-      setShown((s) =>
-        s === index && document.activeElement !== refs.current[index]
-          ? null
-          : s,
-      ),
+    onPointerEnter: () => {
+      cancelHide()
+      setShown(index)
+    },
+    onPointerLeave: () => hideSoon(index),
     onKeyDown: (event: KeyboardEvent) => {
       const keys: Record<string, number> = {
         ArrowRight: index + 1,
@@ -59,17 +95,21 @@ export function useDataPoints(count: number) {
         Home: 0,
         End: count - 1,
       }
-      if (event.key === 'Escape') {
-        setShown(null)
-        return
-      }
       if (!(event.key in keys)) return
       event.preventDefault()
       move(keys[event.key])
     },
   })
 
-  return { props, shown, focused }
+  // Spread on the tooltip: hovering it keeps it open.
+  const tooltipProps = {
+    onPointerEnter: cancelHide,
+    onPointerLeave: () => {
+      if (shown !== null) hideSoon(shown)
+    },
+  }
+
+  return { props, tooltipProps, shown, focused }
 }
 
 /**
