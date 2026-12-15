@@ -309,14 +309,23 @@ function EntryState({
     [router, urlWith],
   )
 
+  // Where focus goes once the sheet has closed. Moved in an effect after
+  // the URL says closed: by then the sheet is gone and the mobile Add
+  // button is no longer inert, so it can take focus.
+  const focusAfterClose = useRef<string | null>(null)
+  useEffect(() => {
+    if (isOpen || !focusAfterClose.current) return
+    const target =
+      document.getElementById(focusAfterClose.current) ||
+      document.getElementById(ADD_BUTTON_ID)
+    focusAfterClose.current = null
+    target?.focus()
+  }, [isOpen])
+
   const close = useCallback(() => {
+    focusAfterClose.current = invoker.current || ADD_BUTTON_ID
     // replace: closing never leaves an entry that Back would reopen.
     router.replace(urlWith(false), { scroll: false })
-    const target =
-      (invoker.current && document.getElementById(invoker.current)) ||
-      document.getElementById(ADD_BUTTON_ID)
-    // After the sheet unmounts.
-    requestAnimationFrame(() => target?.focus())
   }, [router, urlWith])
 
   const setField = useCallback(

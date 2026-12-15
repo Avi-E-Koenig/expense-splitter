@@ -349,6 +349,16 @@ describe('add expense', () => {
     }
   })
 
+  it('the covered mobile Add button is inert while the form is open', () => {
+    render(
+      <ExpenseEntryProvider ctx={ctx} knownExpenseIds={[]} ledgerRevision="0">
+        <AddExpenseButton id="m" inertWhileOpen />
+        <ExpenseSheet />
+      </ExpenseEntryProvider>,
+    )
+    expect(document.getElementById('m')).toHaveAttribute('inert')
+  })
+
   it('localToday is the local calendar date', () => {
     expect(localToday(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05')
   })

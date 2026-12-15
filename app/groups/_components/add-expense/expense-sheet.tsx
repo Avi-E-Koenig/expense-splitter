@@ -86,14 +86,21 @@ export function ExpenseSheet() {
 export function AddExpenseButton({
   id = ADD_BUTTON_ID,
   className = '',
+  inertWhileOpen = false,
 }: {
   id?: string
   className?: string
+  /**
+   * For a copy the open sheet covers (the sticky mobile one): out of the
+   * tab order and the accessibility tree while the form is open.
+   */
+  inertWhileOpen?: boolean
 }) {
   const e = useEntry()
   return (
     <button
       id={id}
+      inert={inertWhileOpen && e.isOpen}
       type="button"
       aria-expanded={e.isOpen}
       onClick={(ev) => (e.isOpen ? e.close() : e.open(ev.currentTarget))}

@@ -114,10 +114,11 @@ async function Dashboard({
       {ctx && (
         // Below lg the header button scrolls away: a second one stays in
         // reach at the bottom (its own id, so focus returns to the one
-        // used).
+        // used). The open sheet covers it, so it is inert meanwhile.
         <div className="pointer-events-none sticky bottom-4 mt-6 flex justify-end lg:hidden">
           <AddExpenseButton
             id="add-expense-button-mobile"
+            inertWhileOpen
             className="pointer-events-auto shadow-lg"
           />
         </div>
