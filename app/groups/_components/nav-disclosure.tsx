@@ -1,7 +1,9 @@
 'use client'
 
 import { ChevronDown } from 'lucide-react'
+import { usePathname } from 'next/navigation'
 import { useId, useState } from 'react'
+import { isCurrentGroup } from './nav-link'
 
 /**
  * Below lg the group list folds behind a button (disclosure pattern:
@@ -9,18 +11,27 @@ import { useId, useState } from 'react'
  * from lg up it's a sidebar and always shown. Not <details>: it can't be
  * forced open by a media query in every browser we support.
  *
- * Starts closed; a new group page remounts it (the layout is per group),
- * so it closes again after choosing a group.
+ * Closes when the URL changes (a group was chosen); the layout holding it
+ * stays mounted, so that's done here.
  */
 export function NavDisclosure({
-  current,
+  groups,
   children,
 }: {
-  current: string
+  groups: { id: string; name: string }[]
   children: React.ReactNode
 }) {
+  const pathname = usePathname()
   const [open, setOpen] = useState(false)
+  const [openedAt, setOpenedAt] = useState(pathname)
+  // Adjusting state while rendering (React's pattern for "reset on prop
+  // change"): a new URL closes the list.
+  if (openedAt !== pathname) {
+    setOpenedAt(pathname)
+    setOpen(false)
+  }
   const id = useId()
+  const current = groups.find((g) => isCurrentGroup(pathname, g.id))
   return (
     <>
       <button
@@ -33,7 +44,7 @@ export function NavDisclosure({
         <span className="min-w-0">
           <span className="text-text-secondary">Groups: </span>
           <span className="font-semibold [overflow-wrap:anywhere]">
-            {current}
+            {current?.name ?? 'choose a group'}
           </span>
         </span>
         <ChevronDown

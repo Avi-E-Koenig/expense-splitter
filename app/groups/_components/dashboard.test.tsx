@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Ellipsis, Ticket } from 'lucide-react'
 import type {
   Balance,
   ExpenseItem,
@@ -7,10 +8,14 @@ import type {
   Member,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import { ActivityList } from './activity-list'
+import { ActivityList, categoryIcon } from './activity-list'
 import { BalanceCard } from './balance-card'
 import { GroupNav } from './group-nav'
+import { LedgerProblem } from './ledger-problem'
 import { MemberBalances } from './member-balances'
+
+const pathname = vi.hoisted(() => ({ value: '/groups/g2' }))
+vi.mock('next/navigation', () => ({ usePathname: () => pathname.value }))
 
 const group: Group = {
   id: 'g1',
@@ -31,46 +36,74 @@ const member = (id: string, name: string, extra: Partial<Member> = {}) => ({
 })
 
 const members: Member[] = [
-  member('alex', 'Alex Chen', { isYou: true }),
-  member('jordan', 'Jordan Park'),
-  member('taylor', 'Taylor Kim'),
+  member('alex', 'Alex Chen', { isYou: true, sortOrder: 0 }),
+  member('jordan', 'Jordan Park', { sortOrder: 1 }),
+  member('taylor', 'Taylor Kim', { sortOrder: 2 }),
 ]
 
-const balance = (memberId: string, net: bigint): Balance => ({
-  memberId,
-  paid: 112304n,
-  owed: 75658n,
-  settledOut: 0n,
-  settledIn: 0n,
-  net,
-})
+// A reconciled balance: net = paid - owed + settledOut - settledIn.
+function balance(
+  memberId: string,
+  { paid = 0n, owed = 0n, settledOut = 0n, settledIn = 0n } = {},
+): Balance {
+  return {
+    memberId,
+    paid,
+    owed,
+    settledOut,
+    settledIn,
+    net: paid - owed + settledOut - settledIn,
+  }
+}
+
+const map = (...balances: Balance[]) =>
+  new Map(balances.map((b) => [b.memberId, b]))
 
 describe('BalanceCard', () => {
   it.each([
-    [21646n, 'You are owed', '+$216.46'],
-    [-500n, 'You owe', '−$5.00'],
-    [0n, 'You are settled up', '$0.00'],
-  ])('net %s: words, sign and amount', (net, words, amount) => {
-    render(<BalanceCard group={group} balance={balance('alex', net)} />)
+    // Trip to Japan: 1,123.04 paid, 756.58 share, 150.00 received.
+    [
+      { paid: 112304n, owed: 75658n, settledIn: 15000n },
+      'You are owed',
+      '+$216.46',
+    ],
+    [{ paid: 1000n, owed: 1500n }, 'You owe', '−$5.00'],
+    [{ paid: 1000n, owed: 1000n }, 'You are settled up', '$0.00'],
+  ])('%o: words, sign and amount', (parts, words, amount) => {
+    render(<BalanceCard group={group} balance={balance('alex', parts)} />)
     const card = screen.getByRole('region', { name: 'Your balance' })
     expect(card).toHaveTextContent(words)
     expect(card).toHaveTextContent(amount)
+  })
+
+  it('shows what you paid and your share', () => {
+    render(
+      <BalanceCard
+        group={group}
+        balance={balance('alex', {
+          paid: 112304n,
+          owed: 75658n,
+          settledIn: 15000n,
+        })}
+      />,
+    )
+    const card = screen.getByRole('region', { name: 'Your balance' })
     expect(card).toHaveTextContent('You paid$1,123.04')
     expect(card).toHaveTextContent('Your share$756.58')
   })
 })
 
 describe('MemberBalances', () => {
-  it('says who owes and who is owed', () => {
+  it('says who owes and who is owed (nets sum to zero)', () => {
     render(
       <MemberBalances
         group={group}
         members={members}
-        balances={[
-          balance('alex', 100n),
-          balance('jordan', -100n),
-          balance('taylor', 0n),
-        ]}
+        balances={map(
+          balance('alex', { paid: 300n, owed: 200n }),
+          balance('jordan', { paid: 0n, owed: 100n }),
+          balance('taylor', { paid: 100n, owed: 100n }),
+        )}
       />,
     )
     const rows = screen.getAllByRole('listitem')
@@ -80,27 +113,51 @@ describe('MemberBalances', () => {
   })
 
   it('lists a removed member only while they have a balance', () => {
+    const gone = member('gone', 'Gone Person', { removed: true })
     const { rerender } = render(
       <MemberBalances
         group={group}
-        members={[member('gone', 'Gone Person', { removed: true })]}
-        balances={[balance('gone', 0n)]}
+        members={[gone]}
+        balances={map(balance('gone'))}
       />,
     )
     expect(screen.queryByText(/Gone Person/)).toBeNull()
     rerender(
       <MemberBalances
         group={group}
-        members={[member('gone', 'Gone Person', { removed: true })]}
-        balances={[balance('gone', 250n)]}
+        members={[gone]}
+        balances={map(balance('gone', { paid: 250n }))}
       />,
     )
     expect(screen.getByRole('listitem')).toHaveTextContent(
       'Gone Person (removed)is owed+$2.50',
     )
   })
+
+  it('refuses a member without a balance instead of showing 0', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(() =>
+      render(
+        <MemberBalances
+          group={group}
+          members={members}
+          balances={map(balance('alex'))}
+        />,
+      ),
+    ).toThrow('No balance for a member')
+  })
 })
 
+describe('LedgerProblem', () => {
+  it('says the balances are unavailable, not zero', () => {
+    render(<LedgerProblem />)
+    expect(
+      screen.getByRole('region', { name: 'Balances unavailable' }),
+    ).toHaveTextContent(/don’t add up/)
+  })
+})
+
+// An equal split of ¥2,400 three ways: ¥800 each; $16.08 → $5.36 each.
 const expense: ExpenseItem = {
   kind: 'expense',
   id: 'e1',
@@ -118,7 +175,8 @@ const expense: ExpenseItem = {
   category: { name: 'Entertainment', icon: 'ticket' },
   splits: [
     { expenseId: 'e1', memberId: 'alex', share: 800n, owed: 536n },
-    { expenseId: 'e1', memberId: 'jordan', share: 1600n, owed: 1072n },
+    { expenseId: 'e1', memberId: 'jordan', share: 800n, owed: 536n },
+    { expenseId: 'e1', memberId: 'gone', share: 800n, owed: 536n },
   ],
 }
 
@@ -136,9 +194,14 @@ const settlement: SettlementItem = {
 }
 
 describe('ActivityList', () => {
+  const withGone = [
+    ...members,
+    member('gone', 'Gone Person', { removed: true, sortOrder: 3 }),
+  ]
+
   it('shows a foreign expense in both currencies, and its split on open', async () => {
     render(
-      <ActivityList group={group} members={members} activity={[expense]} />,
+      <ActivityList group={group} members={withGone} activity={[expense]} />,
     )
     // The first item is the row; the split's own items follow it.
     const row = screen.getAllByRole('listitem')[0]
@@ -148,10 +211,14 @@ describe('ActivityList', () => {
     expect(row).toHaveTextContent('Mar 26, 2024')
 
     await userEvent.click(screen.getByText('Osaka Castle entry'))
-    const shares = screen.getByRole('list', { name: 'Shares' })
-    expect(within(shares).getAllByRole('listitem')[0]).toHaveTextContent(
+    const shares = within(
+      screen.getByRole('list', { name: 'Shares' }),
+    ).getAllByRole('listitem')
+    expect(shares.map((s) => s.textContent)).toEqual([
       'Alex Chen (you)¥800 (converted: ≈ $5.36)',
-    )
+      'Jordan Park¥800 (converted: ≈ $5.36)',
+      'Gone Person¥800 (converted: ≈ $5.36)',
+    ])
     expect(row).toHaveTextContent('Not in this split: Taylor Kim')
     expect(row).toHaveTextContent('1 JPY = 0.0067 USD')
     expect(row).toHaveTextContent('Taylor skipped this one')
@@ -172,7 +239,7 @@ describe('ActivityList', () => {
     const { rerender } = render(
       <ActivityList
         group={group}
-        members={members}
+        members={withGone}
         activity={[expense, settlement]}
       />,
     )
@@ -184,30 +251,67 @@ describe('ActivityList', () => {
   })
 })
 
+describe('categoryIcon', () => {
+  it('maps the predefined names', () => {
+    expect(categoryIcon('ticket')).toBe(Ticket)
+  })
+
+  it.each([
+    'constructor',
+    '__proto__',
+    'toString',
+    'hasOwnProperty',
+    'unknown',
+  ])('falls back for %s (no inherited properties)', (name) => {
+    expect(categoryIcon(name)).toBe(Ellipsis)
+  })
+})
+
 describe('GroupNav', () => {
   const groups = [
     { ...group, yourNet: 21646n },
     { ...group, id: 'g2', name: 'Apartment 4B', yourNet: -100n },
     { ...group, id: 'g3', name: 'Birthday', yourNet: 0n },
+    { ...group, id: 'g4', name: 'Broken', yourNet: null },
   ]
 
+  beforeEach(() => {
+    pathname.value = '/groups/g2'
+  })
+
+  const links = () =>
+    within(screen.getByRole('navigation', { name: 'Groups' })).getAllByRole(
+      'link',
+      {
+        hidden: true,
+      },
+    )
+
   it('marks the open group with aria-current and states each net in words', () => {
-    render(<GroupNav groups={groups} currentId="g2" />)
-    const nav = screen.getByRole('navigation', { name: 'Groups' })
-    const links = within(nav).getAllByRole('link', { hidden: true })
-    expect(links.map((l) => l.getAttribute('aria-current'))).toEqual([
+    render(<GroupNav groups={groups} />)
+    expect(links().map((l) => l.getAttribute('aria-current'))).toEqual([
       null,
       'page',
       null,
+      null,
     ])
-    expect(links[0]).toHaveTextContent('you are owed +$216.46')
-    expect(links[1]).toHaveTextContent('you owe −$1.00')
-    expect(links[2]).toHaveTextContent('settled up $0.00')
-    expect(links[1]).toHaveAttribute('href', '/groups/g2')
+    expect(links()[0]).toHaveTextContent('you are owed +$216.46')
+    expect(links()[1]).toHaveTextContent('you owe −$1.00')
+    expect(links()[2]).toHaveTextContent('settled up $0.00')
+    expect(links()[3]).toHaveTextContent('balance unavailable')
+    expect(links()[3]).not.toHaveTextContent('$')
+    expect(links()[1]).toHaveAttribute('href', '/groups/g2')
   })
 
-  it('opens and closes the mobile disclosure', async () => {
-    render(<GroupNav groups={groups} currentId="g2" />)
+  it('matches an upper-case UUID in the URL', () => {
+    const id = '591e30b5-c2c0-4c23-b9fd-609c2b5c7eba'
+    pathname.value = `/groups/${id.toUpperCase()}`
+    render(<GroupNav groups={[{ ...group, id, yourNet: 0n }]} />)
+    expect(links()[0]).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('opens the mobile disclosure, and a new URL closes it', async () => {
+    const { rerender } = render(<GroupNav groups={groups} />)
     const button = screen.getByRole('button', {
       name: /Groups:\s*Apartment 4B/,
     })
@@ -217,5 +321,11 @@ describe('GroupNav', () => {
     expect(
       document.getElementById(button.getAttribute('aria-controls')!),
     ).not.toHaveClass('hidden')
+
+    pathname.value = '/groups/g3'
+    rerender(<GroupNav groups={groups} />)
+    expect(
+      screen.getByRole('button', { name: /Groups:\s*Birthday/ }),
+    ).toHaveAttribute('aria-expanded', 'false')
   })
 })

@@ -12,6 +12,7 @@ import {
   Utensils,
   Zap,
 } from 'lucide-react'
+import { createElement } from 'react'
 import type {
   ActivityItem,
   ExpenseItem,
@@ -23,17 +24,32 @@ import { formatDay } from '@/lib/dashboard/present'
 import { Avatar, Money } from './money'
 
 // categories.icon holds a Lucide name; these are the predefined nine.
-// Custom categories (#13) fall back to Ellipsis until they get a picker.
-const CATEGORY_ICONS: Record<string, LucideIcon> = {
-  utensils: Utensils,
-  car: Car,
-  bed: Bed,
-  ticket: Ticket,
-  'shopping-bag': ShoppingBag,
-  'shopping-cart': ShoppingCart,
-  zap: Zap,
-  house: House,
-  ellipsis: Ellipsis,
+// A Map, not an object: a name like "constructor" must not find an
+// inherited property. Anything else (custom categories, #13) gets
+// Ellipsis until they get a picker.
+const CATEGORY_ICONS = new Map<string, LucideIcon>([
+  ['utensils', Utensils],
+  ['car', Car],
+  ['bed', Bed],
+  ['ticket', Ticket],
+  ['shopping-bag', ShoppingBag],
+  ['shopping-cart', ShoppingCart],
+  ['zap', Zap],
+  ['house', House],
+  ['ellipsis', Ellipsis],
+])
+
+export function categoryIcon(name: string): LucideIcon {
+  return CATEGORY_ICONS.get(name) ?? Ellipsis
+}
+
+// createElement, not <Icon />: the icon is picked from a fixed table, but
+// a component variable assigned in render reads as a new component type.
+function CategoryIcon({ name }: { name: string }) {
+  return createElement(categoryIcon(name), {
+    'aria-hidden': true,
+    className: 'size-4',
+  })
 }
 
 const SPLIT_LABEL = {
@@ -103,7 +119,6 @@ function ExpenseRow({
   group: Group
   members: Members
 }) {
-  const Icon = CATEGORY_ICONS[item.category.icon] ?? Ellipsis
   const payer = members.get(item.payerId)
   const included = new Set(item.splits.map((s) => s.memberId))
   const excluded = [...members.values()].filter(
@@ -114,7 +129,7 @@ function ExpenseRow({
     <details className="group/row">
       <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden">
         <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
-          <Icon aria-hidden="true" className="size-4" />
+          <CategoryIcon name={item.category.icon} />
           <span className="sr-only">{item.category.name}</span>
         </span>
         <span className="min-w-0 flex-1">
