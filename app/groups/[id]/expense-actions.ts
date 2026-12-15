@@ -1,5 +1,6 @@
 'use server'
 
+import { splitArgsShape } from '@/lib/expenses/split-contract'
 import { revalidatePath } from 'next/cache'
 import { outcomeOfError } from '@/lib/expenses/outcome'
 import type {
@@ -78,7 +79,8 @@ function isArgs(v: unknown): v is SaveExpenseArgs {
     str('p_category_id') &&
     str('p_description') &&
     (a.p_notes === null || str('p_notes')) &&
-    Object.keys(a).length === 10
+    // Equal sends no split keys; a non-equal split sends both (#10).
+    Object.keys(a).length === 10 + (splitArgsShape(a) ?? NaN)
   )
 }
 

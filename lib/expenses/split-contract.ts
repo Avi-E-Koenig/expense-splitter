@@ -56,6 +56,28 @@ export function splitArgs(
   return { p_split_type: type, p_split_values: rows.map((r) => r.value) }
 }
 
+/**
+ * Runtime shape check for the split arguments on a request object (the
+ * action's network input, a stored request): both absent (equal), or a
+ * non-equal type with one string value per participant. Returns how many
+ * keys they take (0 or 2), or null when the shape is wrong.
+ */
+export function splitArgsShape(a: Record<string, unknown>): 0 | 2 | null {
+  const hasType = 'p_split_type' in a
+  const hasValues = 'p_split_values' in a
+  if (!hasType && !hasValues) return 0
+  const values = a.p_split_values
+  return hasType &&
+    a.p_split_type !== 'equal' &&
+    isSplitType(a.p_split_type) &&
+    Array.isArray(values) &&
+    Array.isArray(a.p_participant_ids) &&
+    values.length === a.p_participant_ids.length &&
+    values.every((v) => typeof v === 'string')
+    ? 2
+    : null
+}
+
 /** The refusals the split adds (22023, before the replay lookup). */
 export const SPLIT_ERRORS = [
   'SPLIT_TYPE_INVALID',

@@ -5,6 +5,7 @@ import {
   SHARES_MAX,
   isSplitType,
   splitArgs,
+  splitArgsShape,
   splitInputFromSnapshot,
   splitRefusal,
   splitWeights,
@@ -102,6 +103,52 @@ describe('splitWeights: the server checks, in the server order', () => {
         },
       ),
     )
+  })
+})
+
+describe('splitArgsShape', () => {
+  const base = { p_participant_ids: [id(1), id(2)] }
+  it('equal (no keys) or a full non-equal pair', () => {
+    expect(splitArgsShape(base)).toBe(0)
+    expect(
+      splitArgsShape({
+        ...base,
+        p_split_type: 'shares',
+        p_split_values: ['1', '2'],
+      }),
+    ).toBe(2)
+  })
+  it('refuses half a pair, equal sent explicitly, a length mismatch or non-strings', () => {
+    expect(splitArgsShape({ ...base, p_split_type: 'shares' })).toBeNull()
+    expect(splitArgsShape({ ...base, p_split_values: ['1', '2'] })).toBeNull()
+    expect(
+      splitArgsShape({
+        ...base,
+        p_split_type: 'equal',
+        p_split_values: ['', ''],
+      }),
+    ).toBeNull()
+    expect(
+      splitArgsShape({
+        ...base,
+        p_split_type: 'shares',
+        p_split_values: ['1'],
+      }),
+    ).toBeNull()
+    expect(
+      splitArgsShape({
+        ...base,
+        p_split_type: 'shares',
+        p_split_values: [1, 2],
+      }),
+    ).toBeNull()
+    expect(
+      splitArgsShape({
+        ...base,
+        p_split_type: 'thirds',
+        p_split_values: ['1', '2'],
+      }),
+    ).toBeNull()
   })
 })
 

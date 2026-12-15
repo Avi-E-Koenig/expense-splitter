@@ -68,6 +68,29 @@ describe('saveExpenseAction', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/groups', 'layout')
   })
 
+  it('passes a non-equal split through; refuses a malformed one (#10)', async () => {
+    rpc.mockResolvedValue({ data: saved, error: null, status: 200 })
+    const split = {
+      ...args,
+      p_split_type: 'shares' as const,
+      p_split_values: args.p_participant_ids.map(() => '1'),
+    }
+    await saveExpenseAction(USER, split)
+    expect(rpc).toHaveBeenCalledWith('save_expense', split)
+    rpc.mockClear()
+    for (const bad of [
+      { ...args, p_split_type: 'shares' },
+      { ...split, p_split_values: [...split.p_split_values, '1'] },
+      { ...split, p_split_type: 'equal' },
+      { ...split, extra: 1 },
+    ]) {
+      expect(
+        await saveExpenseAction(USER, bad as unknown as SaveExpenseArgs),
+      ).toMatchObject({ status: 'rejected' })
+    }
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
   it('refuses when the session belongs to someone else now', async () => {
     getClaims.mockResolvedValue({ data: { claims: { sub: 'someone-else' } } })
     expect(await saveExpenseAction(USER, args)).toMatchObject({

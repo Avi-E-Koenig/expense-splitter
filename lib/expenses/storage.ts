@@ -11,6 +11,7 @@
  * trusted. A storage failure (private mode, quota) only loses the
  * convenience, never the save.
  */
+import { splitArgsShape } from './split-contract'
 import {
   readStored as read,
   storageKey as key,
@@ -61,7 +62,8 @@ function isArgs(v: unknown, groupId: string): v is SaveExpenseArgs {
     isString(a.p_occurred_on) &&
     isString(a.p_category_id) &&
     isString(a.p_description) &&
-    (a.p_notes === null || isString(a.p_notes))
+    (a.p_notes === null || isString(a.p_notes)) &&
+    splitArgsShape(a) !== null
   )
 }
 
