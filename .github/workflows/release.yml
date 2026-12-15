@@ -59,7 +59,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     env:
-      # Public values only: the same pair a Vercel preview gets.
+      # Public values only: the same pair a Vercel preview gets. Built and
+      # started as a preview, so the build guard and health run the
+      # preview checks on them (staging project, publishable key, no
+      # credential).
+      VERCEL_ENV: preview
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
     steps:
@@ -71,15 +75,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - run: npm ci
+      # The build guard validates the staging URL and key before anything
+      # sends them anywhere.
+      - run: npm run build
       - name: Staging API answers, with sign-up and guests off
         run: scripts/check-staging-auth.sh
-      - run: npm ci
-      - run: npm run build
       - name: Start the candidate and smoke it
         run: |
           npx next start -p 3100 &
-          for _ in $(seq 30); do curl -sf -o /dev/null localhost:3100/api/health && break; sleep 2; done
-          scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" local
+          # Wait until the server answers at all; smoke.sh judges the answer.
+          for _ in $(seq 30); do curl -s -o /dev/null localhost:3100/api/health && break; sleep 2; done
+          scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" preview
 
   migrate-production:
     name: Migrate production
