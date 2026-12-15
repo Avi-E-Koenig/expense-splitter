@@ -1,4 +1,8 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
+import { Suspense } from 'react'
+import { AuthNav, AuthNavPlaceholder } from '@/components/auth/auth-nav'
+import { HashError } from '@/components/hash-error'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { THEME_SCRIPT } from '@/lib/theme'
 import { manrope, plexMono } from './fonts'
@@ -22,13 +26,33 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
+        <a
+          href="#content"
+          className="sr-only rounded-md bg-surface px-4 py-2 font-semibold focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
+        >
+          Skip to content
+        </a>
         <header className="border-b border-border-subtle">
-          <div className="mx-auto flex max-w-page items-center justify-between px-4 py-3">
-            <span className="font-bold">Expense Splitter</span>
-            <ThemeToggle />
+          {/* Wraps, not overflows, when narrow or with large text (WCAG 1.4.10). */}
+          <div className="mx-auto flex max-w-page flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+            <Link href="/" className="font-bold">
+              Expense Splitter
+            </Link>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+              <nav aria-label="Account">
+                <Suspense fallback={<AuthNavPlaceholder />}>
+                  <AuthNav />
+                </Suspense>
+              </nav>
+              <ThemeToggle />
+            </div>
           </div>
         </header>
-        {children}
+        <HashError />
+        {/* The skip link's target; -1 so it takes focus without a tab stop. */}
+        <div id="content" tabIndex={-1} className="outline-none">
+          {children}
+        </div>
       </body>
     </html>
   )

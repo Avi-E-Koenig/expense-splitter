@@ -62,6 +62,21 @@ describe('Turnstile', () => {
     })
   })
 
+  it('compact in a column narrower than 300px, flexible otherwise', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    try {
+      width.mockReturnValue(288)
+      await mount()
+      expect(api.render.mock.calls[0][1]).toMatchObject({ size: 'compact' })
+      api.render.mockClear()
+      width.mockReturnValue(300)
+      await mount()
+      expect(api.render.mock.calls[0][1]).toMatchObject({ size: 'flexible' })
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('reports a token, then null when it expires or errors', async () => {
     const { onToken } = await mount()
     act(() => options.callback('tok'))

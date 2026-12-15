@@ -1,5 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { expect, test } from '@playwright/test'
+import pg from 'pg'
+import { assertLocalDbUrl } from '../../test/db/local-url'
 import { assertLocalHttpOrigin } from '../../test/local-stack'
 
 /**
@@ -66,11 +68,17 @@ export function cookieJarClient(initial: Cookie[] = []) {
 }
 
 /**
- * The first link in the newest email to `to` whose href contains `part`.
- * The link must point at the local stack's Supabase or at `appOrigin`
- * (the server under test), or the test fails before navigating.
+ * The local stack's `auth.site_url` (supabase/config.jsonc): our email
+ * templates link to `{{ .SiteURL }}/auth/callback?token_hash=…`.
  */
-export async function emailLink(to: string, part: string, appOrigin?: string) {
+export const LOCAL_SITE_URL = 'http://127.0.0.1:3000'
+
+/**
+ * The first link in the newest email to `to` whose href contains `part`.
+ * The link must point at the local stack's Supabase or its site URL, or
+ * the test fails before navigating.
+ */
+export async function emailLink(to: string, part: string) {
   const mailpit = mailpitOrigin()
   let id: string | undefined
   await expect
@@ -94,7 +102,7 @@ export async function emailLink(to: string, part: string, appOrigin?: string) {
   const link = hrefs.find((h) => h.includes(part))
   expect(link, `a link containing ${part}`).toBeTruthy()
   const url = new URL(link!)
-  const allowed = [supabaseOrigin(), appOrigin].filter(Boolean)
+  const allowed = [supabaseOrigin(), LOCAL_SITE_URL]
   expect(allowed, 'email link origin').toContain(url.origin)
   return url
 }
@@ -114,14 +122,21 @@ export async function emailTokenHash(to: string) {
  */
 export async function signedInAccount(
   tag: string,
-  password = randomPassword(),
+  {
+    password = randomPassword(),
+    data,
+  }: {
+    password?: string
+    /** user_metadata: it rides in the JWT, so a large one chunks the cookie. */
+    data?: Record<string, unknown>
+  } = {},
 ) {
   const email = uniqueEmail(tag)
   const { client, cookies } = cookieJarClient()
   const { error } = await client.auth.signUp({
     email,
     password,
-    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN, data },
   })
   expect(error).toBeNull()
   const verified = await client.auth.verifyOtp({
@@ -184,8 +199,125 @@ export function expiredSessionCookies(cookies: Cookie[]) {
 }
 
 /** Who Auth (not the cookie) says a set of session cookies belongs to. */
-export async function userOf(cookies: Cookie[]) {
+export async function identityOf(cookies: Cookie[]) {
   const { client } = cookieJarClient(cookies)
   const { data, error } = await client.auth.getUser()
-  return error ? null : (data.user?.email ?? null)
+  if (error || !data.user) return null
+  return {
+    id: data.user.id,
+    email: data.user.email ?? null,
+    guest: data.user.is_anonymous ?? false,
+  }
+}
+
+/** The account's email per Auth, or null (signed out, or a guest). */
+export async function userOf(cookies: Cookie[]) {
+  return (await identityOf(cookies))?.email ?? null
+}
+
+/** A guest (anonymous) session's cookies and user id. */
+export async function guestSession() {
+  const { client, cookies } = cookieJarClient()
+  const { data, error } = await client.auth.signInAnonymously({
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+  })
+  expect(error).toBeNull()
+  return { id: data.user!.id, cookies: cookies() }
+}
+
+/**
+ * Supabase's own verify endpoint for a token hash: what the default
+ * templates link to. With a PKCE hash it redirects with a ?code=.
+ */
+export function supabaseVerifyUrl(
+  tokenHash: string,
+  redirectTo: string,
+  type: 'signup' | 'recovery' = 'signup',
+) {
+  const url = new URL('/auth/v1/verify', supabaseOrigin())
+  url.search = new URLSearchParams({
+    token: tokenHash,
+    type,
+    redirect_to: redirectTo,
+  }).toString()
+  return url.href
+}
+
+/**
+ * The app link (`/auth/callback?token_hash=…&type=…`) from the newest
+ * email to `to`, as a path: open it on the server under test, which runs
+ * on another port than the stack's site URL.
+ */
+export async function appEmailLink(to: string, type: string) {
+  const url = await emailLink(to, '/auth/callback?token_hash=')
+  expect(url.origin).toBe(LOCAL_SITE_URL)
+  expect(url.searchParams.get('type')).toBe(type)
+  return url.pathname + url.search
+}
+
+/** Specs that touch the database directly also need DB_URL (local only). */
+export const needsDb = () =>
+  test.skip(!process.env.DB_URL, 'needs DB_URL for the local stack')
+
+/**
+ * Backdates the session behind these cookies by two days, past Auth's
+ * window for changing a password without reauthentication.
+ */
+export async function ageSession(cookies: Cookie[]) {
+  const stored = readSession(cookies)
+  if (!stored) throw new Error('no session cookie')
+  const claims = JSON.parse(
+    Buffer.from(
+      stored.session.access_token.split('.')[1],
+      'base64url',
+    ).toString(),
+  ) as { session_id: string }
+  const client = new pg.Client({
+    connectionString: assertLocalDbUrl(process.env.DB_URL),
+  })
+  await client.connect()
+  try {
+    const { rowCount } = await client.query(
+      "update auth.sessions set created_at = now() - interval '2 days' where id = $1",
+      [claims.session_id],
+    )
+    expect(rowCount).toBe(1)
+  } finally {
+    await client.end()
+  }
+}
+
+/** The 6-digit code in the newest email to `to` (reauthentication). */
+export async function emailCode(to: string, after: number) {
+  const mailpit = mailpitOrigin()
+  let code: string | undefined
+  await expect
+    .poll(
+      async () => {
+        const res = await localFetch(
+          `${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
+        )
+        const newest = (await res.json()).messages?.[0]
+        if (!newest || Date.parse(newest.Created) < after) return undefined
+        const message = await (
+          await localFetch(`${mailpit}/api/v1/message/${newest.ID}`)
+        ).json()
+        code = /\b(\d{6})\b/.exec(message.Text as string)?.[1]
+        return code
+      },
+      { timeout: 10_000 },
+    )
+    .toBeTruthy()
+  return code!
+}
+
+/** Whether a password signs this email in (at the API, with CAPTCHA). */
+export async function passwordWorks(email: string, password: string) {
+  const { client } = cookieJarClient()
+  const { error } = await client.auth.signInWithPassword({
+    email,
+    password,
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+  })
+  return !error
 }

@@ -74,6 +74,15 @@ describe('GET /auth/callback', () => {
     expect(res.cookies.get('sb-x-auth-token')?.value).toBe('session')
   })
 
+  it('a reset (PKCE flow marked recovery) lands on /update-password', async () => {
+    exchangeCodeForSession.mockResolvedValueOnce({
+      data: { redirectType: 'recovery' },
+      error: null,
+    })
+    const { to } = await get('?code=abc&next=%2Fgroups')
+    expect(to.pathname).toBe('/update-password')
+  })
+
   it('ignores a caller-supplied type=recovery on a code', async () => {
     const { to } = await get('?code=abc&type=recovery')
     expect(to.pathname).toBe('/')

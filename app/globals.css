@@ -39,6 +39,9 @@
     font-size: var(--text-base);
     line-height: var(--leading-loose);
     -webkit-font-smoothing: antialiased;
+    /* A word wider than the column (a heading at 200% text, a long email)
+       breaks instead of scrolling the page sideways (WCAG 1.4.10). */
+    overflow-wrap: break-word;
   }
 
   :focus-visible {

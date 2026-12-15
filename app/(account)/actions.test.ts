@@ -1,0 +1,230 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const auth = {
+  signOut: vi.fn(),
+  getClaims: vi.fn(),
+  getUser: vi.fn(),
+  updateUser: vi.fn(),
+  reauthenticate: vi.fn(),
+}
+vi.mock('@/lib/supabase/server', () => ({
+  createActionClient: async () => ({ auth }),
+}))
+const jar = new Map<string, string>()
+const deleted: string[] = []
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+    delete: (name: string) => deleted.push(name),
+  }),
+  headers: async () => new Headers({ host: 'localhost:3000' }),
+}))
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => {
+    throw new Error(`REDIRECT ${url}`)
+  },
+}))
+
+const { signOut, updatePassword } = await import('./actions')
+
+const PASSWORD = 'a-new-password-1'
+function form(extra: Record<string, string> = {}) {
+  const data = new FormData()
+  const fields = {
+    password: PASSWORD,
+    confirm: PASSWORD,
+    user: 'user-a',
+    session: 'session-a',
+    ...extra,
+  }
+  for (const [k, v] of Object.entries(fields)) data.set(k, v)
+  return data
+}
+const submit = (extra?: Record<string, string>) =>
+  updatePassword({ email: '' }, form(extra))
+
+const signedIn = (claims: Record<string, unknown> | null) =>
+  auth.getClaims.mockResolvedValue({ data: claims ? { claims } : null })
+
+beforeEach(() => {
+  for (const fn of Object.values(auth)) fn.mockReset()
+  signedIn({ sub: 'user-a', session_id: 'session-a', is_anonymous: false })
+  auth.getUser.mockResolvedValue({
+    data: { user: { id: 'user-a' } },
+    error: null,
+  })
+  auth.updateUser.mockResolvedValue({ error: null })
+  auth.reauthenticate.mockResolvedValue({ error: null })
+})
+
+describe('signOut', () => {
+  beforeEach(() => {
+    jar.clear()
+    deleted.length = 0
+    for (const name of [
+      'sb-x-auth-token.0',
+      'sb-x-auth-token.1',
+      'sb-x-auth-token-code-verifier',
+      'theme',
+    ])
+      jar.set(name, 'v')
+  })
+
+  it('when Auth is unreachable, clears every session cookie chunk anyway', async () => {
+    auth.signOut.mockResolvedValue({
+      error: { name: 'AuthRetryableFetchError', status: 0 },
+    })
+    await expect(signOut()).rejects.toThrow('REDIRECT /')
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(deleted.sort()).toEqual([
+      'sb-x-auth-token-code-verifier',
+      'sb-x-auth-token.0',
+      'sb-x-auth-token.1',
+    ])
+  })
+
+  it('when Auth answers, leaves the cookies to supabase-js', async () => {
+    auth.signOut.mockResolvedValue({ error: null })
+    await expect(signOut()).rejects.toThrow('REDIRECT /')
+    expect(deleted).toEqual([])
+  })
+})
+
+describe('updatePassword', () => {
+  it('sets the password for the account the page showed', async () => {
+    expect(await submit()).toEqual({ email: '', done: true })
+    expect(auth.updateUser).toHaveBeenCalledWith({ password: PASSWORD })
+  })
+
+  it.each([
+    ['another account', { user: 'user-b' }],
+    ['another session of the same account', { session: 'session-b' }],
+    ['no binding at all (a direct call)', { user: '', session: '' }],
+  ])('refuses when the page showed %s', async (_, extra) => {
+    // On the code step too: the form ends (and clears), no code field.
+    const state = await submit({ ...extra, step: 'reauth', code: '123456' })
+    expect(state).toMatchObject({
+      ended: true,
+      message: expect.stringMatching(/changed since this page opened/),
+    })
+    expect(state.reauth).toBeUndefined()
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('refuses a guest, and nobody', async () => {
+    signedIn({ sub: 'user-a', session_id: 'session-a', is_anonymous: true })
+    expect((await submit()).message).toMatch(/Sign in with your account/)
+    signedIn(null)
+    expect((await submit()).message).toMatch(/Sign in with your account/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('refuses when Auth no longer knows the user', async () => {
+    auth.getUser.mockResolvedValue({
+      data: { user: null },
+      error: { name: 'AuthSessionMissingError', status: 400 },
+    })
+    expect((await submit()).message).toMatch(/session has ended/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('an old session: emails a code, then sends it as the nonce', async () => {
+    auth.updateUser.mockResolvedValueOnce({
+      error: { code: 'reauthentication_needed', status: 400 },
+    })
+    const first = await submit()
+    expect(first).toMatchObject({
+      reauth: true,
+      codeSent: true,
+      message: /6-digit code/,
+    })
+    expect(auth.reauthenticate).toHaveBeenCalledTimes(1)
+
+    expect(await submit({ step: 'reauth', code: ' 123456 ' })).toEqual({
+      email: '',
+      done: true,
+    })
+    expect(auth.updateUser).toHaveBeenLastCalledWith({
+      password: PASSWORD,
+      nonce: '123456',
+    })
+  })
+
+  it('a wrong code stays on the code step with a field error', async () => {
+    auth.updateUser.mockResolvedValue({
+      error: { code: 'reauthentication_not_valid', status: 400 },
+    })
+    const state = await submit({ step: 'reauth', code: '000000' })
+    expect(state).toMatchObject({ reauth: true, fields: { code: /wrong/ } })
+    expect(auth.reauthenticate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a password too short', { password: 'short', confirm: 'short' }],
+    ['passwords that differ', { confirm: 'different-1' }],
+    ['no code', { code: '' }],
+  ])('on the code step, %s keeps the code field', async (_, extra) => {
+    const state = await submit({ step: 'reauth', code: '123456', ...extra })
+    expect(state.reauth).toBe(true)
+    expect(state.fields).toBeDefined()
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('on the code step, a weak password or a network error keeps the code field', async () => {
+    auth.updateUser.mockResolvedValueOnce({
+      error: { code: 'weak_password', status: 422 },
+    })
+    expect(await submit({ step: 'reauth', code: '123456' })).toMatchObject({
+      reauth: true,
+      fields: { password: expect.any(String) },
+    })
+    auth.updateUser.mockRejectedValueOnce(new TypeError('fetch failed'))
+    expect(await submit({ step: 'reauth', code: '123456' })).toMatchObject({
+      reauth: true,
+      message: expect.any(String),
+    })
+  })
+
+  describe('Send a new code (intent=resend)', () => {
+    const resend = (extra: Record<string, string> = {}) =>
+      submit({
+        intent: 'resend',
+        step: 'reauth',
+        password: '',
+        confirm: '',
+        ...extra,
+      })
+
+    it('emails a new code for the account shown, passwords not needed', async () => {
+      expect(await resend()).toMatchObject({
+        reauth: true,
+        codeSent: true,
+        message: expect.stringMatching(/new code/),
+      })
+      expect(auth.reauthenticate).toHaveBeenCalledTimes(1)
+      expect(auth.updateUser).not.toHaveBeenCalled()
+    })
+
+    it('too soon: Auth rate-limits, the code step stays', async () => {
+      auth.reauthenticate.mockResolvedValueOnce({
+        error: { code: 'over_email_send_rate_limit', status: 429 },
+      })
+      const state = await resend()
+      expect(state).toMatchObject({ reauth: true, message: /Wait a minute/ })
+      expect(state.codeSent).toBeUndefined()
+    })
+
+    it('another account signed in: no email, the form ends', async () => {
+      expect(await resend({ user: 'user-b' })).toMatchObject({ ended: true })
+      expect(auth.reauthenticate).not.toHaveBeenCalled()
+    })
+  })
+
+  it('checks the passwords before anything else', async () => {
+    expect((await submit({ confirm: 'different-1' })).fields?.password).toMatch(
+      /match/,
+    )
+    expect(auth.getClaims).not.toHaveBeenCalled()
+  })
+})
