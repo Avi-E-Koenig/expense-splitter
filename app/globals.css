@@ -1,0 +1,48 @@
+/* FM's starter is imported as-is (Tailwind + tokens.css + the @theme
+   mapping), so tokens.css stays the single source of colour, type and
+   spacing. Change a value there, not here; the one override below only
+   points the font families at the files next/font serves. */
+@import '../starter/tailwind.css';
+
+/* next/font self-hosts both families under generated names and exposes
+   them as --font-manrope / --font-plex-mono. Point the tokens at those,
+   keeping the starter's own fallback stacks. Unlayered on purpose: it must
+   beat tokens.css's :root, which is unlayered too. */
+:root {
+  --font-sans:
+    var(--font-manrope), 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono:
+    var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
+}
+
+/* dark: matches exactly when tokens.css switches to its dark palette:
+   a manual data-theme="dark", or a dark OS unless light was chosen. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(
+      :root:not([data-theme='light']),
+      :root:not([data-theme='light']) *
+    ) {
+      @slot;
+    }
+  }
+}
+
+@layer base {
+  body {
+    background-color: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-loose);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
