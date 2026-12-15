@@ -96,7 +96,7 @@ begin
   if currency is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
-  case currency
+  case currency collate "C"
     when 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'CNY', 'INR', 'MXN' then
       return 2;
     when 'JPY', 'KRW' then
@@ -186,6 +186,10 @@ $$;
 -- Leftover units go by: larger remainder, then the payer (only if in the
 -- parts with weight > 0), then lower sort_order, then id by bytes
 -- (COLLATE "C": a locale collation could order ids differently from JS).
+-- Every id and currency comparison says COLLATE "C" too (the UUID regex,
+-- duplicates, the payer match, the currency codes), so none depends on the
+-- database's collation; with today's deterministic collations they would
+-- agree anyway.
 -- Returns one row per part, in input order.
 create or replace function money.allocate(
   total_minor bigint,
@@ -222,10 +226,10 @@ begin
   end if;
 
   foreach part in array parts loop
-    if part.id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    if part.id collate "C" !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
       raise exception 'INVALID_ID' using errcode = '22023', detail = part.id;
     end if;
-    if part.id = any (seen) then
+    if part.id collate "C" = any (seen) then
       raise exception 'DUPLICATE_ID' using errcode = '22023', detail = part.id;
     end if;
     seen := seen || part.id;
@@ -263,7 +267,7 @@ begin
       row_number() over (
         order by
           s.remainder desc,
-          coalesce(s.part_id = payer_id and s.weight > 0, false) desc,
+          coalesce(s.part_id collate "C" = payer_id and s.weight > 0, false) desc,
           s.sort_order asc,
           s.part_id collate "C" asc
       ) as rank
