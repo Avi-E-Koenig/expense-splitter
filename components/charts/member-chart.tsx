@@ -23,9 +23,12 @@ const short = (name: string) =>
 export function MemberChart({
   rows,
   currency,
+  emptyMessage,
 }: {
   rows: readonly MemberContribution[]
   currency: CurrencyCode
+  /** Shown when there is nothing to chart. */
+  emptyMessage?: string
 }) {
   const [box, width] = useWidth(640)
   const hatch = `hatch-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
@@ -67,6 +70,11 @@ export function MemberChart({
       title="Paid vs share"
       summary={summary}
       empty={rows.every((r) => r.paid === 0n && r.share === 0n)}
+      emptyMessage={emptyMessage}
+      exportLegend={[
+        { label: 'Paid', fill: 'var(--series-1)' },
+        { label: 'Share', fill: `url(#${hatch})`, stroke: 'var(--series-2)' },
+      ]}
       table={
         <DataTable
           caption="Paid vs share per member"

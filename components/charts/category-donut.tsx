@@ -20,10 +20,13 @@ const INNER = 64
 export function CategoryDonut({
   breakdown,
   currency,
+  emptyMessage,
   colorOrder,
 }: {
   breakdown: CategoryBreakdown
   currency: CurrencyCode
+  /** Shown when there is nothing to chart. */
+  emptyMessage?: string
   /** Category names in colour-slot order; pass the unfiltered order so a
    * filter never repaints a category. Defaults to this breakdown's order. */
   colorOrder?: readonly string[]
@@ -55,6 +58,11 @@ export function CategoryDonut({
       title="Spending by category"
       summary={summary}
       empty={slices.length === 0}
+      emptyMessage={emptyMessage}
+      exportLegend={slices.map((s) => ({
+        label: `${s.name}: ${money(s.total, currency)} (${percent(s.fraction)})`,
+        fill: categoryColor(s.name, order, s.isOther),
+      }))}
       table={
         <DataTable
           caption="Spending by category"

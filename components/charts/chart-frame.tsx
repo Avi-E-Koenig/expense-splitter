@@ -1,6 +1,15 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { exportFileName, exportHeader } from '@/lib/charts/export'
+import { useChartExport } from './export-context'
+import {
+  buildExportSvg,
+  cloneWithStyles,
+  downloadPng,
+  resolveColor,
+  type LegendRow,
+} from './export-png'
 import { SERIES_VARS } from './palette'
 
 interface ChartFrameProps {
@@ -11,11 +20,16 @@ interface ChartFrameProps {
   table: ReactNode
   children: ReactNode
   empty?: boolean
+  /** Shown instead of the chart when there is nothing to draw. */
+  emptyMessage?: string
+  /** Legend rows drawn under the chart in an exported PNG. */
+  exportLegend?: readonly LegendRow[]
 }
 
 /**
  * A chart as a <figure>: the title and a one-line summary as its caption,
- * the drawing, and a button that shows the same data as a table.
+ * the drawing, a button that shows the same data as a table and, inside a
+ * ChartExportProvider, one that downloads the chart as a labelled PNG.
  */
 export function ChartFrame({
   title,
@@ -23,12 +37,54 @@ export function ChartFrame({
   table,
   children,
   empty = false,
+  emptyMessage = 'No expenses match these filters.',
+  exportLegend = [],
 }: ChartFrameProps) {
   const [open, setOpen] = useState(false)
+  const [exportState, setExportState] = useState<'idle' | 'busy' | 'failed'>(
+    'idle',
+  )
   const titleId = useId()
   const tableId = useId()
+  const figure = useRef<HTMLElement>(null)
+  const info = useChartExport()
+
+  async function exportPng() {
+    const root = figure.current
+    const chart = root?.querySelector<SVGSVGElement>('svg[role="group"]')
+    if (!info || !root || !chart) return
+    setExportState('busy')
+    try {
+      const box = chart.getBoundingClientRect()
+      const caption = root.querySelector('figcaption')
+      const colors = {
+        surface: getComputedStyle(root).backgroundColor,
+        text: getComputedStyle(caption?.querySelector('h3') ?? root).color,
+        muted: getComputedStyle(caption?.querySelector('p') ?? root).color,
+      }
+      const legend = exportLegend.map((row) => ({
+        ...row,
+        fill: resolveColor(root, row.fill),
+        stroke: row.stroke && resolveColor(root, row.stroke),
+      }))
+      const { svg, width, height } = buildExportSvg(
+        document,
+        cloneWithStyles(chart),
+        { width: box.width, height: box.height },
+        exportHeader(info, title),
+        legend,
+        colors,
+      )
+      await downloadPng(svg, width, height, exportFileName(info, title))
+      setExportState('idle')
+    } catch {
+      setExportState('failed')
+    }
+  }
+
   return (
     <figure
+      ref={figure}
       aria-labelledby={titleId}
       className={`${SERIES_VARS} rounded-lg border border-border bg-surface p-4`}
     >
@@ -40,20 +96,36 @@ export function ChartFrame({
       </figcaption>
       {empty ? (
         <p className="py-8 text-center text-sm text-text-secondary">
-          No expenses match these filters.
+          {emptyMessage}
         </p>
       ) : (
         <>
           {children}
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={tableId}
-            onClick={() => setOpen((o) => !o)}
-            className="mt-3 min-h-11 rounded-md px-2 text-sm font-medium text-accent hover:bg-bg-tertiary"
-          >
-            {open ? 'Hide table' : 'Show as table'}
-          </button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={tableId}
+              onClick={() => setOpen((o) => !o)}
+              className="min-h-11 rounded-md px-2 text-sm font-medium text-accent hover:bg-bg-tertiary"
+            >
+              {open ? 'Hide table' : 'Show as table'}
+            </button>
+            {info && (
+              <button
+                type="button"
+                onClick={exportPng}
+                disabled={exportState === 'busy'}
+                aria-label={`Export PNG: ${title}`}
+                className="min-h-11 rounded-md px-2 text-sm font-medium text-accent hover:bg-bg-tertiary disabled:opacity-60"
+              >
+                Export PNG
+              </button>
+            )}
+            <p role="status" className="text-sm text-error">
+              {exportState === 'failed' ? 'Couldn’t export the image.' : ''}
+            </p>
+          </div>
           <div id={tableId} hidden={!open} className="mt-2 overflow-x-auto">
             {table}
           </div>
