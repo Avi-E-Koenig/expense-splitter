@@ -198,10 +198,10 @@ it('says guest conversion and Google linking are not in the app UI yet', () => {
   expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
 })
 
-it('keeps guest records unless deleted after a verified request', () => {
+it('keeps guest records until deleted after a verified request', () => {
   render(<Privacy />)
   const keep = section(/how long we keep/i)
-  expect(keep).toHaveTextContent(/unless .* verified request/i)
+  expect(keep).toHaveTextContent(/after a verified request/i)
   expect(keep).not.toHaveTextContent(/until you ask us to delete one/i)
 })
 

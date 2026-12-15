@@ -244,9 +244,9 @@ export default function Privacy() {
             <strong>Your account:</strong> until it&apos;s deleted (see above).
           </li>
           <li>
-            <strong>Guest accounts:</strong> no automatic deletion yet. Guest
-            records stay unless we delete them after a verified request. We plan
-            to set a retention period.
+            <strong>Guest accounts:</strong> no automatic deletion. Guest
+            records are kept until we delete them after a verified request, or
+            until the project is shut down.
           </li>
           <li>
             <strong>Shared records:</strong> for as long as the group exists,
