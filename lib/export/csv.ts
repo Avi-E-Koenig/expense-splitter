@@ -14,18 +14,34 @@
  *   text. Sheets and LibreOffice accept the BOM.
  */
 
-export const UTF8_BOM = '﻿'
+export const UTF8_BOM = '\uFEFF'
 
 /**
  * Characters that make Excel, Sheets or LibreOffice treat a cell as a
- * formula (or, for tab/CR/LF, can hide one): = + - @ tab CR LF, and the
- * full-width ＝ ＋ － ＠ that some spreadsheets normalise to ASCII.
+ * formula: = + - @ and the full-width ＝ ＋ － ＠ that some spreadsheets
+ * normalise to ASCII. A leading tab, CR or LF also counts (it can hide one).
  */
-const FORMULA_TRIGGER = /^[=+\-@\t\r\n＝＋－＠]/
+const TRIGGER = '=+\\-@\\uFF1D\\uFF0B\\uFF0D\\uFF20'
+
+/**
+ * Invisible characters an importer may trim before it sees the trigger:
+ * any Unicode whitespace (`\s` includes NBSP, U+3000 and the BOM),
+ * zero-width characters (ZWSP/ZWNJ/ZWJ, word joiner, invisible operators)
+ * and bidi marks and embeddings, which right-to-left names make likely.
+ */
+const INVISIBLE = '\\s\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064'
+
+const FORMULA_TRIGGER = new RegExp(
+  `^(?:[\\t\\r\\n]|[${INVISIBLE}]*[${TRIGGER}])`,
+)
 
 const NEEDS_QUOTES = /[",\r\n]/
 
-/** Prefix `'` to a value a spreadsheet would read as a formula. */
+/**
+ * Prefix `'` to a value a spreadsheet would read as a formula, also when
+ * the trigger sits behind leading whitespace or invisible characters. The
+ * original value is kept whole after the `'`.
+ */
 export function guardFormula(value: string): string {
   return FORMULA_TRIGGER.test(value) ? `'${value}` : value
 }

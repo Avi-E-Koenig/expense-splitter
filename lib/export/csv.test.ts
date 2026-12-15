@@ -14,11 +14,23 @@ describe('guardFormula', () => {
     ['＋1', "'＋1"],
     ['－1', "'－1"],
     ['＠x', "'＠x"],
+    // A trigger after leading whitespace, a BOM or a zero-width character:
+    // importers that trim would otherwise expose it.
+    [' =1', "' =1"],
+    ['   =HYPERLINK("x")', `'   =HYPERLINK("x")`],
+    ['\u00A0+1', "'\u00A0+1"],
+    ['\u3000＝1', "'\u3000＝1"],
+    ['\uFEFF=1', "'\uFEFF=1"],
+    ['\u200B@x', "'\u200B@x"],
+    ['\u2060-1', "'\u2060-1"],
+    ['\u200F=1', "'\u200F=1"],
+    ['\u202B+1', "'\u202B+1"],
+    [' \t\u200B =1', "' \t\u200B =1"],
   ])('neutralises a leading trigger: %j', (input, expected) => {
     expect(guardFormula(input)).toBe(expected)
   })
 
-  it.each(['plain', '12.50', 'a=b', 'x-1', '', ' =1'])(
+  it.each(['plain', '12.50', 'a=b', 'x-1', '', ' plain', '\u00A012', '\u200B'])(
     'leaves %j alone',
     (input) => {
       expect(guardFormula(input)).toBe(input)
@@ -43,13 +55,14 @@ describe('encodeCell', () => {
     expect(encodeCell('=1+1')).toBe(`"'=1+1"`)
     expect(encodeCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`)
     expect(encodeCell('-5')).toBe(`"'-5"`)
+    expect(encodeCell(' =1')).toBe(`"' =1"`)
   })
 })
 
 describe('toCsv', () => {
   it('starts with a UTF-8 BOM by default', () => {
     expect(toCsv([['a']])).toBe(`${UTF8_BOM}a\r\n`)
-    expect(UTF8_BOM).toBe('﻿')
+    expect(UTF8_BOM).toBe('\uFEFF')
   })
 
   it('omits the BOM when asked', () => {
