@@ -49,9 +49,15 @@ The live app, and previews, can run for a while against a newer schema: migratio
 
 ## Recovery
 
-**Staging migration or smoke failed.** Nothing reached production. Fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
+**Staging migration or smoke failed.** Nothing reached production. A failed staging migration can be partly applied, as described for production below: check staging's history and schema the same way, then fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
 
-**Production migration failed.** Nothing was deployed, and the live app keeps running on the previous schema (each migration runs in a transaction; check `supabase migration list` for what applied). Fix forward with a new migration in a new PR. Never hand-edit the production schema outside a migration.
+**Production migration failed.** Nothing was deployed. Don't assume the whole batch rolled back: `db push` applies pending migrations one file at a time, so files before the failing one stay applied and recorded, and a statement that can't run in a transaction (such as `create index concurrently`) can leave the failing file half-applied. Before changing anything:
+
+1. List what the history records: `supabase migration list` against production (the same pooler connection `scripts/db-push.sh` uses).
+2. Check the schema itself for the failing file's objects (tables, columns, indexes, policies) to see whether any of it landed.
+3. Fix forward with a new migration in a new PR that works from that actual state (for example `if not exists`). Never hand-edit the production schema outside a migration, and never delete history rows to "retry".
+
+The live app keeps running on whatever applied, which is safe as long as migrations stay backward-compatible.
 
 **Migration succeeded, deploy failed.** The database is ahead of the live code, which is safe because migrations are backward-compatible. Re-run the failed `deploy-production` job: the migration step is idempotent, since `db push` applies only what's missing. If `main` has moved on, `check-fresh.sh` refuses the old run on purpose, and the newer release deploys instead.
 
