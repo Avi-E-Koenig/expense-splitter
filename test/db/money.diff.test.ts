@@ -44,8 +44,8 @@ function tsOutcome<T>(fn: () => T): Outcome<T> {
 }
 
 /**
- * Our functions reject with errcode 22023 and the TS code as the message.
- * Anything else (a cast overflow, a syntax error) is reported with its
+ * Our functions reject with errcode 22023 and the TS code as the message
+ * (22004 for the SQL-only NULL_INPUT). Anything else (a cast overflow, a syntax error) is reported with its
  * SQLSTATE, so it can never equal a TS outcome and shows up as a mismatch.
  */
 async function sqlOutcome<T>(fn: () => Promise<T>): Promise<Outcome<T>> {
@@ -53,7 +53,9 @@ async function sqlOutcome<T>(fn: () => Promise<T>): Promise<Outcome<T>> {
     return { ok: await fn() }
   } catch (error) {
     const { code, message } = error as DatabaseError
-    if (code === '22023' && /^[A-Z_]+$/.test(message)) return { error: message }
+    if ((code === '22023' || code === '22004') && /^[A-Z_]+$/.test(message)) {
+      return { error: message }
+    }
     if (code) return { error: `SQLSTATE ${code}: ${message}` }
     throw error
   }
@@ -475,6 +477,153 @@ describe('money.minor_units matches MINOR_UNITS', () => {
   })
 })
 
+// ------------------------------------------------- SQL-only rejections
+
+// Inputs TS's bigint types can't express: numeric NaN, ±Infinity and
+// fractions, and nulls. NULL_INPUT comes before every other check;
+// NOT_AN_INTEGER guards the casts; rate parts say RATE_NOT_POSITIVE, as
+// TS's checkRate does for anything that isn't a positive bigint.
+describe('SQL-only rejections', () => {
+  const call = (sql: string, params: unknown[]) =>
+    sqlOutcome(async () => (await pool.query(sql, params)).rows)
+  const convert =
+    'select money.convert($1::bigint, $2::numeric, $3::numeric, $4, $5)'
+  const nonFinite = ['NaN', 'Infinity', '-Infinity']
+
+  it.each([...nonFinite, '1.5', '0', '-1'])(
+    'convert: rate num %s is RATE_NOT_POSITIVE',
+    async (num) => {
+      expect(await call(convert, ['100', num, '1', 'USD', 'EUR'])).toEqual({
+        error: 'RATE_NOT_POSITIVE',
+      })
+    },
+  )
+
+  it.each([...nonFinite, '0.5', '0'])(
+    'convert: rate den %s is RATE_NOT_POSITIVE',
+    async (den) => {
+      expect(await call(convert, ['100', '1', den, 'USD', 'EUR'])).toEqual({
+        error: 'RATE_NOT_POSITIVE',
+      })
+    },
+  )
+
+  it.each([0, 1, 2, 3, 4])(
+    'convert: null argument %i is NULL_INPUT',
+    async (i) => {
+      const args: (string | null)[] = ['100', '1', '1', 'USD', 'EUR']
+      args[i] = null
+      expect(await call(convert, args)).toEqual({ error: 'NULL_INPUT' })
+    },
+  )
+
+  it('convert: NULL_INPUT comes before every other check', async () => {
+    // Amount out of range and a bad rate, but the currency is null.
+    expect(
+      await call(convert, [(MAX_TX + 1n).toString(), '0', '1', 'USD', null]),
+    ).toEqual({ error: 'NULL_INPUT' })
+  })
+
+  it.each([...nonFinite, '1.5', '-0.5'])(
+    'check_range: %s is NOT_AN_INTEGER',
+    async (x) => {
+      expect(
+        await call('select money.check_range($1::numeric, $2)', [
+          x,
+          'aggregate',
+        ]),
+      ).toEqual({ error: 'NOT_AN_INTEGER' })
+    },
+  )
+
+  it.each([
+    [null, 'transaction'],
+    ['1', null],
+  ])('check_range(%s, %s) is NULL_INPUT', async (x, scope) => {
+    expect(
+      await call('select money.check_range($1::numeric, $2)', [x, scope]),
+    ).toEqual({ error: 'NULL_INPUT' })
+  })
+
+  it.each([
+    ['5.5', '2'],
+    ['NaN', '2'],
+    ['Infinity', '2'],
+    ['5', 'Infinity'],
+    ['5', '2.5'],
+    ['5', 'NaN'],
+  ])('round_half_even(%s, %s) is NOT_AN_INTEGER', async (num, den) => {
+    expect(
+      await call('select money.round_half_even($1::numeric, $2::numeric)', [
+        num,
+        den,
+      ]),
+    ).toEqual({ error: 'NOT_AN_INTEGER' })
+  })
+
+  it.each([
+    [null, '2'],
+    ['5', null],
+  ])('round_half_even(%s, %s) is NULL_INPUT', async (num, den) => {
+    expect(
+      await call('select money.round_half_even($1::numeric, $2::numeric)', [
+        num,
+        den,
+      ]),
+    ).toEqual({ error: 'NULL_INPUT' })
+  })
+
+  it('minor_units(null) is NULL_INPUT', async () => {
+    expect(await call('select money.minor_units($1)', [null])).toEqual({
+      error: 'NULL_INPUT',
+    })
+  })
+
+  const a = POOL_IDS[0]
+  it.each([
+    [
+      'a null total',
+      `select * from money.allocate(null, array[row('${a}', 1, 0)]::money.allocation_part[], null)`,
+    ],
+    ['null parts', 'select * from money.allocate(1, null, null)'],
+    [
+      'a null part',
+      `select * from money.allocate(1, array[row('${a}', 1, 0), null]::money.allocation_part[], null)`,
+    ],
+    [
+      'a null id',
+      'select * from money.allocate(1, array[row(null, 1, 0)]::money.allocation_part[], null)',
+    ],
+    [
+      'a null weight',
+      `select * from money.allocate(1, array[row('${a}', null, 0)]::money.allocation_part[], null)`,
+    ],
+    [
+      'a null order',
+      `select * from money.allocate(1, array[row('${a}', 1, null)]::money.allocation_part[], null)`,
+    ],
+    // Precedence: a negative total and a bad id come first in TS's order,
+    // but the null later in the list still wins.
+    [
+      'nulls before NEGATIVE_TOTAL',
+      `select * from money.allocate(-1, array[row('BAD', 1, 0), row('${a}', null, 0)]::money.allocation_part[], null)`,
+    ],
+  ])('allocate: %s is NULL_INPUT', async (_, sql) => {
+    expect(await call(sql, [])).toEqual({ error: 'NULL_INPUT' })
+  })
+
+  it('allocate: a null payer is allowed', async () => {
+    expect(
+      await call(
+        `select * from money.allocate(1, array[row('${a}', 1, 0)]::money.allocation_part[], null)`,
+        [],
+      ),
+    ).toEqual({
+      ok: [{ id: a, amount_minor: '1' }],
+    })
+  })
+})
+
 // ------------------------------------------------------------- security
 
 describe('schema money: functions only the owner can run', () => {
@@ -484,6 +633,7 @@ describe('schema money: functions only the owner can run', () => {
     'money.round_half_even(numeric, numeric)',
     'money.check_range(numeric, text)',
     'money.minor_units(text)',
+    'money.require_integer(numeric)',
   ]
 
   it.each(['anon', 'authenticated', 'public'])(
@@ -521,6 +671,7 @@ describe('schema money: functions only the owner can run', () => {
       'check_range',
       'convert',
       'minor_units',
+      'require_integer',
       'round_half_even',
     ])
     for (const row of rows) {
