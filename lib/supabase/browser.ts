@@ -8,6 +8,11 @@ import { browserCookieOptions } from './cookie-options'
  * session in cookies, so the server and the proxy see the same session.
  */
 export function createClient() {
+  // Browser only: cookie options read the page's protocol. On the server
+  // use lib/supabase/server.
+  if (typeof window === 'undefined') {
+    throw new Error('createClient from lib/supabase/browser is browser-only')
+  }
   // Each NEXT_PUBLIC_* read must be written out literally: Next inlines
   // those at build time, and the browser has no process.env object.
   const { url, key } = browserSupabaseConfig({
