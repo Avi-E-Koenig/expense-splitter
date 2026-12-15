@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { parseCsvStrict } from './support/csv'
@@ -89,4 +90,35 @@ test('a stranger gets a 404, not the file', async ({ page, baseURL }) => {
   )
   expect(res.status()).toBe(404)
   expect(res.headers()['cache-control']).toBe('private, no-store')
+})
+
+test('signed out: the same sign-in redirect for a real group and a random id', async ({
+  browser,
+  baseURL,
+}) => {
+  const { owner } = dashboardGuests()
+  // A fresh context: no session cookies.
+  const context = await browser.newContext({ baseURL })
+  try {
+    const answer = async (groupId: string) => {
+      const path = `/groups/${groupId}/export.csv`
+      const res = await context.request.get(path, { maxRedirects: 0 })
+      const location = new URL(res.headers()['location'] ?? '', baseURL)
+      // The only difference allowed: `next` names the path asked for.
+      expect(location.searchParams.get('next')).toBe(path)
+      location.searchParams.delete('next')
+      return {
+        status: res.status(),
+        location: location.toString(),
+        body: await res.text(),
+      }
+    }
+    const real = await answer(owner.groups.grp_japan_2024!)
+    const random = await answer(randomUUID())
+    expect(real.status).toBeGreaterThanOrEqual(300)
+    expect(real.status).toBeLessThan(400)
+    expect(real).toEqual(random)
+  } finally {
+    await context.close()
+  }
 })

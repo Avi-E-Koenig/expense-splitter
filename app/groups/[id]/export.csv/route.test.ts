@@ -123,7 +123,7 @@ describe('GET /groups/[id]/export.csv', () => {
     expect(await rows(res)).toHaveLength(4)
   })
 
-  it('is a 404 for a malformed id, a group the caller can’t see, or no session', async () => {
+  it('is a 404 for a malformed id, a group the caller can’t see, or (past the proxy) no session', async () => {
     expect((await get('/groups/not-a-uuid/export.csv')).status).toBe(404)
     load.dashboard = null
     const hidden = await get(`/groups/${GROUP}/export.csv`)

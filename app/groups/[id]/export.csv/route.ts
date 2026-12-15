@@ -13,8 +13,10 @@ import { isUuid } from '@/lib/uuid'
  * GET /groups/<id>/export.csv: the group's expenses as the page shows them
  * (every active filter, newest first) as a CSV download (#23).
  *
- * The same read as the page, through RLS: a group the caller can't see is
- * a 404, like the page. Private and never stored: it is one member's view
+ * Signed out, the proxy answers first with the app's sign-in redirect (the
+ * same for any id). Signed in, the same read as the page, through RLS: a
+ * group the caller can't see is a 404, like the page (and so is a missing
+ * session, should the proxy ever let one through). Private and never stored: it is one member's view
  * of the group's money.
  */
 export async function GET(
