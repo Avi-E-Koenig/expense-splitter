@@ -82,3 +82,38 @@ test('the landing page loads no raster images and no third-party requests', asyn
     requests.filter((u) => /\.(png|jpe?g|webp|avif|gif)(\?|$)/.test(u)),
   ).toEqual([])
 })
+
+// WCAG 1.4.4 + 1.4.10 with the browser's own text size at 200% (what
+// users set, and what the em media queries resolve against), not a CSS
+// override: nothing may stick out past a 320 px viewport or be clipped.
+for (const path of ['/', '/privacy']) {
+  test(`${path} at 320 px with 200% browser text: nothing clipped`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'needs CDP Page.setFontSizes')
+    await page.setViewportSize({ width: 320, height: 640 })
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Page.enable')
+    await cdp.send('Page.setFontSizes', {
+      fontSizes: { standard: 32, fixed: 26 },
+    })
+    await page.goto(path)
+    const report = await page.evaluate(() => {
+      const width = document.documentElement.clientWidth
+      const wide = [...document.querySelectorAll('body *')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          // sr-only content is 1 px wide on purpose.
+          return r.width > 1 && r.right > width + 1
+        })
+        .map((el) => `${el.tagName}: ${el.textContent?.slice(0, 30)}`)
+      return {
+        rootFont: getComputedStyle(document.documentElement).fontSize,
+        scroll: document.documentElement.scrollWidth - width,
+        wide,
+      }
+    })
+    expect(report).toEqual({ rootFont: '32px', scroll: 0, wide: [] })
+  })
+}

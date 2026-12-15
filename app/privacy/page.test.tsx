@@ -51,10 +51,49 @@ it('names the operator and gives a private contact address', () => {
 
 it('marks account deletion as planned, not live', () => {
   render(<Privacy />)
-  const section = screen
-    .getByRole('heading', { level: 2, name: /deleting your account/i })
-    .closest('section')!
-  expect(section).toHaveTextContent(/planned/i)
+  expect(section(/deleting your account/i)).toHaveTextContent(/planned/i)
+})
+
+// The schema can't yet guarantee an outcome (non-null FKs to auth.users):
+// deletion is on request and handled by hand until #28.
+it('makes deletion on request, with no promised outcome', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/on request/i)
+  expect(del).toHaveTextContent(/by hand/i)
+  expect(del).toHaveTextContent(CONTACT)
+  expect(del).not.toHaveTextContent(/stay in the group/i)
+})
+
+// GDPR Art. 13: legal bases, retention, rights, complaint.
+it('gives a legal basis for each purpose', () => {
+  render(<Privacy />)
+  const bases = section(/legal bases/i)
+  expect(bases).toHaveTextContent(/contract/i)
+  expect(bases).toHaveTextContent(/legitimate interests/i)
+})
+
+it('says how long each kind of data is kept', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  for (const kind of [/account/i, /guest/i, /shared records/i, /logs/i])
+    expect(keep).toHaveTextContent(kind)
+})
+
+it('lists every data-subject right and the right to complain', () => {
+  render(<Privacy />)
+  const rights = section(/your requests/i)
+  for (const right of [
+    /access/i,
+    /correct/i,
+    /delet/i,
+    /restrict/i,
+    /object/i,
+    /portab/i,
+    /complain/i,
+    /supervisory authority/i,
+  ])
+    expect(rights).toHaveTextContent(right)
 })
 
 it('warns guests not to enter real financial information', () => {
@@ -68,4 +107,186 @@ it('makes no absolute tracking claim', () => {
   const { container } = render(<Privacy />)
   expect(container).not.toHaveTextContent(/no tracking/i)
   expect(container).not.toHaveTextContent(/only receives what it needs/i)
+})
+
+const section = (name: RegExp) =>
+  screen.getByRole('heading', { level: 2, name }).closest('section')!
+
+// #21 live check: the guest and storage claims must match the code on main.
+it('says guest access lasts as long as the sign-in cookie', () => {
+  render(<Privacy />)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/sign-in cookie/i)
+  expect(guest).toHaveTextContent(/start a new demo/i)
+  expect(guest).not.toHaveTextContent(/browser session ends/i)
+})
+
+it('says what guests add is stored (save_expense lets guests write)', () => {
+  render(<Privacy />)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/anything you add .* is stored/i)
+  expect(guest).not.toHaveTextContent(/view-only/i)
+})
+
+it('separates the rolling cookie lifetime from how long a session is valid', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/400 days after it was last (set|renewed)/i)
+  expect(storage).toHaveTextContent(/session can end sooner/i)
+})
+
+it('describes the demo marker as choosing the button the demo page offers', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/demo marker/i)
+  expect(storage).toHaveTextContent(/continue/i)
+  expect(storage).not.toHaveTextContent(/keeps your guest progress/i)
+})
+
+// Google is enabled in Supabase (docs/m0-checklist.md batch B); only the
+// in-app button is pending (#17). Automatic rates are planned (#12).
+it('describes Google sign-in as enabled, with only the button pending', () => {
+  render(<Privacy />)
+  const google = section(/google sign-in/i)
+  expect(google).toHaveTextContent(/switched on/i)
+  expect(google).toHaveTextContent(/button (isn.t|is not) in the app yet/i)
+  const entry = [...section(/who processes/i).querySelectorAll('li')].find(
+    (li) => /^google:/i.test(li.textContent ?? ''),
+  )
+  expect(entry).toHaveTextContent(/sign-in, if you use it\.$/i)
+})
+
+it('marks automatic exchange rates as planned', () => {
+  render(<Privacy />)
+  expect(section(/who processes/i)).toHaveTextContent(
+    /exchangerate-api.*planned|planned.*exchangerate-api/i,
+  )
+})
+
+it('lists only the account fields sign-up collects', () => {
+  render(<Privacy />)
+  expect(section(/what we store/i)).not.toHaveTextContent(
+    /display name you choose/i,
+  )
+})
+
+it('names every form Turnstile protects', () => {
+  render(<Privacy />)
+  const turnstile = section(/turnstile/i)
+  for (const form of [
+    /guest session/i,
+    /signing up/i,
+    /signing in/i,
+    /resetting a password/i,
+  ])
+    expect(turnstile).toHaveTextContent(form)
+})
+
+// Review round 2 (#63).
+it('makes revoking the replaced demo session best effort', () => {
+  render(<Privacy />)
+  const text = `${section(/guest mode/i).textContent} ${section(/browser storage/i).textContent}`
+  expect(text).toMatch(/best.effort/i)
+  expect(text).toMatch(/replace/i)
+  expect(text).not.toMatch(/ends the earlier session/i)
+  expect(text).not.toMatch(/makes the cookie useless/i)
+})
+
+it('says guest conversion and Google linking are not in the app UI yet', () => {
+  render(<Privacy />)
+  expect(section(/guest mode/i)).toHaveTextContent(/through the app yet/i)
+  expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
+})
+
+it('keeps guest records until deleted after a verified request', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/after a verified request/i)
+  expect(keep).not.toHaveTextContent(/until you ask us to delete one/i)
+})
+
+it('gives the providers’ log retention periods and links their schedules', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/1 day/i)
+  expect(keep).toHaveTextContent(/24 hours/i)
+  expect(keep).toHaveTextContent(/1 hour/i)
+  const hrefs = [...keep.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toEqual(
+    expect.arrayContaining([
+      'https://supabase.com/pricing',
+      'https://vercel.com/docs/limits',
+    ]),
+  )
+})
+
+// Avi's answers (#63 round 3): hosting regions, transfers, guest retention.
+it('states where data is hosted, matching vercel.json', async () => {
+  const { regions } = (await import('../../vercel.json')).default as {
+    regions: string[]
+  }
+  expect(regions).toEqual(['dub1'])
+  render(<Privacy />)
+  const where = section(/where your data is/i)
+  expect(where).toHaveTextContent(/ireland/i)
+  expect(where).toHaveTextContent(/dublin/i)
+  expect(where).toHaveTextContent(/global/i)
+})
+
+it('names each processor that may transfer data outside the EU, with a linked source', () => {
+  render(<Privacy />)
+  const transfers = section(/transfers outside the eu/i)
+  for (const name of [
+    /vercel/i,
+    /supabase/i,
+    /forward email/i,
+    /cloudflare/i,
+    /google/i,
+  ])
+    expect(transfers).toHaveTextContent(name)
+  const hrefs = [...transfers.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toEqual(
+    expect.arrayContaining([
+      'https://vercel.com/legal/privacy-notice',
+      'https://supabase.com/legal/dpa',
+      'https://forwardemail.net/en/dpa',
+      'https://www.cloudflare.com/cloudflare-customer-dpa/',
+      'https://policies.google.com/privacy/frameworks',
+    ]),
+  )
+})
+
+it('keeps guest data until a verified deletion request or shutdown', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/shut down/i)
+  expect(keep).not.toHaveTextContent(/plan to set a retention period/i)
+})
+
+// Review round 3 wording (#63).
+it('says application functions run in Dublin and the routing layer may not', () => {
+  render(<Privacy />)
+  const where = section(/where your data is/i)
+  expect(where).toHaveTextContent(/application functions run .*dublin/i)
+  expect(where).toHaveTextContent(/session cookie/i)
+  expect(where).toHaveTextContent(/outside the eu/i)
+  expect(where).not.toHaveTextContent(/server code/i)
+})
+
+it('describes Forward Email and Google safeguards as the providers’ own statements', () => {
+  render(<Privacy />)
+  const transfers = section(/transfers outside the eu/i)
+  expect(transfers).toHaveTextContent(
+    /forward email.s published .*provides for/i,
+  )
+  expect(transfers).toHaveTextContent(/google states it relies on/i)
+  const hrefs = [...transfers.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toContain('https://policies.google.com/privacy/frameworks')
+  expect(hrefs).not.toContain('https://business.safety.google/processorterms/')
 })
