@@ -68,12 +68,18 @@ const saved = (expenseId = id(50)): SaveOutcome => ({
 function Page({
   known = [] as string[],
   context = ctx,
+  revision = '0',
 }: {
   known?: string[]
   context?: EntryContext
+  revision?: string
 }) {
   return (
-    <ExpenseEntryProvider ctx={context} knownExpenseIds={known}>
+    <ExpenseEntryProvider
+      ctx={context}
+      knownExpenseIds={known}
+      ledgerRevision={revision}
+    >
       <AddExpenseButton />
       <SaveNotice />
       <PendingExpenses />
@@ -240,6 +246,40 @@ describe('add expense', () => {
     ).toBeNull()
   })
 
+  it('an answer landing after the data that has it never lists the row', async () => {
+    let resolve!: (o: SaveOutcome) => void
+    action.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await fill(user)
+    await user.click(save())
+    // The refresh (from the action's revalidate) beats the answer.
+    rerender(<Page known={[id(50)]} revision="1" />)
+    await act(async () => resolve(saved()))
+    const list = () =>
+      screen.queryByRole('list', { name: 'Expenses being saved' })
+    expect(list()).toBeNull()
+    // Pruned from state, not just hidden: a later delete can't revive it.
+    rerender(<Page known={[]} revision="0" />)
+    expect(list()).toBeNull()
+  })
+
+  it('a replay of an expense deleted since is retired by the revision', async () => {
+    action.mockResolvedValue(saved())
+    const user = userEvent.setup()
+    // The snapshot is already past the original save (revision 1), and
+    // the expense isn't listed: it was deleted.
+    render(<Page known={[]} revision="3" />)
+    await fill(user)
+    await user.click(save())
+    await screen.findByText('Saved Dinner, $100.00.', {
+      selector: 'p:not(.sr-only)',
+    })
+    expect(
+      screen.queryByRole('list', { name: 'Expenses being saved' }),
+    ).toBeNull()
+  })
+
   it('another group starts fresh; a late answer for the old one stays put', async () => {
     let resolve!: (o: SaveOutcome) => void
     action.mockReturnValue(new Promise((r) => (resolve = r)))
@@ -392,8 +432,13 @@ describe('add expense', () => {
       })
       await user.click(save())
       expect(
-        await screen.findByText(/earlier save may still have gone through/),
+        await screen.findByText(/earlier save is still unconfirmed \(/),
       ).toBeInTheDocument()
+      expect(
+        document.querySelector('[aria-live="polite"].sr-only'),
+      ).toHaveTextContent(
+        /^The retry failed\..*The earlier save is still unconfirmed\.$/,
+      )
       expect(screen.getByText('Not confirmed')).toBeInTheDocument()
       expect(
         localStorage.getItem(
@@ -404,6 +449,31 @@ describe('add expense', () => {
       action.mockResolvedValueOnce(saved())
       await user.click(screen.getByRole('button', { name: 'Try again' }))
       expect(action.mock.calls[2]![1]).toEqual(first)
+    })
+
+    it('retries a restored save as stored, even if the group changed since', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      const { unmount } = render(<Page />)
+      await fill(user)
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      const [, first] = action.mock.calls[0] as [string, unknown]
+      unmount()
+
+      // Ben was removed meanwhile: the restored draft drops him, but the
+      // retry is the original request (the server replays it first).
+      const removed = {
+        ...ctx,
+        members: ctx.members.map((m) =>
+          m.id === BEN ? { ...m, active: false } : m,
+        ),
+      }
+      render(<Page context={removed} />)
+      action.mockResolvedValueOnce(saved())
+      await user.click(await screen.findByRole('button', { name: 'Try again' }))
+      expect(screen.queryByText(/could add it twice/)).toBeNull()
+      expect(action.mock.calls[1]![1]).toEqual(first)
     })
 
     it('restores an unconfirmed save after a reload, for the same user and group only', async () => {

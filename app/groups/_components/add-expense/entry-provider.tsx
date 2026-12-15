@@ -57,6 +57,8 @@ export interface PendingRow {
   /** saving: sent; unknown: no answer; saved: waiting for the refresh. */
   state: 'saving' | 'unknown' | 'saved'
   expenseId?: string
+  /** The ledger revision the save produced (a replay: the original's). */
+  revision?: string
 }
 
 /** What stays on the page after the sheet closes (outside it). */
@@ -112,6 +114,8 @@ const newId = () => crypto.randomUUID()
 interface ProviderProps {
   ctx: EntryContext
   knownExpenseIds: readonly string[]
+  /** The snapshot's groups.ledger_revision (decimal string). */
+  ledgerRevision: string
   children: ReactNode
 }
 
@@ -133,7 +137,12 @@ export function ExpenseEntryProvider(props: ProviderProps) {
   )
 }
 
-function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
+function EntryState({
+  ctx,
+  knownExpenseIds,
+  ledgerRevision,
+  children,
+}: ProviderProps) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -158,6 +167,10 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
   const [announcement, setAnnouncement] = useState('')
   const invoker = useRef<string | null>(null)
   const inFlight = useRef(false)
+  // Whether the user edited the draft since a save went unconfirmed. Not
+  // the group's fix-ups (a removed member, a deleted category): those
+  // change the draft but not what the user asked to retry.
+  const edited = useRef(false)
   // False once this page's state is gone (another group, sign-out): a save
   // that answers late still settles its own storage record (settle closes
   // over its own ctx), but must not navigate or move focus.
@@ -179,6 +192,7 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
     if (stored) {
       setDraft(draftFromRequest(stored.args, ctx))
       setUnconfirmed(stored.args)
+      edited.current = false
       setPending([
         {
           requestId: stored.args.p_request_id,
@@ -197,24 +211,36 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Reconcile: drop saved rows the server's data now includes. Filtered
-  // in render (no frame with both), then removed for good: if the expense
-  // later leaves the list (deleted), the row must not come back.
+  // Reconcile: a saved row is done once the server's data has caught up
+  // with it: its expense is listed, or the snapshot is at or past the
+  // revision the save produced (so a replay of an expense deleted since
+  // doesn't wait forever). Filtered in render (no frame with both), then
+  // removed for good: a later delete must not bring the row back.
   const known = useMemo(() => new Set(knownExpenseIds), [knownExpenseIds])
-  const isKnown = useCallback(
-    (p: PendingRow) => Boolean(p.expenseId && known.has(p.expenseId)),
-    [known],
+  const snapshotRevision = useMemo(
+    () => (/^\d+$/.test(ledgerRevision) ? BigInt(ledgerRevision) : null),
+    [ledgerRevision],
+  )
+  const isDone = useCallback(
+    (p: PendingRow) =>
+      p.state === 'saved' &&
+      ((p.expenseId !== undefined && known.has(p.expenseId)) ||
+        (p.revision !== undefined &&
+          snapshotRevision !== null &&
+          snapshotRevision >= BigInt(p.revision))),
+    [known, snapshotRevision],
   )
   const visiblePending = useMemo(
-    () => pending.filter((p) => !isKnown(p)),
-    [pending, isKnown],
+    () => pending.filter((p) => !isDone(p)),
+    [pending, isDone],
   )
+  // On new server data AND on new rows: an answer can land after the data
+  // that already includes it.
   useEffect(() => {
+    if (!pending.some(isDone)) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
-    setPending((rows) =>
-      rows.some(isKnown) ? rows.filter((p) => !isKnown(p)) : rows,
-    )
-  }, [isKnown])
+    setPending((rows) => rows.filter((p) => !isDone(p)))
+  }, [pending, isDone])
 
   // The group changed under the draft (after a refresh): keep what is still
   // valid, drop what isn't.
@@ -270,6 +296,7 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
       // Frozen while saving (the controls say so too): a success resets
       // the draft and would drop the edit.
       if (inFlight.current) return
+      edited.current = true
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
@@ -304,9 +331,11 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
         if (outcome.status === 'rejected') {
           // A refused retry: the first send may still have gone through.
           setFormMessage(
-            `${outcome.message} Your earlier save may still have gone through, so it's kept: try again once that's sorted, or discard it.`,
+            `The retry failed: ${outcome.message} Your earlier save is still unconfirmed (it may have gone through), so it's kept: try again once that's sorted, or discard it.`,
           )
-          setAnnouncement(`Not saved. ${outcome.message}`)
+          setAnnouncement(
+            `The retry failed. ${outcome.message} The earlier save is still unconfirmed.`,
+          )
         } else {
           setFormMessage(
             "We couldn't confirm the save. Try again: it sends the same expense, so it won't be added twice.",
@@ -337,7 +366,12 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
       setPending((rows) =>
         rows.map((r) =>
           r.requestId === args.p_request_id
-            ? { ...r, state: 'saved', expenseId: result.expense_id }
+            ? {
+                ...r,
+                state: 'saved',
+                expenseId: result.expense_id,
+                revision: result.ledger_revision,
+              }
             : r,
         ),
       )
@@ -382,6 +416,7 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
         sentAt: new Date().toISOString(),
       })
       setUnconfirmed(args)
+      edited.current = false
       setPending((rows) => [
         ...rows.filter((r) => r.requestId !== args.p_request_id),
         { requestId: args.p_request_id, args, state: 'saving' },
@@ -423,7 +458,16 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
   }, [draft, ctx, focusField])
 
   const submit = useCallback(() => {
-    if (inFlight.current || !check()) return
+    if (inFlight.current) return
+    // Try again, untouched: send the stored request exactly, without
+    // checking it against the group as it is now. The server replays it
+    // before any membership or category check if it committed, and judges
+    // it itself if it didn't.
+    if (unconfirmed && !edited.current) {
+      void send({ kind: 'send', args: unconfirmed, retry: true })
+      return
+    }
+    if (!check()) return
     const plan = planSend(build, unconfirmed, newId)
     if (plan.kind === 'confirm-new') {
       setConfirmingNew(true)
