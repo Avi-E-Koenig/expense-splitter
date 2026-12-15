@@ -46,6 +46,7 @@ The Supabase ports come from `supabase/config.jsonc`. To run a second stack side
 | `npm run typecheck`                        | Route types (`next typegen`) + `tsc`                   |
 | `npm test`                                 | Vitest unit and component tests                        |
 | `npm run test:e2e`                         | Playwright + axe against a production build, 3 engines |
+| `npm run test:db`                          | Database tests (TS-vs-SQL money parity); stack running |
 | `npm run format[:check]`                   | Prettier                                               |
 | `npm run db:start`/`stop`/`reset`/`status` | Local Supabase stack                                   |
 
@@ -61,7 +62,7 @@ First e2e run: `npx playwright install chromium firefox webkit`.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request: lint, typecheck, unit tests, format check and build; the Playwright + axe suite against the production build; and `npm run db:start` to prove the local Supabase stack and Mailpit come up from a fresh clone.
+`.github/workflows/ci.yml` runs on every pull request: lint, typecheck, unit tests, format check and build; the Playwright + axe suite against the production build; and `npm run db:start` to prove the local Supabase stack and Mailpit come up from a fresh clone, then `npm run test:db` against it.
 
 ## Releases
 
