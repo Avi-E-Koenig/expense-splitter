@@ -3,8 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { DEFAULT_FILTERS } from '@/lib/dashboard/filters'
 import type { ExpenseItem, Group } from '@/lib/dashboard/rows'
 import { SpendingBreakdown } from '../spending-breakdown'
-import { FilterForm, RANGE_ERROR_ID } from './filter-form'
-import { FilterStatus } from './filter-status'
+import { FilterPanel, RANGE_ERROR_ID } from './filter-panel'
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('next/navigation', () => ({
@@ -23,20 +22,26 @@ const members = [
   { id: 'sam', name: 'Sam' },
 ]
 
-function form(props: Partial<Parameters<typeof FilterForm>[0]> = {}) {
-  return render(
-    <FilterForm
-      categories={categories}
-      members={members}
-      filters={DEFAULT_FILTERS}
-      rangeError={false}
-      clearHref={null}
-      {...props}
-    />,
-  )
+type Props = Parameters<typeof FilterPanel>[0]
+
+function panel(props: Partial<Props> = {}): Props {
+  return {
+    categories,
+    members,
+    filters: DEFAULT_FILTERS,
+    rangeError: false,
+    chips: [],
+    clearHref: null,
+    message: 'All 13 expenses, $1,000.00',
+    ...props,
+  }
 }
 
-describe('FilterForm', () => {
+function form(props: Partial<Props> = {}) {
+  return render(<FilterPanel {...panel(props)} />)
+}
+
+describe('FilterPanel: form', () => {
   it('navigates to the canonical URL for the chosen filters', async () => {
     const user = userEvent.setup()
     form()
@@ -122,9 +127,29 @@ describe('FilterForm', () => {
   })
 })
 
-describe('FilterStatus', () => {
+describe('FilterPanel: chips, result and focus', () => {
+  const food = { ...DEFAULT_FILTERS, category: 'Food & Drink' }
+
+  it('gives each active filter a Remove link', () => {
+    form({
+      filters: food,
+      clearHref: '/groups/g1?add=expense',
+      chips: [
+        {
+          key: 'category',
+          label: 'Food & Drink',
+          href: '/groups/g1?add=expense',
+        },
+      ],
+    })
+    const list = screen.getByRole('list', { name: 'Active filters' })
+    expect(
+      within(list).getByRole('link', { name: 'Remove Food & Drink' }),
+    ).toHaveAttribute('href', '/groups/g1?add=expense')
+  })
+
   it('shows the result but does not announce it on load', () => {
-    render(<FilterStatus message="All 13 expenses, $1,000.00" />)
+    form()
     expect(screen.getByText('All 13 expenses, $1,000.00')).toBeVisible()
     expect(
       screen.getByRole('status', { name: 'Filter results' }),
@@ -132,11 +157,63 @@ describe('FilterStatus', () => {
   })
 
   it('announces a changed result', () => {
-    const { rerender } = render(<FilterStatus message="All 13 expenses" />)
-    rerender(<FilterStatus message="2 expenses, $50.00 · Gear" />)
+    const { rerender } = form()
+    rerender(
+      <FilterPanel
+        {...panel({ filters: food, message: '2 expenses · Gear' })}
+      />,
+    )
     expect(
       screen.getByRole('status', { name: 'Filter results' }),
-    ).toHaveTextContent('2 expenses, $50.00 · Gear')
+    ).toHaveTextContent('2 expenses · Gear')
+  })
+
+  it('keeps focus on Apply across the navigation (no remount)', async () => {
+    const user = userEvent.setup()
+    const { rerender } = form()
+    await user.selectOptions(screen.getByLabelText('Category'), 'Food & Drink')
+    const apply = screen.getByRole('button', { name: 'Apply filters' })
+    await user.click(apply)
+    rerender(
+      <FilterPanel {...panel({ filters: food, message: '4 expenses' })} />,
+    )
+    expect(screen.getByRole('button', { name: 'Apply filters' })).toBe(apply)
+    expect(apply).toHaveFocus()
+    expect(screen.getByLabelText('Category')).toHaveValue('Food & Drink')
+  })
+
+  it('focuses From after submitting an inverted range', async () => {
+    const user = userEvent.setup()
+    const { rerender } = form()
+    await user.type(screen.getByLabelText('From'), '2024-03-25')
+    await user.type(screen.getByLabelText('To'), '2024-03-20')
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+    const inverted = {
+      ...DEFAULT_FILTERS,
+      from: '2024-03-25',
+      to: '2024-03-20',
+    }
+    rerender(
+      <FilterPanel {...panel({ filters: inverted, rangeError: true })} />,
+    )
+    expect(screen.getByLabelText('From')).toHaveFocus()
+  })
+
+  it('moves focus to the result after removing a chip, and re-syncs the fields', async () => {
+    const user = userEvent.setup()
+    const { rerender } = form({
+      filters: food,
+      clearHref: '/groups/g1',
+      chips: [{ key: 'category', label: 'Food & Drink', href: '/groups/g1' }],
+    })
+    await user.click(screen.getByRole('link', { name: 'Remove Food & Drink' }))
+    rerender(<FilterPanel {...panel({ message: 'All 13 expenses' })} />)
+    expect(screen.getByText('All 13 expenses')).toHaveFocus()
+    expect(screen.getByLabelText('Category')).toHaveValue('')
+    // Focus reads it; the live region doesn't repeat it.
+    expect(
+      screen.getByRole('status', { name: 'Filter results' }),
+    ).toBeEmptyDOMElement()
   })
 })
 

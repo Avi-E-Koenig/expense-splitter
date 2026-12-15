@@ -114,3 +114,46 @@ test('a non-canonical query redirects; an inverted range is explained', async ({
   // Neither date applies: everything shows.
   await expect(activityRows(page)).toHaveCount(15)
 })
+
+test('keyboard: focus stays on Apply, an inverted range focuses From, a removed chip focuses the result', async ({
+  page,
+  baseURL,
+}) => {
+  const path = await open(page, baseURL)
+  await page.getByText('Filter expenses').focus()
+  await page.keyboard.press('Enter') // open the disclosure
+  const form = page.getByRole('form', { name: 'Filter expenses' })
+  await form.getByLabel('Category').focus()
+  await form.getByLabel('Category').selectOption('Food & Drink')
+  const apply = form.getByRole('button', { name: 'Apply filters' })
+  await apply.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/category=Food/)
+  await expect(activityRows(page)).toHaveCount(4)
+  await expect(apply).toBeFocused()
+
+  await form.getByLabel('From').fill('2024-03-25')
+  await form.getByLabel('To').fill('2024-03-20')
+  await apply.focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByText('The start date is after the end date'),
+  ).toBeVisible()
+  await expect(form.getByLabel('From')).toBeFocused()
+  await expect(form.getByLabel('From')).toHaveAccessibleDescription(
+    /start date is after the end date/,
+  )
+
+  // Removing a chip keeps the other filters and unrelated params.
+  await page.goto(`${path}?add=expense&category=Food+%26+Drink&from=2024-03-20`)
+  const chips = page.getByRole('list', { name: 'Active filters' })
+  const remove = chips.getByRole('link', { name: 'Remove Food & Drink' })
+  await remove.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(
+    new RegExp(`${path}\\?add=expense&from=2024-03-20$`),
+  )
+  await expect(
+    page.getByText(/^\d+ expenses?, .* · from Mar 20, 2024$/),
+  ).toBeFocused()
+})

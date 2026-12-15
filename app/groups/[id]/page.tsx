@@ -10,7 +10,7 @@ import {
   DEFAULT_FILTERS,
   describeFilters,
   effectiveFilters,
-  filtersToSearch,
+  filterChips,
   isFiltering,
   parseFilters,
   toChartFilters,
@@ -31,8 +31,7 @@ import {
 } from '../_components/add-expense/expense-sheet'
 import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
 import { BalanceCard } from '../_components/balance-card'
-import { FilterForm } from '../_components/filters/filter-form'
-import { FilterStatus } from '../_components/filters/filter-status'
+import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
@@ -152,32 +151,24 @@ async function Dashboard({
             <h2 id="filters" className="sr-only">
               Filters
             </h2>
-            <details
-              open={filtering || parsed.rangeError}
-              className="rounded-xl border border-border bg-surface px-4 py-3"
-            >
-              <summary className="min-h-11 cursor-pointer content-center font-semibold">
-                Filter expenses
-              </summary>
-              <div className="pt-3">
-                <FilterForm
-                  key={filtersToSearch(parsed.filters)}
-                  categories={dashboard.categories.map((c) => c.name)}
-                  members={members.map((m) => ({
-                    id: m.id,
-                    name: memberLabel(m),
-                  }))}
-                  filters={parsed.filters}
-                  rangeError={parsed.rangeError}
-                  clearHref={
-                    filtering || parsed.rangeError
-                      ? `/groups/${id}${withFilters(query.toString(), DEFAULT_FILTERS)}`
-                      : null
-                  }
-                />
-              </div>
-            </details>
-            <FilterStatus
+            <FilterPanel
+              categories={dashboard.categories.map((c) => c.name)}
+              members={members.map((m) => ({
+                id: m.id,
+                name: memberLabel(m),
+              }))}
+              filters={parsed.filters}
+              rangeError={parsed.rangeError}
+              chips={filterChips(filters, memberNames).map((chip) => ({
+                key: chip.key,
+                label: chip.label,
+                href: `/groups/${id}${withFilters(query.toString(), chip.without)}`,
+              }))}
+              clearHref={
+                filtering || parsed.rangeError
+                  ? `/groups/${id}${withFilters(query.toString(), DEFAULT_FILTERS)}`
+                  : null
+              }
               message={resultMessage(
                 shownExpenses,
                 group.currency,
