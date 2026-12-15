@@ -87,6 +87,22 @@ describe('chartExpenses', () => {
     expect(chartExpenses(items, { memberIds: ['b'] })).toHaveLength(3)
   })
 
+  it('narrows a member to payer or participant with memberRole', () => {
+    // 'b' paid the last two and shares all three.
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'payer' }),
+    ).toHaveLength(2)
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'participant' }),
+    ).toHaveLength(3)
+    expect(
+      chartExpenses(items, { memberIds: ['a'], memberRole: 'payer' }),
+    ).toHaveLength(1)
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'any' }),
+    ).toHaveLength(3)
+  })
+
   it('combines filters', () => {
     const got = chartExpenses(items, {
       from: '2024-01-01',
@@ -105,6 +121,14 @@ describe('chartExpenses', () => {
 })
 
 describe('spendingOverTime', () => {
+  it('has no buckets when no expense matches, even with both dates set', () => {
+    // Zero-filled buckets would draw (and export) a flat line while the
+    // other charts say nothing matches.
+    expect(
+      spendingOverTime([], { from: '2024-03-01', to: '2024-03-31' }),
+    ).toEqual({ granularity: 'day', buckets: [] })
+  })
+
   it('uses days for up to a month, with empty days as zero', () => {
     const got = spendingOverTime([
       expense('2024-03-01', 100n),

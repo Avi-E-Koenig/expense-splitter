@@ -33,11 +33,13 @@ export type ChartMember = Pick<Member, 'id' | 'name' | 'removed'>
 
 /**
  * The dashboard's active filters (#14), all combinable. Dates are inclusive
- * "YYYY-MM-DD". A member matches as payer or participant.
+ * "YYYY-MM-DD". A member matches as payer or participant (memberRole).
  */
 export interface ChartFilters {
   from?: string
   to?: string
   categories?: readonly string[]
   memberIds?: readonly string[]
+  /** How a member in memberIds matches; "any" (the default) is either. */
+  memberRole?: 'any' | 'payer' | 'participant'
 }

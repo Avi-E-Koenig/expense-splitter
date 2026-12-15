@@ -18,8 +18,8 @@ import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
  * page already loaded; the charts hydrate for keyboard, tooltips and PNG
  * export, which guests get too.
  *
- * `filters` takes the dashboard's filters once #14 lands; until then the
- * charts show all expenses. Colours follow the unfiltered category order,
+ * `filters` are the dashboard's (#14, toChartFilters), so the charts match
+ * the activity list. Colours follow the unfiltered category order,
  * so a filter never repaints a category.
  */
 export function GroupCharts({
