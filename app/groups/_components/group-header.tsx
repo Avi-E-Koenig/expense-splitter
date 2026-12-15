@@ -1,0 +1,61 @@
+import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
+import { plural } from './activity-list'
+import { Avatar, Money } from './money'
+
+export function GroupHeader({
+  group,
+  members,
+  activity,
+}: {
+  group: Group
+  members: Member[]
+  activity: ActivityItem[]
+}) {
+  let total = 0n
+  let count = 0
+  for (const item of activity) {
+    if (item.kind === 'expense') {
+      total += item.groupAmount
+      count++
+    }
+  }
+  const active = members.filter((m) => !m.removed)
+  return (
+    <header className="border-b border-border-subtle pb-6">
+      <h1 className="text-3xl font-extrabold [overflow-wrap:anywhere]">
+        {group.name}
+      </h1>
+      {group.description && (
+        <p className="mt-1 text-text-secondary">{group.description}</p>
+      )}
+      <dl className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <div className="flex items-baseline gap-1.5">
+          <dt className="sr-only">Total spent</dt>
+          <dd className="font-semibold">
+            <Money minor={total} currency={group.currency} />
+          </dd>
+          <dd aria-hidden="true" className="text-text-secondary">
+            total spent
+          </dd>
+        </div>
+        <div>
+          <dt className="sr-only">Expenses</dt>
+          <dd className="font-mono text-text-secondary">
+            {plural(count, 'expense')}
+          </dd>
+        </div>
+        <div className="flex items-center gap-2">
+          <dt className="sr-only">Members</dt>
+          <dd className="flex -space-x-1.5">
+            {active.map((m) => (
+              <Avatar key={m.id} name={m.name} color={m.color} />
+            ))}
+          </dd>
+          <dd className="text-text-secondary">
+            {plural(active.length, 'member')}
+          </dd>
+        </div>
+      </dl>
+    </header>
+  )
+}
