@@ -6,21 +6,20 @@ Rules:
 
 - **Public** variables (`NEXT_PUBLIC_*`) are inlined into the browser bundle: never put a secret in one.
 - Builds, unit tests, e2e tests and Vercel previews never need production credentials. Local development and CI use the local Supabase stack and Cloudflare's Turnstile test keys.
-- Preview deployments use a separate staging Supabase project, never production, and get no secret key and no database password (read-only visual mode, #3).
+- Preview deployments use a separate staging Supabase project, never production, and get its URL and publishable key only: no secret key, database password or other credential (#3). `next.config.ts` fails a preview build that breaks this, and `/api/health` reports it (`lib/deploy-env.ts`).
 - Each variable is introduced, and validated, by the ticket that first uses it.
 
 ## App (Next.js)
 
-| Variable                               | Scope  | Purpose                                                             | Local / CI                  | Vercel Production  | Vercel Preview            | Ticket |
-| -------------------------------------- | ------ | ------------------------------------------------------------------- | --------------------------- | ------------------ | ------------------------- | ------ |
-| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                    | `http://127.0.0.1:54321`    | Hosted project URL | Staging project URL (#3)  | #4, #7 |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                   | `npm run db:status`         | Set                | Staging project key (#3)  | #4, #7 |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (guest entry off) | #3, #7 |
-| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                 | #7     |
-| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                 | #11    |
-| `CURRENCY_API_BASE_URL`                | Server | ExchangeRate-API base URL                                           | Placeholder                 | Set                | Not set                   | #11    |
-| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                 | #11    |
-| `APP_MODE`                             | Server | `preview` = read-only visual mode (writes and auth off)             | Unset                       | Unset              | `preview`                 | #3     |
+| Variable                               | Scope  | Purpose                                                             | Local / CI                  | Vercel Production  | Vercel Preview           | Ticket |
+| -------------------------------------- | ------ | ------------------------------------------------------------------- | --------------------------- | ------------------ | ------------------------ | ------ |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                    | `http://127.0.0.1:54321`    | Hosted project URL | Staging project URL      | #3     |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                   | `npm run db:status`         | Set                | Staging project key      | #3     |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (no guest entry) | #3, #7 |
+| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                | #7     |
+| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
+| `CURRENCY_API_BASE_URL`                | Server | ExchangeRate-API base URL                                           | Placeholder                 | Set                | Not set                  | #11    |
+| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
 
 ## Supabase dashboard (hosted project, set by Avi)
 
@@ -35,19 +34,30 @@ Supabase reads these itself: they are never app variables.
 
 Locally, `supabase/config.jsonc` holds the equivalent settings and Mailpit catches every email (no SMTP credentials).
 
-## CI (GitHub Actions secrets, set by Avi)
+## Staging Supabase project (set by Avi)
 
-| Secret                                               | Purpose                                          | Ticket |
-| ---------------------------------------------------- | ------------------------------------------------ | ------ |
-| `SUPABASE_ACCESS_TOKEN`                              | Supabase CLI auth for `supabase db push` on main | #3     |
-| `SUPABASE_DB_PASSWORD`                               | Database password for migrations                 | #3     |
-| `SUPABASE_PROJECT_ID`                                | Project ref the CLI links to                     | #3     |
-| `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Production deploy after migrations succeed       | #3     |
+Same settings as production except: public sign-up **off**, anonymous sign-in **off**, no Google provider, no CAPTCHA (nothing public to protect, and Cloudflare's always-pass keys are banned on hosted environments), and Supabase's built-in mailer (no SMTP). `scripts/check-staging-auth.sh` checks the first three on every release.
 
-The pull-request workflow (`.github/workflows/ci.yml`) uses no secrets.
+## GitHub Actions (set with `scripts/setup-deploy-secrets.sh`; names only)
+
+Both environments accept deployments from `main` only. No account-wide Supabase access token: migrations connect with the target's own database password.
+
+| Name                                            | Kind   | Where                           | Purpose                                                     |
+| ----------------------------------------------- | ------ | ------------------------------- | ----------------------------------------------------------- |
+| `SUPABASE_DB_PASSWORD`                          | Secret | env `staging`, env `production` | Migrations (`scripts/db-push.sh`), one password per project |
+| `SUPABASE_PROJECT_REF`                          | Var    | env `staging`, env `production` | Must equal the ref in `supabase/targets.json`               |
+| `SUPABASE_DB_POOLER_HOST`                       | Var    | env `staging`, env `production` | Pooler host for migrations                                  |
+| `NEXT_PUBLIC_SUPABASE_URL`, `…_PUBLISHABLE_KEY` | Var    | env `staging`                   | Build the release candidate against staging                 |
+| `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                     |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                              |
+
+The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
 
 ## Private file only
 
-| Name                      | Purpose                                                                 |
-| ------------------------- | ----------------------------------------------------------------------- |
-| `SUPABASE_DB_POOLER_HOST` | Pooler host for running migrations or `psql` by hand against production |
+| Name                                                                               | Purpose                                                                        |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `SUPABASE_DB_POOLER_HOST`                                                          | Pooler host for running migrations or `psql` by hand against production        |
+| `STAGING_SUPABASE_DB_PASSWORD`                                                     | Staging database password (copied to the `staging` GitHub environment)         |
+| `STAGING_NEXT_PUBLIC_SUPABASE_URL`, `STAGING_NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Staging public values (copied to Vercel Preview and the `staging` environment) |
+| `VERCEL_TOKEN`                                                                     | Vercel token for the release workflow (copied to the `production` environment) |
