@@ -183,6 +183,23 @@ describe('SpendingChart', () => {
     expect(tooltip()).toHaveTextContent('Mar 1, 2024')
   })
 
+  it('shows the focused mark on Tab entry while the pointer rests elsewhere', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <SpendingChart series={series} currency="USD" />,
+    )
+    const tooltip = () =>
+      container.querySelector('[aria-hidden="true"].absolute')
+    const points = within(
+      screen.getByRole('group', { name: 'Spending per day' }),
+    ).getAllByRole('img')
+    await user.hover(points[2])
+    expect(tooltip()).toHaveTextContent('Mar 3, 2024')
+    await user.tab()
+    expect(points[0]).toHaveFocus()
+    expect(tooltip()).toHaveTextContent('Mar 1, 2024')
+  })
+
   it('shows the same data as a table on request', async () => {
     const user = userEvent.setup()
     render(<SpendingChart series={series} currency="USD" />)
