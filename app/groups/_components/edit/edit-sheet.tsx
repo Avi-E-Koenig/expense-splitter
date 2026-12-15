@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { updateExpenseAction } from '@/app/groups/[id]/edit-actions'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import {
@@ -9,9 +9,9 @@ import {
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
-import { fingerprint } from '@/lib/expenses/draft'
+import { draftFromRequest } from '@/lib/expenses/draft'
 import { equalPreview } from '@/lib/expenses/preview'
-import { settles } from '@/lib/expenses/submission'
+import { editStore, updateSettles } from '@/lib/ledger/edit-requests'
 import {
   DETAIL_FIELDS,
   type Draft,
@@ -69,6 +69,11 @@ function MissingEdit({ known }: { known: boolean }) {
   )
 }
 
+interface Sent {
+  args: UpdateExpenseArgs
+  draft: Draft
+}
+
 type ConflictState = null | { kind: 'changed' } | { kind: 'gone' }
 
 /**
@@ -96,7 +101,11 @@ function EditForm({ item }: { item: ExpenseItem }) {
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formMessage, setFormMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState<UpdateExpenseArgs | null>(null)
+  // The request sent without a definite answer, and the draft it was
+  // built from: retried unchanged (same id) while the draft is untouched.
+  const [sent, setSent] = useState<Sent | null>(null)
+  const store = useMemo(() => editStore(item.id), [item.id])
+  const token = useRef<symbol | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(true)
   const [focusRequest, setFocusRequest] =
     useState<EntryApi['focusRequest']>(null)
@@ -106,6 +115,29 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
   }, [])
+  // This editor is the active one until it unmounts: a save answering
+  // after the user closed it (or moved to another) closes nothing.
+  useEffect(() => {
+    const mine = api.claimEditor()
+    token.current = mine
+    return () => api.releaseEditor(mine)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per editor
+  }, [])
+  // An unconfirmed save of this expense (an earlier visit, a reload) comes
+  // back as it was sent: saving retries it under the same id.
+  useEffect(() => {
+    const stored = store.read(api.ctx.userId, api.ctx.groupId)
+    if (!stored) return
+    const restored = draftFromRequest(stored.args, api.ctx)
+    /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after hydration */
+    setSent({ args: stored.args, draft: restored })
+    setDraft(restored)
+    setFormMessage(
+      "An earlier save of these changes wasn't confirmed. Save again to retry it: it won't apply twice.",
+    )
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per editor
+  }, [store])
   useEffect(() => {
     if (conflict) conflictRef.current?.focus()
   }, [conflict])
@@ -134,7 +166,8 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setSaving(true)
     setFormMessage(null)
     setConflict(null)
-    setUnconfirmed(args)
+    setSent({ args, draft })
+    store.write({ userId: ctx.userId, args, sentAt: new Date().toISOString() })
     const shares = equalPreview(draft, ctx) ?? []
     const category = ctx.categories.find((c) => c.id === draft.categoryId)
     api.applyEdit(
@@ -162,20 +195,35 @@ function EditForm({ item }: { item: ExpenseItem }) {
       outcome = { status: 'unknown' }
     }
     inFlight.current = false
+    const settled = updateSettles(outcome, retry)
+    if (settled) store.clear(ctx.userId, ctx.groupId, args.p_request_id)
+    // The row and the balances: the saved change stays until the snapshot
+    // has it; any failure goes back to the server's.
+    api.settle(
+      args.p_request_id,
+      outcome.status === 'saved' ? outcome.result.ledger_revision : null,
+    )
+    // Closed, or another editor opened meanwhile: this one is done. The
+    // answer is announced; nothing is closed or focused from here.
+    if (!token.current || !api.isActiveEditor(token.current)) {
+      if (outcome.status === 'saved') {
+        api.announce(`Saved changes to ${args.p_description}.`)
+      } else if (outcome.status !== 'unknown') {
+        api.announce(`Changes to ${args.p_description} weren't saved.`)
+        api.refresh()
+      }
+      return
+    }
     setSaving(false)
+    if (settled) setSent(null)
     if (outcome.status === 'saved') {
-      api.settle(args.p_request_id, outcome.result.ledger_revision)
-      setUnconfirmed(null)
       api.announce(
         `Saved changes to ${args.p_description}, ${money(BigInt(outcome.result.amount_minor), ctx.currency)}.`,
       )
       api.closeEdit(editButtonId(item.id))
       return
     }
-    // Any failure: the row and the balances go back to the server's.
-    api.settle(args.p_request_id, null)
     if (outcome.status === 'conflict' || outcome.status === 'gone') {
-      setUnconfirmed(null)
       setConflict({ kind: outcome.status === 'gone' ? 'gone' : 'changed' })
       api.refresh()
       api.announce(
@@ -185,14 +233,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
       )
       return
     }
-    if (outcome.status === 'unknown' || !settles(outcome, retry)) {
+    if (!settled) {
       setFormMessage(
         "We couldn't confirm the save. Try again: it sends the same change, so it won't apply twice.",
       )
       api.announce('The save could not be confirmed.')
       return
     }
-    setUnconfirmed(null)
+    if (outcome.status !== 'rejected') return
     if (outcome.field) {
       setErrors({ [outcome.field]: outcome.message })
       focusField(outcome.field)
@@ -209,15 +257,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
       conflictRef.current?.focus()
       return
     }
-    if (
-      unconfirmed &&
-      fingerprint(
-        build(unconfirmed.p_request_id, unconfirmed.p_expected_version),
-      ) === fingerprint(unconfirmed)
-    ) {
-      void send(unconfirmed, true)
+    // Untouched since the unconfirmed send: the same request again.
+    if (sent && draft === sent.draft) {
+      void send(sent.args, true)
       return
     }
+    // Edited (or new): validate BEFORE building a request from it.
     const found = validateDraft(draft, ctx)
     const first = firstErrorField(found)
     if (first) {
@@ -225,11 +270,16 @@ function EditForm({ item }: { item: ExpenseItem }) {
       focusField(first)
       return
     }
+    // Edited after an unconfirmed send: a new request id is safe here
+    // (unlike adding, #8): it carries the same expected version, so if
+    // the first one did commit, this one gets a version conflict instead
+    // of applying on top of it.
+    if (sent) store.clear(ctx.userId, ctx.groupId, sent.args.p_request_id)
     void send(build(newId(), base.version!), false)
   }
 
   function saveMineAnyway() {
-    if (!refreshed || !latest) return
+    if (!refreshed || !latest || inFlight.current) return
     setBase(latest)
     const found = validateDraft(draft, ctx)
     const first = firstErrorField(found)
@@ -268,13 +318,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
     errors,
     formMessage,
     saving,
-    unconfirmed,
+    unconfirmed: sent?.args ?? null,
     confirmingNew: false,
     submit,
     confirmNew: () => {},
     cancelNew: () => {},
     discardUnconfirmed: () => {
-      setUnconfirmed(null)
+      if (sent) store.clear(ctx.userId, ctx.groupId, sent.args.p_request_id)
+      setSent(null)
       setFormMessage(null)
     },
     stale: false,

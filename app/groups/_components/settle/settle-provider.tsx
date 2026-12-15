@@ -289,6 +289,8 @@ function SettleState({
         next.delete(ADD_PARAM)
       } else {
         next.set(ADD_PARAM, SETTLE_VALUE)
+        // One sheet at a time: recording a payment closes an edit (#11).
+        next.delete('edit')
         if (pairTo) {
           next.set(FROM_PARAM, pairTo.fromId)
           next.set(TO_PARAM, pairTo.toId)

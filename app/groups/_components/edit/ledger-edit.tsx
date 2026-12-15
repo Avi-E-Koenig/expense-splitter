@@ -27,11 +27,18 @@ import type { EntryContext } from '@/lib/expenses/types'
 import { editBlock, settledSince } from '@/lib/ledger/edit-draft'
 import {
   caughtUp,
-  overlayActivity,
+  overlaidView,
   overlayBalances,
   type Mutation,
 } from '@/lib/ledger/overlay'
-import { EDIT_PARAM, useEntry } from '../add-expense/entry-provider'
+import {
+  deleteExpenseStore,
+  deleteSettlementStore,
+  deleteSettles,
+} from '@/lib/ledger/edit-requests'
+import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
+import { ADD_PARAM, EDIT_PARAM, useEntry } from '../add-expense/entry-provider'
+import { FROM_PARAM, TO_PARAM } from '../settle/settle-provider'
 
 /** The activity list's heading: focus falls back to it after a delete. */
 export const ACTIVITY_HEADING_ID = 'activity'
@@ -48,11 +55,20 @@ interface LedgerEditApi {
   /** The server's snapshot, unfiltered (lookups, balances, warnings). */
   snapshot: readonly ActivityItem[]
   find: (expenseId: string) => ExpenseItem | undefined
-  overlay: (items: readonly ActivityItem[]) => ActivityItem[]
+  /** The page's list: the whole snapshot overlaid, then filtered, sorted. */
+  view: (filters: DashboardFilters) => ActivityItem[]
   balances: Map<string, Balance> | null
-  /** The snapshot carries versions: the edit RPCs exist (#11). */
+  /** The snapshot says the edit/delete RPCs exist (capabilities). */
   ready: boolean
   editingId: string | null
+  /**
+   * The open editor claims this on mount; a save that answers late
+   * checks it before closing anything (the user may have moved on to
+   * another editor meanwhile).
+   */
+  claimEditor: () => symbol
+  releaseEditor: (token: symbol) => void
+  isActiveEditor: (token: symbol) => boolean
   startEdit: (expenseId: string, invoker?: HTMLElement | null) => void
   closeEdit: (focusId?: string) => void
   askDelete: (target: DeleteTarget) => void
@@ -80,11 +96,14 @@ const newId = () => crypto.randomUUID()
  * server's snapshot reaches the revision its write returned.
  */
 export function LedgerEditProvider({
+  enabled,
   activity,
   balances,
   ledgerRevision,
   children,
 }: {
+  /** capabilities.ledger_edit: off, no controls at all. */
+  enabled: boolean
   activity: readonly ActivityItem[]
   balances: Map<string, Balance> | null
   ledgerRevision: string
@@ -104,6 +123,13 @@ export function LedgerEditProvider({
   const [announcement, setAnnouncement] = useState('')
   const focusNext = useRef<string | null>(null)
   const invoker = useRef<string | null>(null)
+  const editor = useRef<symbol | null>(null)
+  // The URL as it is NOW: a late answer must not rebuild it from the
+  // params of the render that started the request.
+  const paramsRef = useRef(params)
+  useEffect(() => {
+    paramsRef.current = params
+  }, [params])
 
   const revision = /^\d+$/.test(ledgerRevision) ? BigInt(ledgerRevision) : null
   const live = useMemo(
@@ -126,15 +152,18 @@ export function LedgerEditProvider({
 
   const urlWithEdit = useCallback(
     (id: string | null) => {
-      const next = new URLSearchParams(params.toString())
+      const next = new URLSearchParams(paramsRef.current.toString())
       if (id) {
         next.set(EDIT_PARAM, id)
-        next.delete('add')
+        // One sheet at a time: editing closes add expense / record payment.
+        next.delete(ADD_PARAM)
+        next.delete(FROM_PARAM)
+        next.delete(TO_PARAM)
       } else next.delete(EDIT_PARAM)
       const q = next.toString()
       return q ? `${pathname}?${q}` : pathname
     },
-    [params, pathname],
+    [pathname],
   )
 
   const announce = useCallback((text: string) => {
@@ -179,7 +208,29 @@ export function LedgerEditProvider({
   async function confirmDelete() {
     if (!target) return
     const t = target
-    const key = newId()
+    // An earlier unconfirmed delete of the same item is retried as it was
+    // (same id, same payload): the RPC replays it if it committed.
+    const store =
+      t.kind === 'expense'
+        ? deleteExpenseStore(t.item.id)
+        : deleteSettlementStore(t.item.id)
+    const pendingArgs = store.read(ctx.userId, ctx.groupId)?.args ?? null
+    const args =
+      pendingArgs ??
+      (t.kind === 'expense'
+        ? {
+            p_group_id: ctx.groupId,
+            p_expense_id: t.item.id,
+            p_expected_version: t.item.version ?? 0,
+            p_request_id: newId(),
+          }
+        : {
+            p_group_id: ctx.groupId,
+            p_settlement_id: t.item.id,
+            p_request_id: newId(),
+          })
+    const retry = pendingArgs !== null
+    const key = args.p_request_id
     const label =
       t.kind === 'expense'
         ? `${t.item.description}, ${money(t.item.amount, t.item.currency)}`
@@ -187,8 +238,13 @@ export function LedgerEditProvider({
     focusNext.current = focusAfterRemoving(rowKey(t.item))
     setTarget(null)
     setNotice(null)
+    store.write({
+      userId: ctx.userId,
+      args: args as never,
+      sentAt: new Date().toISOString(),
+    })
     setMutations((ms) => [
-      ...ms,
+      ...ms.filter((m) => m.key !== key),
       t.kind === 'expense'
         ? { kind: 'delete-expense', key, expenseId: t.item.id }
         : { kind: 'delete-settlement', key, settlementId: t.item.id },
@@ -197,20 +253,14 @@ export function LedgerEditProvider({
     let outcome
     try {
       outcome =
-        t.kind === 'expense'
-          ? await deleteExpenseAction(ctx.userId, {
-              p_group_id: ctx.groupId,
-              p_expense_id: t.item.id,
-              p_expected_version: t.item.version ?? 0,
-              p_request_id: key,
-            })
-          : await deleteSettlementAction(ctx.userId, {
-              p_group_id: ctx.groupId,
-              p_settlement_id: t.item.id,
-              p_request_id: key,
-            })
+        'p_expense_id' in args
+          ? await deleteExpenseAction(ctx.userId, args)
+          : await deleteSettlementAction(ctx.userId, args)
     } catch {
       outcome = { status: 'unknown' as const }
+    }
+    if (deleteSettles(outcome, retry)) {
+      store.clear(ctx.userId, ctx.groupId, key)
     }
     if (outcome.status === 'deleted') {
       settle(key, outcome.result.ledger_revision)
@@ -229,7 +279,7 @@ export function LedgerEditProvider({
     } else if (outcome.status === 'rejected') {
       text = `Couldn't delete ${label}: ${outcome.message}`
     } else {
-      text = `We couldn't confirm deleting ${label}. It's back in the list; try again.`
+      text = `We couldn't confirm deleting ${label}. If it's still listed, delete it again: it won't be deleted twice.`
       router.refresh()
     }
     setNotice(text)
@@ -240,10 +290,19 @@ export function LedgerEditProvider({
     ctx,
     snapshot: activity,
     find,
-    overlay: (items) => overlayActivity(items, live),
+    view: (filters) => overlaidView(activity, live, filters),
     balances: balances && overlayBalances(balances, activity, live),
-    ready: activity.some((a) => a.kind === 'expense' && a.version !== null),
-    editingId,
+    ready: enabled,
+    editingId: enabled ? editingId : null,
+    claimEditor: () => {
+      const token = Symbol('editor')
+      editor.current = token
+      return token
+    },
+    releaseEditor: (token) => {
+      if (editor.current === token) editor.current = null
+    },
+    isActiveEditor: (token) => editor.current === token,
     startEdit: (id, from) => {
       invoker.current = from?.id ?? null
       router.push(urlWithEdit(id), { scroll: false })
@@ -398,7 +457,7 @@ function DeleteDialog({
 /** Edit / Delete for one expense, in its expanded row. */
 export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()
-  if (!api || item.version === null) return null
+  if (!api || !api.ready || item.version === null) return null
   const block = editBlock(item, api.ctx)
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -461,10 +520,17 @@ export function SettlementActions({
   )
 }
 
-/** The list through the overlay (pending deletes gone, edits applied). */
-export function useOverlaid(items: readonly ActivityItem[]): ActivityItem[] {
+/**
+ * The list through the overlay (pending deletes gone, edits applied),
+ * filtered and sorted after it: an edit can move a row or take it out of
+ * the filtered results.
+ */
+export function useOverlaid(
+  activity: readonly ActivityItem[],
+  filters: DashboardFilters,
+): ActivityItem[] {
   const api = useLedgerEdit()
-  return api ? api.overlay(items) : [...items]
+  return api ? api.view(filters) : applyFilters(activity, filters)
 }
 
 /** The balances through the overlay. */

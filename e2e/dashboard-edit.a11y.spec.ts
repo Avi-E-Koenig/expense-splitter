@@ -54,6 +54,14 @@ for (const scheme of ['light', 'dark'] as const) {
         page.getByRole('region', { name: 'Edit expense' }),
       ).toBeVisible()
       await noOverflow(page)
+      if (width === 320) {
+        // The sheet covers the sticky Add: Tab never reaches it.
+        const sticky = page.locator('#add-expense-button-mobile')
+        for (let i = 0; i < 40; i++) {
+          await page.keyboard.press('Tab')
+          await expect(sticky).not.toBeFocused()
+        }
+      }
       let { violations } = await new AxeBuilder({ page })
         .withTags(TAGS)
         .analyze()

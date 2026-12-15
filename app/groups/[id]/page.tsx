@@ -180,7 +180,8 @@ async function Dashboard({
           <LiveActivityList
             group={group}
             members={members}
-            activity={shown}
+            activity={activity}
+            filters={filters}
             emptyMessage={emptyMessage}
           />
           <GroupCharts
@@ -219,6 +220,7 @@ async function Dashboard({
       ledgerRevision={dashboard.ledgerRevision}
     >
       <LedgerEditProvider
+        enabled={dashboard.ledgerEdit}
         activity={activity}
         balances={balances}
         ledgerRevision={dashboard.ledgerRevision}
