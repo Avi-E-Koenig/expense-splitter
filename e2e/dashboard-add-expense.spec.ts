@@ -59,39 +59,55 @@ function onSave(page: Page, handler: (route: Route) => Promise<void>) {
   })
 }
 
-test('adds an expense: closes, returns focus, updates the balances', async ({
-  page,
-  baseURL,
-}) => {
-  await openJapan(page, baseURL, writer(0))
-  const card = page.getByRole('region', { name: 'Your balance' })
-  await expect(card).toContainText('+$216.46')
+// The save flow at each layout, each with its own guest (their balances
+// change). Below lg the sticky Add button opens the form, and focus goes
+// back to it.
+for (const [width, index] of [
+  [375, 0],
+  [768, 5],
+  [1280, 6],
+] as const) {
+  test(`adds an expense at ${width}px: closes, returns focus, updates the balances`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await openJapan(page, baseURL, writer(index))
+    const card = page.getByRole('region', { name: 'Your balance' })
+    await expect(card).toContainText('+$216.46')
 
-  await addButton(page).click()
-  await expect(page).toHaveURL(/\?add=expense$/)
-  await expect(page.getByLabel('Amount')).toBeFocused()
-  const description = unique('Ramen')
-  // $40.00 between the group's 4 members, you paid: +$30.00 for you.
-  await fill(page, '40', description)
-  await page.getByRole('button', { name: 'Save expense' }).click()
+    const wide = width >= 1024
+    const invoker = page.locator(
+      wide ? '#add-expense-button' : '#add-expense-button-mobile',
+    )
+    await invoker.click()
+    await expect(page).toHaveURL(/\?add=expense$/)
+    await expect(page.getByLabel('Amount')).toBeFocused()
+    const description = unique('Ramen')
+    // $40.00 between the group's 4 members, you paid: +$30.00 for you.
+    await fill(page, '40', description)
+    await page.getByRole('button', { name: 'Save expense' }).click()
 
-  await expect(sheet(page)).toBeHidden()
-  await expect(page).not.toHaveURL(/add=expense/)
-  await expect(addButton(page)).toBeFocused()
-  await expect(notice(page, `Saved ${description}, $40.00.`)).toBeVisible()
-  await expect(activity(page).getByText(description)).toHaveCount(1)
-  await expect(card).toContainText('+$246.46')
-  // The sidebar reads its net from the same ledger.
-  await expect(
-    page
-      .getByRole('navigation', { name: 'Groups' })
-      .getByRole('link', { name: /Trip to Japan/ }),
-  ).toContainText('$246.46')
+    await expect(sheet(page)).toBeHidden()
+    await expect(page).not.toHaveURL(/add=expense/)
+    await expect(invoker).toBeFocused()
+    await expect(notice(page, `Saved ${description}, $40.00.`)).toBeVisible()
+    await expect(activity(page).getByText(description)).toHaveCount(1)
+    await expect(card).toContainText('+$246.46')
+    if (wide) {
+      // The sidebar reads its net from the same ledger.
+      await expect(
+        page
+          .getByRole('navigation', { name: 'Groups' })
+          .getByRole('link', { name: /Trip to Japan/ }),
+      ).toContainText('$246.46')
+    }
 
-  // Closing replaced the ?add entry: Back leaves it closed.
-  await page.goBack()
-  await expect(sheet(page)).toBeHidden()
-})
+    // Closing replaced the ?add entry: Back leaves it closed.
+    await page.goBack()
+    await expect(sheet(page)).toBeHidden()
+  })
+}
 
 test('Back closes the form and Forward reopens it', async ({
   page,
@@ -168,6 +184,15 @@ test('a failed send keeps what was typed and survives a reload', async ({
   await expect(
     page.getByText(/couldn't confirm the save/).first(),
   ).toBeVisible()
+
+  // Closed, the notice offers a way back in, with a 44px target.
+  await page.getByLabel('Amount').press('Escape')
+  const review = page.getByRole('button', { name: 'Review it' })
+  const box = (await review.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(44)
+  expect(box.height).toBeGreaterThanOrEqual(44)
+  await review.click()
+  await expect(sheet(page)).toBeVisible()
 
   // The unconfirmed request is remembered across a reload.
   await page.unroute('**/groups/**')

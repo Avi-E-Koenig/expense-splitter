@@ -78,3 +78,40 @@ for (const width of [375, 768]) {
     expect(box.y + box.height).toBeLessThanOrEqual(await sheetTop())
   })
 }
+
+// The sticky mobile Add button sits under the open sheet: the keyboard
+// must never land on it, and the full tab cycle must stay usable.
+test('add expense at 375px: Tab never reaches the covered Add button', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 })
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
+  const mobile = page.locator('#add-expense-button-mobile')
+  await mobile.click()
+  await expect(page.getByLabel('Amount')).toBeFocused()
+
+  const visited: string[] = []
+  for (let i = 0; i < 80; i++) {
+    await page.keyboard.press('Tab')
+    visited.push(
+      await page.evaluate(
+        () =>
+          document.activeElement?.id ||
+          document.activeElement?.textContent?.trim().slice(0, 30) ||
+          document.activeElement?.tagName ||
+          '',
+      ),
+    )
+  }
+  expect(visited).not.toContain('add-expense-button-mobile')
+  // The cycle still reaches the form's own controls and the page's.
+  expect(visited).toContain('Save expense')
+  expect(visited).toContain('add-expense-button')
+
+  // Closing hands focus back to the button that opened it.
+  await page.getByRole('button', { name: 'Close the add expense form' }).click()
+  await expect(mobile).toBeFocused()
+})

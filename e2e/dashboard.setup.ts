@@ -45,7 +45,7 @@ setup('seed the dashboard guests', async () => {
 })
 
 /** One per test in dashboard-add-expense.spec.ts. */
-const WRITERS = 5
+const WRITERS = 7
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)
