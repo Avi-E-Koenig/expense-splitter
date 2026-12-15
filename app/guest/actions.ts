@@ -115,15 +115,38 @@ export async function startGuestDemo(
 /**
  * Sets the new session's cookies on the response and deletes any chunk of
  * the old session cookie the new one doesn't overwrite (a session split
- * into name.0, name.1 can be followed by a shorter one).
+ * into name.0, name.1 can be followed by a shorter one). All or nothing:
+ * the affected cookies are snapshotted first, and if a write throws they
+ * are put back as they were before the error is rethrown, so a failure
+ * never leaves half of one session and half of another.
  */
 async function setSessionCookies(next: PendingCookie[]) {
   const store = await cookies()
-  for (const { name, value, options } of next) store.set(name, value, options)
   const names = new Set(next.map((c) => c.name))
   const bases = new Set(next.map((c) => c.name.replace(/\.\d+$/, '')))
-  for (const { name } of store.getAll()) {
-    const base = name.replace(/\.\d+$/, '')
-    if (bases.has(base) && !names.has(name)) store.delete(name)
+  const stale = store
+    .getAll()
+    .map((c) => c.name)
+    .filter((n) => bases.has(n.replace(/\.\d+$/, '')) && !names.has(n))
+  const snapshot = new Map<string, string | undefined>()
+  for (const name of [...names, ...stale]) {
+    snapshot.set(name, store.get(name)?.value)
+  }
+  try {
+    for (const { name, value, options } of next) {
+      store.set(name, value, options)
+    }
+    for (const name of stale) store.delete(name)
+  } catch (error) {
+    const options = next[0]?.options ?? {}
+    for (const [name, value] of snapshot) {
+      try {
+        if (value === undefined) store.delete(name)
+        else store.set(name, value, options)
+      } catch {
+        // Best effort: the original error below is what gets reported.
+      }
+    }
+    throw error
   }
 }

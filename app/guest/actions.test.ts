@@ -26,7 +26,7 @@ const tokenClaims = vi.fn()
 const refreshSession = vi.fn()
 const freshRpc = vi.fn()
 const revoke = vi.fn()
-const NEW_COOKIE = { name: 'sb-x-auth-token', value: 'new', options: {} }
+let newCookies = [{ name: 'sb-x-auth-token', value: 'new', options: {} }]
 vi.mock('./handoff', async (original) => ({
   ...(await original<typeof import('./handoff')>()),
   detachedClient: () => ({
@@ -34,20 +34,31 @@ vi.mock('./handoff', async (original) => ({
       auth: { getClaims: tokenClaims, refreshSession },
       rpc: freshRpc,
     },
-    cookies: () => [NEW_COOKIE],
+    cookies: () => newCookies,
   }),
   revokeSession: (token: string) => revoke(token),
 }))
 
-// The response's cookies, over the request's.
-let requestCookies: string[] = []
-const cookieSet = vi.fn((name: string) => log.push(`set ${name}`))
-const cookieDelete = vi.fn((name: string) => log.push(`delete ${name}`))
+// The response's cookies, over the request's: a Map, so a test can check
+// the final state. `failOn` makes one write throw.
+let jar = new Map<string, string>()
+let failOn: string | null = null
+const cookieSet = vi.fn((name: string, value: string) => {
+  if (name === failOn) throw new Error(`cookies() write failed: ${name}`)
+  log.push(`set ${name}`)
+  jar.set(name, value)
+})
+const cookieDelete = vi.fn((name: string) => {
+  log.push(`delete ${name}`)
+  jar.delete(name)
+})
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     set: cookieSet,
     delete: cookieDelete,
-    getAll: () => requestCookies.map((name) => ({ name, value: 'x' })),
+    get: (name: string) =>
+      jar.has(name) ? { name, value: jar.get(name)! } : undefined,
+    getAll: () => [...jar].map(([name, value]) => ({ name, value })),
   }),
 }))
 // redirect() throws in Next; the thrown URL is what the test reads.
@@ -154,7 +165,9 @@ const nothingReplaced = () => {
 
 beforeEach(() => {
   log = []
-  requestCookies = []
+  jar = new Map()
+  failOn = null
+  newCookies = [{ name: 'sb-x-auth-token', value: 'new', options: {} }]
   for (const f of [getClaims, getUser, getSession, tokenClaims, refreshSession])
     f.mockReset()
   requestIs(null)
@@ -210,6 +223,62 @@ describe('start: nobody signed in', () => {
     nothingReplaced()
   })
 
+  it.each([
+    [
+      'rate limited (429)',
+      () => new AuthApiError('slow down', 429, 'over_request_rate_limit'),
+    ],
+    ['a server error (500)', () => new AuthRetryableFetchError('down', 500)],
+    [
+      'a request timeout (408)',
+      () => new AuthApiError('timeout', 408, 'request_timeout'),
+    ],
+    ['an unknown 4xx', () => new AuthApiError('odd', 400, 'validation_failed')],
+  ])(
+    'getClaims failing with %s is "unavailable", not nobody',
+    async (_, error) => {
+      getClaims.mockResolvedValue({ data: null, error: error() })
+      expect(await run(startForm())).toEqual({ error: 'unavailable' })
+      expect(tokenClaims).not.toHaveBeenCalled()
+      nothingReplaced()
+    },
+  )
+
+  it.each([
+    [
+      'rate limited (429)',
+      () => new AuthApiError('slow down', 429, 'over_request_rate_limit'),
+    ],
+    ['a server error (500)', () => new AuthRetryableFetchError('down', 500)],
+  ])(
+    'getUser failing with %s is "unavailable", not nobody',
+    async (_, error) => {
+      requestIs(GUEST_1)
+      getUser.mockResolvedValue({ data: { user: null }, error: error() })
+      expect(await run(startForm())).toEqual({ error: 'unavailable' })
+      expect(await run(freshForm())).toEqual({ error: 'unavailable' })
+      nothingReplaced()
+    },
+  )
+
+  it.each([
+    'refresh_token_not_found',
+    'refresh_token_already_used',
+    'session_not_found',
+    'session_expired',
+    'bad_jwt',
+    'user_not_found',
+  ])(
+    'getClaims failing with %s means the session is gone: nobody',
+    async (code) => {
+      getClaims.mockResolvedValue({
+        data: null,
+        error: new AuthApiError('gone', code === 'bad_jwt' ? 403 : 400, code),
+      })
+      expect(await run(startForm())).toBe(`REDIRECT /groups/${GROUP}`)
+    },
+  )
+
   it('a session Auth rejects (refresh token gone) does count as nobody', async () => {
     getClaims.mockResolvedValue({
       data: null,
@@ -219,7 +288,11 @@ describe('start: nobody signed in', () => {
   })
 
   it('removes chunks of an older, longer session cookie', async () => {
-    requestCookies = ['sb-x-auth-token.0', 'sb-x-auth-token.1', 'theme']
+    jar = new Map([
+      ['sb-x-auth-token.0', 'old0'],
+      ['sb-x-auth-token.1', 'old1'],
+      ['theme', 'dark'],
+    ])
     expect(await run(startForm())).toBe(`REDIRECT /groups/${GROUP}`)
     expect(cookieDelete.mock.calls.map(([n]) => n).sort()).toEqual([
       'sb-x-auth-token.0',
@@ -405,11 +478,29 @@ describe('form validation', () => {
   )
 })
 
-it('a failed cookie write surfaces as an error, and nothing is revoked', async () => {
-  requestIs(GUEST_1)
-  cookieSet.mockImplementationOnce(() => {
-    throw new Error('cookies() write failed')
+describe('a failed cookie write', () => {
+  it('surfaces as an error, and nothing is revoked', async () => {
+    requestIs(GUEST_1)
+    failOn = 'sb-x-auth-token'
+    expect(await run(freshForm())).toEqual({ error: 'failed' })
+    expect(revoke).not.toHaveBeenCalled()
   })
-  expect(await run(freshForm())).toEqual({ error: 'failed' })
-  expect(revoke).not.toHaveBeenCalled()
+
+  it('after the first chunk, puts every affected cookie back as it was', async () => {
+    requestIs(GUEST_1)
+    const before = new Map([
+      ['sb-x-auth-token', 'old-session'],
+      ['theme', 'dark'],
+    ])
+    jar = new Map(before)
+    newCookies = [
+      { name: 'sb-x-auth-token.0', value: 'new0', options: {} },
+      { name: 'sb-x-auth-token.1', value: 'new1', options: {} },
+    ]
+    failOn = 'sb-x-auth-token.1'
+    expect(await run(freshForm())).toEqual({ error: 'failed' })
+    expect(log).toContain('set sb-x-auth-token.0')
+    expect(jar).toEqual(before)
+    expect(revoke).not.toHaveBeenCalled()
+  })
 })

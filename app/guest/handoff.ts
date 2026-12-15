@@ -29,15 +29,28 @@ export type CurrentSession =
   | { kind: 'unavailable' }
   | { kind: 'user'; user: User; sessionId: string; accessToken: string }
 
+// Auth error codes that say this session no longer exists or never
+// verified. Anything else (429, 408, 5xx, network) only says Auth couldn't
+// answer: the caller must fail closed.
+const GONE_CODES: ReadonlySet<string> = new Set([
+  'session_not_found',
+  'session_expired',
+  'refresh_token_not_found',
+  'refresh_token_already_used',
+  'bad_jwt',
+  'user_not_found',
+])
+
 /**
- * An Auth error that means "this session is gone" (missing, expired past
- * refresh, revoked, a JWT that doesn't verify), as opposed to an outage.
+ * An Auth error that means "this session is gone" (missing, revoked,
+ * expired past refresh, a JWT that doesn't verify), as opposed to Auth
+ * being unable to answer.
  */
-function sessionGone(error: unknown) {
+export function sessionGone(error: unknown) {
   return (
     isAuthSessionMissingError(error) ||
     error instanceof AuthInvalidJwtError ||
-    (isAuthApiError(error) && error.status >= 400 && error.status < 500)
+    (isAuthApiError(error) && GONE_CODES.has(error.code ?? ''))
   )
 }
 
