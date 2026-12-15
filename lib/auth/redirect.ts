@@ -19,10 +19,13 @@ const MAX_LENGTH = 2048
 const UNSAFE = /[\\\u0000- \u007f]/
 
 /**
- * Route prefixes that need a signed-in user. The group routes (#7, #16)
- * add theirs here.
+ * Route prefixes that need a signed-in user (an account or a guest). A
+ * new signed-in-only route adds its prefix here.
  */
-export const PROTECTED_PREFIXES: readonly string[] = ['/update-password']
+export const PROTECTED_PREFIXES: readonly string[] = [
+  '/groups',
+  '/update-password',
+]
 
 /**
  * Where a sign-in with no `next` lands. "/" for now; the signed-in user's
