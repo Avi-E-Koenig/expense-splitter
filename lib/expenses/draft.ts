@@ -25,7 +25,13 @@ export function defaultDraft(
     payerId: ctx.meId,
     participantIds: ctx.members.filter((m) => m.active).map((m) => m.id),
     occurredOn: ctx.today,
-    categoryId: lastCategoryId ?? other?.id ?? '',
+    // Only a category the group still has; otherwise Other.
+    categoryId:
+      (lastCategoryId &&
+        ctx.categories.some((c) => c.id === lastCategoryId) &&
+        lastCategoryId) ||
+      other?.id ||
+      '',
     notes: '',
   }
 }

@@ -59,6 +59,8 @@ export interface PendingRow {
   expenseId?: string
   /** The ledger revision the save produced (a replay: the original's). */
   revision?: string
+  /** The server replayed an earlier commit of this request. */
+  replayed?: boolean
 }
 
 /** What stays on the page after the sheet closes (outside it). */
@@ -237,10 +239,23 @@ function EntryState({
   // On new server data AND on new rows: an answer can land after the data
   // that already includes it.
   useEffect(() => {
-    if (!pending.some(isDone)) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
+    const done = pending.filter(isDone)
+    if (done.length === 0) return
+    /* eslint-disable react-hooks/set-state-in-effect -- prune what the
+       server's data now has */
     setPending((rows) => rows.filter((p) => !isDone(p)))
-  }, [pending, isDone])
+    // A replay whose expense the caught-up snapshot doesn't list: the
+    // earlier save went through, and the expense was deleted since.
+    const gone = done.find(
+      (p) => p.replayed && p.expenseId && !known.has(p.expenseId),
+    )
+    if (gone) {
+      const text = `Your earlier save of ${gone.args.p_description} went through, but the expense has since been removed.`
+      setNotice({ kind: 'saved', text, differences: [] })
+      setAnnouncement(text)
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [pending, isDone, known])
 
   // The group changed under the draft (after a refresh): keep what is still
   // valid, drop what isn't.
@@ -371,16 +386,25 @@ function EntryState({
                 state: 'saved',
                 expenseId: result.expense_id,
                 revision: result.ledger_revision,
+                replayed: result.replayed,
               }
             : r,
         ),
       )
-      writeLastCategory(ctx.userId, ctx.groupId, args.p_category_id)
+      // Only a category the group still has (a replay can carry one that
+      // was deleted since): defaultDraft below checks it too.
+      if (ctx.categories.some((c) => c.id === args.p_category_id)) {
+        writeLastCategory(ctx.userId, ctx.groupId, args.p_category_id)
+      }
       const name = (id: string) =>
         ctx.members.find((m) => m.id === id)?.name ?? 'Someone'
       const money = (minor: bigint | null) =>
         minor === null ? 'nothing' : formatMoney(minor, ctx.currency)
-      const differences = previewDifferences(previewed, result).map(
+      // No valid preview (a stored request retried after its group
+      // changed): nothing to compare, not "every share differs".
+      const differences = (
+        previewed ? previewDifferences(previewed, result) : []
+      ).map(
         (d) => `${name(d.memberId)}: ${money(d.previewed)} → ${money(d.saved)}`,
       )
       const text = `Saved ${args.p_description}, ${formatMoney(BigInt(result.amount_minor), ctx.currency)}.`

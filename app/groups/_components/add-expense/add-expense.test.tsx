@@ -265,16 +265,22 @@ describe('add expense', () => {
   })
 
   it('a replay of an expense deleted since is retired by the revision', async () => {
-    action.mockResolvedValue(saved())
+    const replay = saved()
+    if (replay.status === 'saved') replay.result.replayed = true
+    action.mockResolvedValue(replay)
     const user = userEvent.setup()
     // The snapshot is already past the original save (revision 1), and
     // the expense isn't listed: it was deleted.
     render(<Page known={[]} revision="3" />)
     await fill(user)
     await user.click(save())
-    await screen.findByText('Saved Dinner, $100.00.', {
-      selector: 'p:not(.sr-only)',
-    })
+    const removed =
+      'Your earlier save of Dinner went through, but the expense has since been removed.'
+    await screen.findByText(removed, { selector: 'p:not(.sr-only)' })
+    expect(
+      document.querySelector('[aria-live="polite"].sr-only'),
+    ).toHaveTextContent(removed)
+    expect(screen.queryByText(/^Saved Dinner/)).toBeNull()
     expect(
       screen.queryByRole('list', { name: 'Expenses being saved' }),
     ).toBeNull()
@@ -474,6 +480,40 @@ describe('add expense', () => {
       await user.click(await screen.findByRole('button', { name: 'Try again' }))
       expect(screen.queryByText(/could add it twice/)).toBeNull()
       expect(action.mock.calls[1]![1]).toEqual(first)
+      // No valid preview for the stored request: no comparison shown.
+      await screen.findByText('Saved Dinner, $100.00.', {
+        selector: 'p:not(.sr-only)',
+      })
+      expect(screen.queryByText(/differ from the preview/)).toBeNull()
+    })
+
+    it('a replay with a since-deleted category defaults the next draft to Other', async () => {
+      action.mockResolvedValueOnce({ status: 'unknown' })
+      const user = userEvent.setup()
+      const { unmount } = render(<Page />)
+      await fill(user)
+      await user.click(screen.getByText(/split equally/))
+      await user.selectOptions(screen.getByLabelText('Category'), id(101))
+      await user.click(save())
+      await screen.findByText(/couldn't confirm the save/)
+      unmount()
+
+      const noFood = {
+        ...ctx,
+        categories: ctx.categories.filter((c) => c.id !== id(101)),
+      }
+      render(<Page context={noFood} />)
+      action.mockResolvedValueOnce(saved())
+      await user.click(await screen.findByRole('button', { name: 'Try again' }))
+      await screen.findByText('Saved Dinner, $100.00.', {
+        selector: 'p:not(.sr-only)',
+      })
+      expect(
+        localStorage.getItem(
+          `expense-splitter:last-category:${ctx.userId}:${ctx.groupId}`,
+        ),
+      ).toBeNull()
+      expect(screen.getByLabelText('Category')).toHaveValue(id(100))
     })
 
     it('restores an unconfirmed save after a reload, for the same user and group only', async () => {

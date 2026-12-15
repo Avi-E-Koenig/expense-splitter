@@ -60,6 +60,10 @@ describe('defaultDraft', () => {
   it('the last category when given', () => {
     expect(defaultDraft(ctx, FOOD).categoryId).toBe(FOOD)
   })
+
+  it('Other when the last category is gone from the group', () => {
+    expect(defaultDraft(ctx, id(199)).categoryId).toBe(OTHER)
+  })
 })
 
 describe('validateDraft', () => {
