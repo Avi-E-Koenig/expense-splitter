@@ -38,14 +38,15 @@ export function checkEmail(raw: string): { email: string } | { error: string } {
 }
 
 /**
- * A new password's rules, or null. 8 characters minimum (stricter than
- * Supabase's default of 6), and at most 72 bytes: bcrypt, which Supabase
- * hashes with, ignores the rest.
+ * A new password's rules, or null. At least 8 characters, counted as code
+ * points (an emoji is one, not two UTF-16 units), as Auth's own minimum
+ * is set (config.jsonc, batch D). At most 72 bytes of UTF-8: bcrypt, which
+ * Supabase hashes with, ignores the rest.
  */
 export function checkNewPassword(password: string): string | null {
-  if (password.length < 8) return 'Use at least 8 characters.'
+  if ([...password].length < 8) return 'Use at least 8 characters.'
   if (new TextEncoder().encode(password).length > 72) {
-    return 'That password is too long: use at most 72 characters.'
+    return 'That password is too long: at most 72 bytes in UTF-8 (fewer characters if it has accents or emoji).'
   }
   return null
 }

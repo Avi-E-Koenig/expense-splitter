@@ -30,13 +30,16 @@ describe('checkEmail', () => {
 })
 
 describe('checkNewPassword', () => {
-  it('needs 8 characters', () => {
+  it('needs 8 characters, counted as code points', () => {
     expect(checkNewPassword('1234567')).toMatch(/at least 8/)
     expect(checkNewPassword('12345678')).toBeNull()
+    // 4 emoji are 8 UTF-16 units but 4 characters.
+    expect(checkNewPassword('😀'.repeat(4))).toMatch(/at least 8/)
+    expect(checkNewPassword('😀'.repeat(8))).toBeNull()
   })
   it('stops at 72 bytes (bcrypt ignores the rest)', () => {
     expect(checkNewPassword('a'.repeat(72))).toBeNull()
-    expect(checkNewPassword('a'.repeat(73))).toMatch(/too long/)
+    expect(checkNewPassword('a'.repeat(73))).toMatch(/at most 72 bytes/)
     // 4 bytes each in UTF-8: 19 of them are 76 bytes.
     expect(checkNewPassword('😀'.repeat(19))).toMatch(/too long/)
   })
