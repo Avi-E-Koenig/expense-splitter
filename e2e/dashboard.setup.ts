@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { test as setup } from '@playwright/test'
 import pg from 'pg'
@@ -31,7 +31,10 @@ setup('seed the dashboard guests', async () => {
     stranger,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
-  writeFileSync(DASHBOARD_GUESTS, JSON.stringify(guests))
+  // Session cookies: readable by this user only. The mode option applies
+  // only when the file is created, so chmod an existing one too.
+  writeFileSync(DASHBOARD_GUESTS, JSON.stringify(guests), { mode: 0o600 })
+  chmodSync(DASHBOARD_GUESTS, 0o600)
 })
 
 const fill = (prefix: string, length: number) =>
