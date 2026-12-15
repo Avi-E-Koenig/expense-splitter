@@ -110,7 +110,7 @@ All of these are 22023 shape checks. They run with the other input checks, befor
 
 **Hash.** For `equal` the canonical request jsonb is **unchanged** (no new keys, `v` stays 1). A pre-deploy unconfirmed retry must still replay. Add a test that an equal request hashes byte-identically to today's. Otherwise add `'split_type'` and `'split_values'` (`to_jsonb(text[])`) to it. Old receipts are all equal splits, so nothing collides.
 
-**Snapshot.** `get_group_snapshot` adds `input_value` (text or NULL) to each split. It also adds a top-level `split_types` array (`["equal","exact","percentage","shares"]`): the split types `save_expense` accepts. The client shows the method selector only when that array lists more than `equal`. It is a top-level key, not the splits' `input_value`, because a group with no expenses has no splits to look at.
+**Snapshot.** `get_group_snapshot` adds `input_value` (text or NULL) to each split. The split types `save_expense` accepts go in the root `capabilities` object, next to #11's `ledger_edit`: `"capabilities": {"split_types": ["equal","exact","percentage","shares"]}`. If the key is absent, it means `["equal"]`. The client shows the method selector only when the list has more than `equal`. The flag sits at the root because a group with no expenses has no splits to look at.
 
 **Differential tests** (`test/db`): for each type, the stored shares equal `splitWeights` + `allocate` in TS over random inputs, payer ties included. Each refusal code with its detail must match too.
 
