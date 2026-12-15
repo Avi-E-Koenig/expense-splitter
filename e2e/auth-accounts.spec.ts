@@ -3,6 +3,7 @@ import { type Page, expect, test } from '@playwright/test'
 import {
   appEmailLink,
   needsStack,
+  passwordWorks,
   randomPassword,
   signedInAccount,
   uniqueEmail,
@@ -151,7 +152,7 @@ test.describe('with the local stack', () => {
     context,
     baseURL,
   }) => {
-    const { email } = await signedInAccount('ui-reset')
+    const { email, password: oldPassword } = await signedInAccount('ui-reset')
     await page.goto('/forgot-password')
     await page.getByLabel('Email').fill(email)
     await submit(page, 'Send reset link')
@@ -178,6 +179,8 @@ test.describe('with the local stack', () => {
     await signInViaForm(page, email, password)
     await expect(page).toHaveURL(`${baseURL}/`)
     expect(await userOf(await context.cookies())).toBe(email)
+    // The old password no longer works.
+    expect(await passwordWorks(email, oldPassword)).toBe(false)
   })
 
   test('a protected page sends you to sign in and back', async ({
@@ -219,7 +222,7 @@ test.describe('with the local stack', () => {
     await restarted.close()
   })
 
-  test('double submit is impossible: the button is disabled while pending', async ({
+  test('double submit is impossible: button and Enter while pending', async ({
     page,
   }) => {
     const { email, password } = await signedInAccount('ui-double')
@@ -235,11 +238,20 @@ test.describe('with the local stack', () => {
       if (route.request().method() === 'POST') await held
       await route.continue()
     })
+    const posts: string[] = []
+    page.on('request', (r) => {
+      if (r.method() === 'POST') posts.push(r.url())
+    })
     await button.click()
     await expect(
       page.getByRole('button', { name: 'Signing in…' }),
     ).toBeDisabled()
+    // Enter in a field submits the form implicitly, but not while its
+    // submit button is disabled.
+    await page.getByLabel('Password').press('Enter')
+    await page.getByLabel('Email').press('Enter')
     release()
     await expect(page).toHaveURL(/\/$/)
+    expect(posts).toHaveLength(1)
   })
 })

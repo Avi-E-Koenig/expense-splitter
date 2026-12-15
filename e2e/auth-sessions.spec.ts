@@ -117,6 +117,7 @@ test('email change: both addresses confirm through /auth/confirm', async ({
   baseURL,
 }) => {
   const a = await signedInAccount('change-old')
+  const id = (await identityOf(a.cookies))!.id
   const { client, cookies } = cookieJarClient(a.cookies)
   const newEmail = uniqueEmail('change-new')
   const { error } = await client.auth.updateUser({ email: newEmail })
@@ -132,5 +133,8 @@ test('email change: both addresses confirm through /auth/confirm', async ({
     await page.getByRole('button', { name: 'Confirm' }).click()
     await expect(page).toHaveURL(`${baseURL}/`)
   }
-  expect((await identityOf(await context.cookies()))?.email).toBe(newEmail)
+  expect(await identityOf(await context.cookies())).toMatchObject({
+    id,
+    email: newEmail,
+  })
 })

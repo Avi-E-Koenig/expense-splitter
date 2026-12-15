@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = {
+  signOut: vi.fn(),
   getClaims: vi.fn(),
   getUser: vi.fn(),
   updateUser: vi.fn(),
@@ -10,14 +11,22 @@ const auth = {
 vi.mock('@/lib/supabase/server', () => ({
   createActionClient: async () => ({ auth }),
 }))
-vi.mock('next/headers', () => ({ cookies: async () => ({ getAll: () => [] }) }))
+const jar = new Map<string, string>()
+const deleted: string[] = []
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+    delete: (name: string) => deleted.push(name),
+  }),
+  headers: async () => new Headers({ host: 'localhost:3000' }),
+}))
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => {
     throw new Error(`REDIRECT ${url}`)
   },
 }))
 
-const { updatePassword } = await import('./actions')
+const { signOut, updatePassword } = await import('./actions')
 
 const PASSWORD = 'a-new-password-1'
 function form(extra: Record<string, string> = {}) {
@@ -47,6 +56,39 @@ beforeEach(() => {
   })
   auth.updateUser.mockResolvedValue({ error: null })
   auth.reauthenticate.mockResolvedValue({ error: null })
+})
+
+describe('signOut', () => {
+  beforeEach(() => {
+    jar.clear()
+    deleted.length = 0
+    for (const name of [
+      'sb-x-auth-token.0',
+      'sb-x-auth-token.1',
+      'sb-x-auth-token-code-verifier',
+      'theme',
+    ])
+      jar.set(name, 'v')
+  })
+
+  it('when Auth is unreachable, clears every session cookie chunk anyway', async () => {
+    auth.signOut.mockResolvedValue({
+      error: { name: 'AuthRetryableFetchError', status: 0 },
+    })
+    await expect(signOut()).rejects.toThrow('REDIRECT /')
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(deleted.sort()).toEqual([
+      'sb-x-auth-token-code-verifier',
+      'sb-x-auth-token.0',
+      'sb-x-auth-token.1',
+    ])
+  })
+
+  it('when Auth answers, leaves the cookies to supabase-js', async () => {
+    auth.signOut.mockResolvedValue({ error: null })
+    await expect(signOut()).rejects.toThrow('REDIRECT /')
+    expect(deleted).toEqual([])
+  })
 })
 
 describe('updatePassword', () => {
