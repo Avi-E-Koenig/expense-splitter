@@ -232,6 +232,51 @@ describe('post-migrate checks', () => {
                      limit 1)`,
       /not netting to zero/,
     ],
+    // #8: the ledger write contract and save_expense.
+    [
+      'save_expense for anon',
+      'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'the group lock callable by authenticated',
+      'grant execute on function public.lock_group_ledger(uuid) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'receipts readable',
+      'grant select on public.ledger_receipts to authenticated',
+      /ledger_receipts column grants/,
+    ],
+    [
+      'a policy on ledger_receipts',
+      `create policy x on public.ledger_receipts for select to authenticated
+       using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'an old save_expense overload left behind',
+      `create function public.save_expense(p_group_id uuid) returns jsonb
+       language sql security invoker set search_path = '' as $$ select null::jsonb $$;
+       revoke all on function public.save_expense(uuid) from public, anon, authenticated, service_role`,
+      /overloads/,
+    ],
+    [
+      'a receipt key widened to the operation',
+      `alter table public.ledger_receipts drop constraint ledger_receipts_pkey;
+       alter table public.ledger_receipts add primary key (group_id, request_id, operation)`,
+      /primary key changed/,
+    ],
+    [
+      'save_expense accepting a stranger',
+      `create or replace function public.save_expense(
+         p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
+         p_category_id uuid, p_description text, p_notes text default null)
+       returns jsonb language sql volatile security definer
+       set search_path = '' as $$ select '{}'::jsonb $$`,
+      /accepted a stranger/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {
