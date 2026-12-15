@@ -356,6 +356,45 @@ describe('memberColumnHeaders', () => {
     ])
   })
 
+  it('compares names as written to the file, after the formula guard', () => {
+    // "=Alex" is written as "'=Alex", the same text as a member literally
+    // named "'=Alex".
+    expect(memberColumnHeaders(['=Alex', "'=Alex"])).toEqual([
+      '=Alex',
+      "'=Alex (2)",
+    ])
+    expect(memberColumnHeaders(["'=Alex", '=Alex'])).toEqual([
+      "'=Alex",
+      '=Alex (2)',
+    ])
+    expect(memberColumnHeaders(['=Alex', "'=Alex", "'=Alex (2)"])).toEqual([
+      '=Alex',
+      "'=Alex (3)",
+      "'=Alex (2)",
+    ])
+  })
+
+  it('writes distinct headers and payer labels for guard-colliding names', () => {
+    const members = [
+      { id: ids.a, name: '=Alex' },
+      { id: ids.b, name: "'=Alex" },
+      { id: ids.c, name: "'=Alex (2)" },
+    ]
+    const rows = parseCsv(
+      expensesToCsv(
+        {
+          members,
+          expenses: [row({ payerId: ids.b, shares: [[ids.b, 1000n]] })],
+        },
+        noBom,
+      ),
+    )
+    const memberHeaders = rows[0].slice(7)
+    expect(memberHeaders).toEqual(["'=Alex", "'=Alex (3)", "'=Alex (2)"])
+    expect(new Set(rows[0]).size).toBe(rows[0].length)
+    expect(rows[1][5]).toBe("'=Alex (3)")
+  })
+
   it('treats names case-sensitively and does not trim them', () => {
     expect(memberColumnHeaders(['sam', 'Sam'])).toEqual(['sam', 'Sam'])
   })

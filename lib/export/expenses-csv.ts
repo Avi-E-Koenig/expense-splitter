@@ -19,7 +19,7 @@
 import { amountToString } from '@/lib/money/decimal'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import type { MinorUnits } from '@/lib/money/types'
-import { toCsv, type CsvOptions } from './csv'
+import { guardFormula, toCsv, type CsvOptions } from './csv'
 
 export type CsvSplitType = 'equal' | 'exact' | 'percentage' | 'shares'
 
@@ -67,23 +67,32 @@ const SPLIT_TYPE_LABELS: Record<CsvSplitType, string> = {
 }
 
 /**
- * Member display names → unique column headers, in member order. A name
- * already taken (by an earlier member or a fixed column) gets the lowest
- * free " (n)" suffix, n >= 2. Exact, case-sensitive comparison.
+ * Member display names → unique labels, in member order: the share column
+ * headers and the "Paid by" values. Uniqueness is judged on the text as it
+ * is written to the file, after the formula guard, so "=Alex" (written
+ * "'=Alex") and a member named "'=Alex" don't share a header. A label
+ * already taken (by an earlier member, a fixed column, or a later member's
+ * own name for a suffix) gets the lowest free " (n)" suffix, n >= 2.
+ * Exact, case-sensitive comparison; names are not trimmed.
  */
 export function memberColumnHeaders(names: readonly string[]): string[] {
-  const used = new Set<string>(EXPENSE_CSV_COLUMNS)
-  const taken = new Set(names)
+  const used = new Set<string>(EXPENSE_CSV_COLUMNS.map(guardFormula))
+  const taken = new Set(names.map(guardFormula))
   return names.map((name) => {
-    let header = name
-    if (used.has(header)) {
+    let label = name
+    if (used.has(guardFormula(label))) {
       let n = 2
-      // Skip suffixes in use, or a later member's own name.
-      while (used.has(`${name} (${n})`) || taken.has(`${name} (${n})`)) n++
-      header = `${name} (${n})`
+      const candidate = () => `${name} (${n})`
+      while (
+        used.has(guardFormula(candidate())) ||
+        taken.has(guardFormula(candidate()))
+      ) {
+        n++
+      }
+      label = candidate()
     }
-    used.add(header)
-    return header
+    used.add(guardFormula(label))
+    return label
   })
 }
 
