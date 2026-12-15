@@ -54,7 +54,7 @@ test("'Food & Drink in March paid by Alex' narrows the list and the breakdown, n
   ).toContainText(
     'Food & Drink · Mar 1, 2024 – Mar 31, 2024 · paid by Alex Chen',
   )
-  const breakdown = page.getByRole('list', { name: /Spending by category/ })
+  const breakdown = page.getByRole('list', { name: /Category totals/ })
   await expect(breakdown.getByRole('listitem')).toHaveCount(1)
   await expect(breakdown).toContainText('Food & Drink')
   await expect(breakdown).toContainText('100%')
@@ -143,6 +143,17 @@ test('keyboard: focus stays on Apply, an inverted range focuses From, a removed 
   await expect(form.getByLabel('From')).toHaveAccessibleDescription(
     /start date is after the end date/,
   )
+
+  // Emptying every field and applying keeps the form open around Apply.
+  await form.getByLabel('Category').selectOption('')
+  await form.getByLabel('From').fill('')
+  await form.getByLabel('To').fill('')
+  await apply.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`${path}$`))
+  await expect(activityRows(page)).toHaveCount(15)
+  await expect(apply).toBeVisible()
+  await expect(apply).toBeFocused()
 
   // Removing a chip keeps the other filters and unrelated params.
   await page.goto(`${path}?add=expense&category=Food+%26+Drink&from=2024-03-20`)

@@ -26,7 +26,7 @@ export function SpendingBreakdown({
   return (
     <section aria-labelledby="breakdown" className="space-y-3">
       <h2 id="breakdown" className="text-xl font-semibold">
-        By category
+        Category totals
       </h2>
       {rows.length === 0 ? (
         <p className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-text-secondary">
@@ -35,7 +35,7 @@ export function SpendingBreakdown({
       ) : (
         <div className="rounded-xl border border-border bg-surface">
           <ul
-            aria-label={`Spending by category, in ${group.currency}`}
+            aria-label={`Category totals, in ${group.currency}`}
             className="divide-y divide-border-subtle"
           >
             {rows.map((row) => (

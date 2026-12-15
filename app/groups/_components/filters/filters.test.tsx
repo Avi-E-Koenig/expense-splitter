@@ -182,6 +182,23 @@ describe('FilterPanel: chips, result and focus', () => {
     expect(screen.getByLabelText('Category')).toHaveValue('Food & Drink')
   })
 
+  it('stays open, with focus on Apply, after Apply clears every filter', async () => {
+    const user = userEvent.setup()
+    const food = { ...DEFAULT_FILTERS, category: 'Gear' }
+    const { rerender, container } = form({
+      filters: food,
+      clearHref: '/groups/g1',
+    })
+    const details = container.querySelector('details')!
+    expect(details).toHaveAttribute('open')
+    await user.selectOptions(screen.getByLabelText('Category'), '')
+    const apply = screen.getByRole('button', { name: 'Apply filters' })
+    await user.click(apply)
+    rerender(<FilterPanel {...panel()} />)
+    expect(details).toHaveAttribute('open')
+    expect(apply).toHaveFocus()
+  })
+
   it('focuses From after submitting an inverted range', async () => {
     const user = userEvent.setup()
     const { rerender } = form()
@@ -242,7 +259,7 @@ describe('SpendingBreakdown', () => {
       />,
     )
     const list = screen.getByRole('list', {
-      name: 'Spending by category, in USD',
+      name: 'Category totals, in USD',
     })
     expect(
       within(list)

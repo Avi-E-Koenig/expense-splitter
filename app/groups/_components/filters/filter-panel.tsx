@@ -80,9 +80,15 @@ export function FilterPanel({
   const urlKey = `${filtersToSearch(filters)}|${rangeError}`
   const [syncedKey, setSyncedKey] = useState(urlKey)
   const [fields, setFields] = useState(() => fieldsOf(filters))
+  // The disclosure opens with a filter and never closes by itself: an
+  // Apply that clears every filter would otherwise fold it around the
+  // focused button. Only the summary (the user) closes it.
+  const active = clearHref !== null || rangeError
+  const [open, setOpen] = useState(active)
   if (syncedKey !== urlKey) {
     setSyncedKey(urlKey)
     setFields(fieldsOf(filters))
+    if (active) setOpen(true)
   }
 
   const [announced, setAnnounced] = useState('')
@@ -128,12 +134,11 @@ export function FilterPanel({
     ? { 'aria-invalid': true as const, 'aria-describedby': RANGE_ERROR_ID }
     : {}
 
-  const filtering = clearHref !== null
-
   return (
     <div className="space-y-2">
       <details
-        open={filtering || rangeError}
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
         className="rounded-xl border border-border bg-surface px-4 py-3"
       >
         <summary className="min-h-11 cursor-pointer content-center font-semibold">
