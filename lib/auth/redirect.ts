@@ -3,6 +3,14 @@
  * Pure functions, shared by the proxy, the auth callback and the forms.
  */
 
+import { vercelEnvOf } from '@/lib/deploy-env'
+
+/**
+ * Production's only origin. The *.vercel.app domains 301 to it (#3), and
+ * it is the one URL on Supabase's redirect allow-list (#4).
+ */
+export const PRODUCTION_ORIGIN = 'https://split.avi-koenig.dev'
+
 // A dummy origin: a value that resolves to any other origin is rejected.
 const BASE = 'https://next.invalid'
 const MAX_LENGTH = 2048
@@ -50,9 +58,25 @@ export function isProtected(
   return prefixes.some((p) => path === p || path.startsWith(`${p}/`))
 }
 
-/** /sign-in on the same origin, with the requested path as `next`. */
-export function signInUrl(requested: URL) {
-  const url = new URL('/sign-in', requested.origin)
+/**
+ * Origin for redirects we build. Production uses the fixed canonical
+ * origin instead of trusting the request's Host. Elsewhere (previews,
+ * local) the request's origin: on Vercel that is the deployment's own
+ * domain, which Vercel's edge sets from the routed host, not from a
+ * client-supplied X-Forwarded-Host.
+ */
+export function siteOrigin(
+  requested: URL,
+  env: Record<string, string | undefined>,
+) {
+  return vercelEnvOf(env) === 'production'
+    ? PRODUCTION_ORIGIN
+    : requested.origin
+}
+
+/** /sign-in on `origin`, with the requested path as `next`. */
+export function signInUrl(requested: URL, origin = requested.origin) {
+  const url = new URL('/sign-in', origin)
   url.searchParams.set('next', requested.pathname + requested.search)
   return url
 }

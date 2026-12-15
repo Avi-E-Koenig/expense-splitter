@@ -1,5 +1,11 @@
 import fc from 'fast-check'
-import { isProtected, safeNext, signInUrl } from './redirect'
+import {
+  PRODUCTION_ORIGIN,
+  isProtected,
+  safeNext,
+  signInUrl,
+  siteOrigin,
+} from './redirect'
 
 describe('safeNext', () => {
   it.each([
@@ -119,5 +125,28 @@ describe('signInUrl', () => {
     const url = signInUrl(new URL('https://split.example/groups#frag'))
     expect([...url.searchParams.keys()]).toEqual(['next'])
     expect(url.hash).toBe('')
+  })
+})
+
+describe('siteOrigin', () => {
+  const requested = new URL('https://attacker-host.example/groups')
+
+  it('uses the canonical origin in production, whatever the Host', () => {
+    expect(siteOrigin(requested, { VERCEL_ENV: 'production' })).toBe(
+      PRODUCTION_ORIGIN,
+    )
+  })
+
+  it("uses the request's origin in previews and locally", () => {
+    expect(siteOrigin(requested, { VERCEL_ENV: 'preview' })).toBe(
+      requested.origin,
+    )
+    expect(siteOrigin(requested, {})).toBe(requested.origin)
+  })
+
+  it('builds the sign-in URL on that origin', () => {
+    const url = signInUrl(requested, PRODUCTION_ORIGIN)
+    expect(url.origin).toBe(PRODUCTION_ORIGIN)
+    expect(url.searchParams.get('next')).toBe('/groups')
   })
 })

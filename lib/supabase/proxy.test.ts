@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type SetAll = (
   cookies: { name: string; value: string; options: object }[],
@@ -38,6 +38,8 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v)
 })
 
+afterEach(() => vi.unstubAllEnvs())
+
 describe('updateSession', () => {
   it('skips Supabase for a visitor with no session cookie', async () => {
     const res = await updateSession(request('/'), PROTECTED)
@@ -70,9 +72,19 @@ describe('updateSession', () => {
     expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 
+  it('redirects to the canonical origin in production', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const res = await updateSession(request('/groups/a'), PROTECTED)
+    expect(new URL(res.headers.get('location')!).origin).toBe(
+      'https://split.avi-koenig.dev',
+    )
+  })
+
   it('redirects when the cookie holds no valid session, keeping cleared cookies', async () => {
     getClaims.mockImplementation(async () => {
-      setAll!([{ name: 'sb-x-auth-token', value: '', options: {} }], {})
+      setAll!([{ name: 'sb-x-auth-token', value: '', options: {} }], {
+        Expires: '0',
+      })
       return { data: null, error: new Error('invalid') }
     })
     const res = await updateSession(
@@ -81,6 +93,9 @@ describe('updateSession', () => {
     )
     expect(res.status).toBe(307)
     expect(res.cookies.get('sb-x-auth-token')?.value).toBe('')
+    // The redirect keeps @supabase/ssr's headers and is never cacheable.
+    expect(res.headers.get('expires')).toBe('0')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 
   it('does not redirect a public route when the session is invalid', async () => {
