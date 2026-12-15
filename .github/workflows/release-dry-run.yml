@@ -1,0 +1,83 @@
+# Credential-free rehearsal of release.yml's order (#3): same job ids and
+# `needs` (checked by scripts/check-release-order.mjs), but every database
+# is the local Supabase stack and nothing deploys. No secrets, no GitHub
+# environments, no hosted projects.
+# To prove that a failing migration stops the release, run it by hand with
+# fail_at = migrate-staging (or migrate-production): that migration really
+# fails on the local database, the run goes red, and every later job shows
+# "skipped".
+name: Release dry run
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release*.yml
+      - scripts/**
+      - supabase/**
+  workflow_dispatch:
+    inputs:
+      fail_at:
+        description: Job whose migration fails
+        type: choice
+        options: [none, migrate-staging, migrate-production]
+        default: none
+
+permissions:
+  contents: read
+
+env:
+  FAIL_AT: ${{ inputs.fail_at || 'none' }}
+
+jobs:
+  tests:
+    name: Release order is intact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/check-release-order.mjs
+
+  migrate-staging:
+    name: Migrate "staging" (local)
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: scripts/dry-run-migrate.sh migrate-staging
+
+  smoke-staging:
+    name: Smoke (no-op)
+    needs: migrate-staging
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "smoke would run here"
+
+  migrate-production:
+    name: Migrate "production" (local)
+    needs: smoke-staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: scripts/dry-run-migrate.sh migrate-production
+
+  deploy-production:
+    name: Deploy (no-op)
+    needs: migrate-production
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "deploy would run here"
