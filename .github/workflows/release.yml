@@ -26,7 +26,6 @@ permissions:
 
 env:
   CANONICAL_URL: https://split.avi-koenig.dev
-  VERCEL_CLI: vercel@69.2.0
 
 jobs:
   tests:
@@ -35,6 +34,7 @@ jobs:
   migrate-staging:
     name: Migrate staging
     needs: tests
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: staging
     steps:
@@ -47,6 +47,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Each freshness check sits right before the step it guards.
+      - name: This commit is still main's head
+        run: scripts/check-fresh.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: scripts/db-push.sh staging
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -56,10 +61,15 @@ jobs:
   smoke-staging:
     name: Smoke the candidate against staging
     needs: migrate-staging
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: staging
     env:
-      # Public values only: the same pair a Vercel preview gets.
+      # Public values only: the same pair a Vercel preview gets. Built and
+      # started as a preview, so the build guard and health run the
+      # preview checks on them (staging project, publishable key, no
+      # credential).
+      VERCEL_ENV: preview
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
     steps:
@@ -71,15 +81,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - run: npm ci
+      # The build guard validates the staging URL and key before anything
+      # sends them anywhere.
+      - run: npm run build
       - name: Staging API answers, with sign-up and guests off
         run: scripts/check-staging-auth.sh
-      - run: npm ci
-      - run: npm run build
       - name: Start the candidate and smoke it
         run: |
           npx next start -p 3100 &
-          for _ in $(seq 30); do curl -sf -o /dev/null localhost:3100/api/health && break; sleep 2; done
-          scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" local
+          # Wait until the server answers at all; smoke.sh judges the answer.
+          for _ in $(seq 30); do curl -s -o /dev/null localhost:3100/api/health && break; sleep 2; done
+          scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" preview
 
   migrate-production:
     name: Migrate production
@@ -92,15 +105,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: This commit is still main's head
-        run: scripts/check-fresh.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: This commit is still main's head
+        run: scripts/check-fresh.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: scripts/db-push.sh production
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -118,24 +131,44 @@ jobs:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
     steps:
-      # A fresh checkout with no npm install: the CLI uploads the working
-      # tree, and Vercel builds it with the Production environment's vars.
+      # A fresh checkout with no npm install in it: the CLI uploads the
+      # working tree, and Vercel builds it with the Production env's vars.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # The pinned CLI from its own lockfile, installed outside the checkout
+      # (so it is never uploaded) and before any step holds VERCEL_TOKEN.
+      - name: Install the Vercel CLI
+        run: |
+          mkdir "$RUNNER_TEMP/vercel-cli"
+          cp tools/vercel-cli/package.json tools/vercel-cli/package-lock.json "$RUNNER_TEMP/vercel-cli/"
+          npm ci --prefix "$RUNNER_TEMP/vercel-cli" --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/vercel-cli/node_modules/.bin" >> "$GITHUB_PATH"
       # An older run (a re-run, or one that waited) must never deploy over
       # a newer release.
       - name: This commit is still main's head
         run: scripts/check-fresh.sh
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
+      # The upload must be exactly this commit: verify-prod-deploy.sh
+      # rejects a deployment marked as built from a dirty tree.
+      - name: The checkout is unmodified
+        run: test -z "$(git status --porcelain)"
       - name: Deploy
-        run: npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN"
+        id: deploy
+        run: |
+          url="$(vercel deploy --prod --yes --token "$VERCEL_TOKEN")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - name: The canonical domain serves this deployment of this commit
+        run: scripts/verify-prod-deploy.sh "$DEPLOYMENT_URL"
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Smoke production
         run: scripts/smoke.sh "$CANONICAL_URL" production

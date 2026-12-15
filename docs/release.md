@@ -10,13 +10,13 @@ tests → migrate staging → smoke the candidate against staging → migrate pr
 
 - **tests:** the same checks as every pull request (`ci.yml`), including applying all migrations to a fresh local database.
 - **migrate staging / production:** `scripts/db-push.sh <target>` runs `supabase db push` through the Supabase pooler (session mode, TLS verified against `supabase/prod-ca-2021.crt`). It refuses to run unless the GitHub environment's project ref matches the one committed in `supabase/targets.json` for that target.
-- **smoke the candidate:** builds this exact commit with staging's public values. One read of staging's auth settings proves the connection and checks that sign-up, anonymous sign-in and Google are off (`scripts/check-staging-auth.sh`). It then starts the build and checks `/api/health` (`scripts/smoke.sh`).
-- **deploy:** `vercel deploy --prod` from a clean checkout of the same commit. Vercel builds it with the Production variables.
-- **smoke production:** home page and `/api/health` answer. Production's health reports availability only.
+- **smoke the candidate:** builds and starts this exact commit as a preview (`VERCEL_ENV=preview`) with staging's public values, so the build guard checks them before anything uses them. One read of staging's auth settings, after the script has checked the URL is staging's and the key is publishable, proves the connection and checks that sign-up, anonymous sign-in and Google are off (`scripts/check-staging-auth.sh`). `/api/health` must then answer 200 with `vercelEnv: preview`, staging's ref and no credential (`scripts/smoke.sh`).
+- **deploy:** `vercel deploy --prod` from an unmodified checkout of the same commit. Vercel builds it with the Production variables. The CLI comes from `tools/vercel-cli/package-lock.json`, installed outside the checkout (never uploaded) with install scripts off, in a step before any step holds `VERCEL_TOKEN`.
+- **verify and smoke production:** `scripts/verify-prod-deploy.sh` checks through the Vercel API that the new deployment is this project's, production, ready and built from this commit, and that the canonical domain's alias points at it. Then the home page must answer and `/api/health` must answer 200 (its config checks pass). Production's health reports only `ok`. There is no separate liveness route: nothing on Vercel probes one. The release only waits for the server to answer at all, and `scripts/smoke.sh` judges the health response.
 
 A failed job stops every job after it. A staging failure means production is never migrated, and a production migration failure means nothing is deployed. `scripts/check-release-order.mjs` keeps that chain intact (it runs in CI). `release-dry-run.yml` rehearses it with no credentials: run it from the Actions tab with `fail_at = migrate-staging` and that migration really fails on a local database, and every later job shows "skipped".
 
-Releases run one at a time in push order (`concurrency.queue: max`). Before migrating or deploying production, `scripts/check-fresh.sh` refuses unless the commit is still the head of `main`: an older run, such as a re-run, can never deploy over a newer release.
+Releases run one at a time (`concurrency.queue: max`): a new run waits instead of cancelling the pending ones. The queue is ordered by when each run entered it, which is not guaranteed to match push order, and GitHub caps it at 100 waiting runs. Ordering is therefore not what keeps production safe. Right before each migration and before the deploy, `scripts/check-fresh.sh` refuses unless the commit is still the head of `main`, so an older run, a re-run or one that queued out of order stops instead of migrating or deploying over a newer release; that newer commit's own run does the work.
 
 ## Environments and credentials
 
@@ -29,7 +29,11 @@ Secrets are set with `scripts/setup-deploy-secrets.sh`, which reads the maintain
 
 ## Previews
 
-Every pull request gets a Vercel preview, behind Vercel Authentication. Previews use the staging Supabase project with its URL and publishable key only: no secret key, database password or other credential. `next.config.ts` enforces it at build time: a preview build that points at production, at no project, or holds any credential fails (`lib/deploy-env.ts`). On a preview, `/api/health` reports its Supabase ref and whether a credential is present, for a manual check while signed in to Vercel.
+Every pull request gets a Vercel preview, behind Vercel Authentication. Previews use the staging Supabase project with its URL and publishable key only: no secret key, database password or other credential.
+
+**The boundary is configuration, not code.** Vercel's Preview environment holds only those two public values, and the credentials that reach production (database passwords, `VERCEL_TOKEN`) live in GitHub environments that accept `main` only. `next.config.ts` adds a build guard on top, as defense in depth: a hosted build on an unknown Vercel environment, a preview that points at production or at no project, a preview that holds a credential, or any build with a credential-like value in a `NEXT_PUBLIC_*` variable fails (`lib/deploy-env.ts`). It catches configuration mistakes; it cannot stop code that is already malicious, which could read variables at runtime. `/api/health` re-runs the same checks per request and answers 503 if they fail. On a preview it also reports its Supabase ref and whether a credential is present, for a manual check while signed in to Vercel.
+
+**Vercel OIDC is off.** Vercel can issue every deployment a short-lived OIDC identity token, `VERCEL_OIDC_TOKEN`, which Vercel's own services accept (AI Gateway, private Blob stores, trusted-source protection bypass). The app uses none of them, so the project's OIDC token setting was turned off (2026-12-15, least privilege; reversible in the project's security settings). Vercel marks that API flag as deprecated, so a deployment may still receive the token: the build guard deliberately doesn't count it, and nothing here relies on its absence. If OIDC is ever needed, turn it back on and scope any trust to the production environment.
 
 There is no automated post-deploy probe of previews. Reaching a protected preview from CI needs a Vercel "Protection Bypass for Automation" key, and Vercel always exposes one of those keys to every deployment as `VERCEL_AUTOMATION_BYPASS_SECRET`. That would put a credential into the previews. The build guard rejects that variable too, so adding a bypass key makes preview builds fail closed.
 
@@ -45,9 +49,15 @@ The live app, and previews, can run for a while against a newer schema: migratio
 
 ## Recovery
 
-**Staging migration or smoke failed.** Nothing reached production. Fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
+**Staging migration or smoke failed.** Nothing reached production. A failed staging migration can be partly applied, as described for production below: check staging's history and schema the same way, then fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
 
-**Production migration failed.** Nothing was deployed, and the live app keeps running on the previous schema (each migration runs in a transaction; check `supabase migration list` for what applied). Fix forward with a new migration in a new PR. Never hand-edit the production schema outside a migration.
+**Production migration failed.** Nothing was deployed. Don't assume the whole batch rolled back: `db push` applies pending migrations one file at a time, so files before the failing one stay applied and recorded, and a statement that can't run in a transaction (such as `create index concurrently`) can leave the failing file half-applied. Before changing anything:
+
+1. List what the history records: `supabase migration list` against production (the same pooler connection `scripts/db-push.sh` uses).
+2. Check the schema itself for the failing file's objects (tables, columns, indexes, policies) to see whether any of it landed.
+3. Fix forward with a new migration in a new PR that works from that actual state (for example `if not exists`). Never hand-edit the production schema outside a migration, and never delete history rows to "retry".
+
+The live app keeps running on whatever applied, which is safe as long as migrations stay backward-compatible.
 
 **Migration succeeded, deploy failed.** The database is ahead of the live code, which is safe because migrations are backward-compatible. Re-run the failed `deploy-production` job: the migration step is idempotent, since `db push` applies only what's missing. If `main` has moved on, `check-fresh.sh` refuses the old run on purpose, and the newer release deploys instead.
 

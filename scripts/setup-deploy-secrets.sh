@@ -13,7 +13,9 @@
 #               Vercel Production: NEXT_PUBLIC_SUPABASE_URL,
 #               NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
 #               NEXT_PUBLIC_TURNSTILE_SITE_KEY
-# Run from the repo root of a checkout linked to the Vercel project.
+# Run from the repo root of a checkout linked to the Vercel project. Every
+# input is validated before anything is written to either provider; run
+# without CONFIRM for a preflight that changes nothing.
 # Confirmation: type the target at the prompt, or (when there is no
 # terminal, e.g. Claude Code's `!`) pass CONFIRM=<target>.
 set -euo pipefail
@@ -22,6 +24,10 @@ set +x # never trace: the commands below handle secret values
 env_file="${1:?usage: setup-deploy-secrets.sh <env-file> <staging|production>}"
 target="${2:?usage: setup-deploy-secrets.sh <env-file> <staging|production>}"
 repo="Avi-E-Koenig/expense-splitter"
+# The Vercel project and team this script may write to. Constants, not read
+# from .vercel/project.json: the link must match them, or nothing is written.
+expected_org_id="team_jLU51oQrkWIYupaKYnQ9Td58"
+expected_project_id="prj_AhwHFElwQx3AH2KKF99OHKw8dj39"
 vercel=(npx --yes vercel@69.2.0)
 fail() { echo "setup: $*" >&2; exit 1; }
 
@@ -30,14 +36,34 @@ fail() { echo "setup: $*" >&2; exit 1; }
 [[ "$(stat -c %a "$env_file")" == 600 ]] || fail "$env_file must be chmod 600"
 [[ -f .vercel/project.json ]] || fail "run from a checkout linked to the Vercel project (.vercel/project.json)"
 gh auth status >/dev/null 2>&1 || fail "gh is not logged in"
+org_id="$(node -p "require('./.vercel/project.json').orgId")"
 project_id="$(node -p "require('./.vercel/project.json').projectId")"
+[[ "$org_id" == "$expected_org_id" && "$project_id" == "$expected_project_id" ]] ||
+  fail ".vercel/project.json is linked to $org_id/$project_id, expected $expected_org_id/$expected_project_id"
+supabase_ref="$(node -p "require('./supabase/targets.json').$target")"
 
-# Read one entry without printing it; fail if missing or empty.
+# Read one entry without printing it; fail if missing, repeated or empty.
 value() {
-  local line
-  line="$(grep -E "^$1=" "$env_file" | tail -n 1)" || fail "$1 missing from $env_file"
+  local count line
+  count="$(grep -cE "^$1=" "$env_file" || true)"
+  ((count == 1)) || fail "$1 appears $count times in $env_file, expected once"
+  line="$(grep -E "^$1=" "$env_file")"
   [[ -n "${line#*=}" ]] || fail "$1 is empty in $env_file"
   printf '%s' "${line#*=}"
+}
+
+# Preflight: every entry this target needs, checked before any write.
+# Messages name entries, never values.
+check_present() { value "$1" >/dev/null; }
+check_supabase_url() { # <entry>: exactly this target's API origin
+  [[ "$(value "$1")" == "https://${supabase_ref}.supabase.co" ]] ||
+    fail "$1 is not the $target Supabase URL (https://${supabase_ref}.supabase.co)"
+}
+check_publishable_key() {
+  [[ "$(value "$1")" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]] || fail "$1 is not a Supabase publishable key"
+}
+check_turnstile_site_key() { # live site keys start 0x4; the test keys don't belong here
+  [[ "$(value "$1")" =~ ^0x4[A-Za-z0-9_-]+$ ]] || fail "$1 is not a Turnstile site key"
 }
 
 gh_secret() { # <name> <env-file entry> [github environment]
@@ -74,7 +100,23 @@ case "$target" in
     ;;
 esac
 
-echo "Target: $target  (repo $repo, Vercel project $project_id)"
+case "$target" in
+  staging)
+    check_present STAGING_SUPABASE_DB_PASSWORD
+    check_supabase_url STAGING_NEXT_PUBLIC_SUPABASE_URL
+    check_publishable_key STAGING_NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+    ;;
+  production)
+    check_present SUPABASE_DB_PASSWORD
+    check_present VERCEL_TOKEN
+    check_supabase_url NEXT_PUBLIC_SUPABASE_URL
+    check_publishable_key NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+    check_turnstile_site_key NEXT_PUBLIC_TURNSTILE_SITE_KEY
+    ;;
+esac
+echo "Preflight OK: every entry for $target is present, single and valid."
+
+echo "Target: $target  (repo $repo, Vercel project $project_id, Supabase $supabase_ref)"
 printf '  - %s\n' "${plan[@]}"
 answer="${CONFIRM:-}"
 if [[ -z "$answer" && -t 0 ]]; then read -r -p "Type '$target' to continue: " answer; fi

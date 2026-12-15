@@ -13,8 +13,10 @@ const {
   credentialNames,
   deployEnvProblems,
   health,
+  publicCredentialNames,
   supabasePublicConfig,
   supabaseRefOf,
+  vercelEnvOf,
 } = await import('./deploy-env')
 
 const PROD_URL = 'https://prodprodprodprodprod.supabase.co'
@@ -37,6 +39,25 @@ describe('supabaseRefOf', () => {
     expect(
       supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: 'https://example.com' }),
     ).toBeNull()
+  })
+
+  it.each([
+    'http://prodprodprodprodprod.supabase.co',
+    'https://user:pw@prodprodprodprodprod.supabase.co',
+    'https://prodprodprodprodprod.supabase.co:8443',
+    'https://prodprodprodprodprod.supabase.co/rest/v1',
+    'https://prodprodprodprodprod.supabase.co/?x=1',
+    'https://prodprodprodprodprod.supabase.co/#x',
+    'https://prodprodprodprodprod.supabase.co?',
+    'ftp://127.0.0.1',
+  ])('rejects %s: a hosted URL is a bare https origin', (url) => {
+    expect(supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: url })).toBeNull()
+  })
+
+  it('accepts a trailing slash', () => {
+    expect(supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: `${PROD_URL}/` })).toBe(
+      'prodprodprodprodprod',
+    )
   })
 })
 
@@ -67,9 +88,87 @@ describe('credentialNames', () => {
   })
 })
 
+describe('vercelEnvOf', () => {
+  it('is local only when nothing says Vercel', () => {
+    expect(vercelEnvOf({})).toBe('local')
+    expect(vercelEnvOf({ VERCEL_ENV: 'preview' })).toBe('preview')
+  })
+
+  it.each([
+    { VERCEL: '1' },
+    { VERCEL: '1', VERCEL_ENV: 'staging' },
+    { VERCEL_ENV: 'Production' },
+  ])('is unknown, never local, for %o', (env) => {
+    expect(vercelEnvOf(env)).toBe('unknown')
+  })
+})
+
+describe('publicCredentialNames', () => {
+  // Fake values shaped like real credentials; none is a real key.
+  const FAKE_SECRET = 'sb_secret_fake0000000000000000000'
+  const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.fake'
+
+  it.each([
+    [
+      'a Supabase secret key',
+      { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET },
+    ],
+    ['a JWT', { NEXT_PUBLIC_ANYTHING: FAKE_JWT }],
+    ['a padded secret', { NEXT_PUBLIC_ANYTHING: ` ${FAKE_SECRET}` }],
+    ['a secret-like name', { NEXT_PUBLIC_SUPABASE_SECRET_KEY: 'x' }],
+  ])('names a NEXT_PUBLIC_* holding %s', (_, env) => {
+    expect(publicCredentialNames(env)).toEqual(Object.keys(env))
+  })
+
+  it('leaves the real public keys alone', () => {
+    expect(
+      publicCredentialNames({
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: '0x4AAAAAAAfakefakefake',
+        SUPABASE_SECRET_KEY: FAKE_SECRET,
+      }),
+    ).toEqual([])
+  })
+
+  it('fails every build that inlines one, local included, never echoing it', () => {
+    for (const VERCEL_ENV of ['production', 'preview', undefined]) {
+      const problems = deployEnvProblems({
+        VERCEL_ENV,
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET,
+      })
+      expect(problems[0]).toBe(
+        'Credentials in public variables: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+      )
+      expect(problems.join('\n')).not.toContain(FAKE_SECRET)
+    }
+  })
+
+  it('makes supabasePublicConfig throw without the value', () => {
+    let message = ''
+    try {
+      supabasePublicConfig({
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET,
+      })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY/)
+    expect(message).not.toContain(FAKE_SECRET)
+  })
+})
+
 describe('canUsePrivileged', () => {
-  it('allows Vercel production and a local stack', () => {
-    expect(canUsePrivileged({ VERCEL_ENV: 'production' })).toBe(true)
+  it('allows Vercel production with its own project, and a local stack', () => {
+    expect(
+      canUsePrivileged({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toBe(true)
     expect(
       canUsePrivileged({ NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }),
     ).toBe(true)
@@ -87,6 +186,26 @@ describe('canUsePrivileged', () => {
     )
     expect(canUsePrivileged({})).toBe(false)
   })
+
+  it('refuses production until its project config validates', () => {
+    expect(canUsePrivileged({ VERCEL_ENV: 'production' })).toBe(false)
+    expect(
+      canUsePrivileged({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toBe(false)
+  })
+
+  it('refuses an unknown Vercel environment, even with a local stack', () => {
+    expect(
+      canUsePrivileged({
+        VERCEL: '1',
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+      }),
+    ).toBe(false)
+  })
 })
 
 describe('supabasePublicConfig', () => {
@@ -98,6 +217,18 @@ describe('supabasePublicConfig', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       }),
     ).toEqual({ url: STAGING_URL, key: KEY })
+  })
+
+  it('requires a publishable key', () => {
+    for (const key of ['', 'anon', 'sb_publishable_']) {
+      expect(() =>
+        supabasePublicConfig({
+          VERCEL_ENV: 'preview',
+          NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key,
+        }),
+      ).toThrow(/not a publishable key/)
+    }
   })
 
   it('throws instead of falling back when values are missing', () => {
@@ -172,31 +303,85 @@ describe('deployEnvProblems', () => {
   it('does not apply outside Vercel', () => {
     expect(deployEnvProblems({})).toEqual([])
   })
+
+  it('fails on Vercel when VERCEL_ENV is missing or unknown', () => {
+    expect(deployEnvProblems({ VERCEL: '1' })).toEqual([
+      'Unknown Vercel environment',
+    ])
+    expect(deployEnvProblems({ VERCEL: '1', VERCEL_ENV: 'qa' })).toEqual([
+      'Unknown Vercel environment',
+    ])
+  })
 })
 
 describe('health', () => {
-  it('reports availability only in production', () => {
+  it('reports only ok in production', () => {
     expect(
       health({
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
-    ).toEqual({ ok: true })
+    ).toEqual({ status: 200, body: { ok: true } })
   })
 
-  it('adds diagnostics elsewhere, never a value', () => {
+  it('is 503 in production with an invalid config, still minimal', () => {
+    expect(
+      health({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      }),
+    ).toEqual({ status: 503, body: { ok: false } })
+  })
+
+  it('adds diagnostics in a valid preview', () => {
+    expect(
+      health({
+        VERCEL_ENV: 'preview',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toEqual({
+      status: 200,
+      body: {
+        ok: true,
+        vercelEnv: 'preview',
+        supabaseRef: 'stagstagstagstagstag',
+        privileged: false,
+      },
+    })
+  })
+
+  it('is 503 for a preview holding a credential, never showing it', () => {
     const result = health({
       VERCEL_ENV: 'preview',
       NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       CRON_SECRET: 'value-that-must-not-leak',
     })
     expect(result).toEqual({
-      ok: true,
-      vercelEnv: 'preview',
-      supabaseRef: 'stagstagstagstagstag',
-      privileged: true,
+      status: 503,
+      body: {
+        ok: false,
+        vercelEnv: 'preview',
+        supabaseRef: 'stagstagstagstagstag',
+        privileged: true,
+      },
     })
     expect(JSON.stringify(result)).not.toContain('value-that-must-not-leak')
+  })
+
+  it('is 503 on Vercel with an unknown environment', () => {
+    expect(health({ VERCEL: '1' }).status).toBe(503)
+  })
+
+  it('is 200 for local development with local credentials', () => {
+    expect(
+      health({
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+        SUPABASE_SECRET_KEY: 'x',
+      }).status,
+    ).toBe(200)
   })
 })

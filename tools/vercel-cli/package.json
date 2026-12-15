@@ -1,0 +1,8 @@
+{
+  "name": "vercel-cli-tooling",
+  "private": true,
+  "description": "Pinned Vercel CLI for .github/workflows/release.yml. Installed outside the checkout from this lockfile, before VERCEL_TOKEN exists in any step.",
+  "dependencies": {
+    "vercel": "69.2.0"
+  }
+}

@@ -55,3 +55,6 @@ coverage/
 .env*
 !.env.example
 next-env.d.ts
+
+# Vercel CLI link (project and org ids)
+.vercel

@@ -25,6 +25,10 @@ const FORBIDDEN_OUTSIDE_PRODUCTION = new Set([
 const CREDENTIAL_NAME =
   /SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|ACCESS_TOKEN|DATABASE_URL|POSTGRES_/
 
+/** Values that must never ship in a NEXT_PUBLIC_* (browser) variable. */
+const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
+const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
+
 const HOSTED_SUPABASE_HOST = /^([a-z0-9]{20})\.supabase\.co$/
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 
@@ -33,24 +37,51 @@ export const SUPABASE_REFS = {
   staging: targets.staging,
 } as const
 
-export type VercelEnv = 'production' | 'preview' | 'development' | 'local'
+export type VercelEnv =
+  'production' | 'preview' | 'development' | 'local' | 'unknown'
 
+/**
+ * 'local' only when neither VERCEL nor VERCEL_ENV is set. On Vercel (or
+ * with an unrecognised VERCEL_ENV) anything but a known value is
+ * 'unknown', which every check treats as a failure, never as local.
+ */
 export function vercelEnvOf(env: Env): VercelEnv {
   const value = env.VERCEL_ENV
-  return value === 'production' ||
+  if (
+    value === 'production' ||
     value === 'preview' ||
     value === 'development'
-    ? value
-    : 'local'
+  ) {
+    return value
+  }
+  return !value && !env.VERCEL ? 'local' : 'unknown'
 }
 
-/** Hosted project ref, 'local' for a local stack, null if unset/unknown. */
+/**
+ * Hosted project ref, 'local' for a local stack, null if unset or not a
+ * bare origin. A hosted URL must be https with no credentials, port, path,
+ * query or fragment; a local one may use http and a port.
+ */
 export function supabaseRefOf(env: Env): string | null {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL
-  if (!url || !URL.canParse(url)) return null
-  const { hostname } = new URL(url)
-  if (LOCAL_HOSTS.has(hostname)) return 'local'
-  return HOSTED_SUPABASE_HOST.exec(hostname)?.[1] ?? null
+  const raw = env.NEXT_PUBLIC_SUPABASE_URL
+  if (!raw || !URL.canParse(raw)) return null
+  const url = new URL(raw)
+  const bareOrigin =
+    !url.username &&
+    !url.password &&
+    url.pathname === '/' &&
+    !url.search &&
+    !url.hash &&
+    !raw.includes('?') &&
+    !raw.includes('#')
+  if (!bareOrigin) return null
+  if (LOCAL_HOSTS.has(url.hostname)) {
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? 'local'
+      : null
+  }
+  if (url.protocol !== 'https:' || url.port) return null
+  return HOSTED_SUPABASE_HOST.exec(url.hostname)?.[1] ?? null
 }
 
 /** Names (never values) of set variables that look like credentials. */
@@ -66,12 +97,28 @@ export function credentialNames(env: Env): string[] {
 }
 
 /**
+ * Names (never values) of NEXT_PUBLIC_* variables that look like a
+ * credential: a secret-like name, a Supabase secret key or any JWT (the
+ * legacy anon and service_role keys are both JWTs; we use neither).
+ */
+export function publicCredentialNames(env: Env): string[] {
+  return Object.keys(env)
+    .filter((name) => name.startsWith('NEXT_PUBLIC_') && Boolean(env[name]))
+    .filter(
+      (name) =>
+        CREDENTIAL_NAME.test(name) || SECRET_VALUE.test(env[name]!.trim()),
+    )
+    .sort()
+}
+
+/**
  * Privileged code (secret key, cron, guest seeding) runs only in Vercel
- * production or against a local Supabase stack. Anything else fails closed.
+ * production whose Supabase config validates, or against a local Supabase
+ * stack. Anything else fails closed.
  */
 export function canUsePrivileged(env: Env): boolean {
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'production') return true
+  if (vercelEnv === 'production') return publicConfigProblems(env).length === 0
   return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
 }
 
@@ -80,7 +127,7 @@ export function canUsePrivileged(env: Env): boolean {
  * falling back: a preview without staging values must not reach production.
  */
 export function supabasePublicConfig(env: Env): { url: string; key: string } {
-  const problem = supabaseConfigProblem(env)
+  const [problem] = publicConfigProblems(env)
   if (problem) throw new Error(problem)
   return {
     url: env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -88,22 +135,37 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
   }
 }
 
+// Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
   const ref = supabaseRefOf(env)
-  if (!ref || !env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
-    return 'Supabase URL or publishable key missing or invalid'
+  if (!ref) return 'NEXT_PUBLIC_SUPABASE_URL missing or invalid'
+  if (!PUBLISHABLE_KEY.test(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '')) {
+    return 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key'
   }
   const vercelEnv = vercelEnvOf(env)
   if (vercelEnv === 'production' && ref !== SUPABASE_REFS.production) {
-    return `Production must use the production Supabase project, not ${ref}`
+    return 'Production must use the production Supabase project'
   }
   if (vercelEnv !== 'production' && ref === SUPABASE_REFS.production) {
     return `A ${vercelEnv} deployment must not use the production Supabase project`
   }
   if (vercelEnv === 'preview' && ref !== SUPABASE_REFS.staging) {
-    return `Previews must use the staging Supabase project, not ${ref}`
+    return 'Previews must use the staging Supabase project'
   }
   return null
+}
+
+function publicLeakProblems(env: Env): string[] {
+  const leaked = publicCredentialNames(env)
+  return leaked.length
+    ? [`Credentials in public variables: ${leaked.join(', ')}`]
+    : []
+}
+
+/** Everything wrong with the public Supabase config, leaks first. */
+function publicConfigProblems(env: Env): string[] {
+  const problem = supabaseConfigProblem(env)
+  return [...publicLeakProblems(env), ...(problem ? [problem] : [])]
 }
 
 /**
@@ -111,11 +173,13 @@ function supabaseConfigProblem(env: Env): string | null {
  * or a credential where none belongs fails instead of deploying.
  */
 export function deployEnvProblems(env: Env): string[] {
+  // Anything in NEXT_PUBLIC_* is inlined into the browser bundle, so a
+  // credential there fails every build, local ones included.
+  const leak = publicLeakProblems(env)
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv !== 'production' && vercelEnv !== 'preview') return []
-  const problems: string[] = []
-  const configProblem = supabaseConfigProblem(env)
-  if (configProblem) problems.push(configProblem)
+  if (vercelEnv === 'unknown') return ['Unknown Vercel environment', ...leak]
+  if (vercelEnv !== 'production' && vercelEnv !== 'preview') return leak
+  const problems = publicConfigProblems(env)
   if (vercelEnv === 'preview') {
     const names = credentialNames(env)
     if (names.length) {
@@ -125,26 +189,33 @@ export function deployEnvProblems(env: Env): string[] {
   return problems
 }
 
-export type Health =
-  | { ok: true }
+export type HealthBody =
+  | { ok: boolean }
   | {
-      ok: true
+      ok: boolean
       vercelEnv: VercelEnv
       supabaseRef: string | null
       privileged: boolean
     }
 
 /**
- * /api/health body. Production reports availability only; other
- * environments add diagnostics for the smoke tests. Never a value.
+ * /api/health: 200 when this deployment's config passes the same checks as
+ * the build guard, 503 otherwise, so a smoke test or monitor catches a
+ * deployment whose env changed after its build. Production reports only
+ * ok; other environments add diagnostics. Never a value.
  */
-export function health(env: Env): Health {
+export function health(env: Env): { status: 200 | 503; body: HealthBody } {
+  const ok = deployEnvProblems(env).length === 0
+  const status = ok ? 200 : 503
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'production') return { ok: true }
+  if (vercelEnv === 'production') return { status, body: { ok } }
   return {
-    ok: true,
-    vercelEnv,
-    supabaseRef: supabaseRefOf(env),
-    privileged: credentialNames(env).length > 0,
+    status,
+    body: {
+      ok,
+      vercelEnv,
+      supabaseRef: supabaseRefOf(env),
+      privileged: credentialNames(env).length > 0,
+    },
   }
 }
