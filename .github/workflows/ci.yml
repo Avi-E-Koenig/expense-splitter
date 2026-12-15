@@ -32,6 +32,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run format:check
+      # Workflow lint: a pinned release, checked against its published hash.
+      - name: actionlint
+        run: |
+          curl -sfLo /tmp/actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tgz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tgz -C /tmp actionlint
+          # concurrency.queue (release.yml) is newer than actionlint 1.7.12;
+          # GitHub documents it. Ignore that one message only.
+          /tmp/actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      - run: node scripts/check-release-order.mjs
       - run: npm run build
 
   e2e:
