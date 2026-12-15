@@ -120,6 +120,53 @@ describe('updatePassword', () => {
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['a network failure', { name: 'AuthRetryableFetchError', status: 0 }],
+    ['a server fault', { name: 'AuthApiError', status: 502 }],
+    [
+      'a rate limit',
+      { name: 'AuthApiError', status: 429, code: 'over_request_rate_limit' },
+    ],
+  ])(
+    'on the code step, %s checking the session keeps the step',
+    async (_, error) => {
+      auth.getUser.mockResolvedValueOnce({ data: { user: null }, error })
+      const state = await submit({ step: 'reauth', code: '123456' })
+      expect(state.reauth).toBe(true)
+      expect(state.ended).toBeUndefined()
+      expect(state.message).toBeTruthy()
+      expect(auth.updateUser).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['no session', { name: 'AuthSessionMissingError', status: 400 }],
+    [
+      'an expired session',
+      { name: 'AuthApiError', status: 403, code: 'session_expired' },
+    ],
+    [
+      'a revoked session',
+      { name: 'AuthApiError', status: 403, code: 'session_not_found' },
+    ],
+    ['a bad token', { name: 'AuthApiError', status: 401, code: 'bad_jwt' }],
+  ])('%s ends the form, code step or not', async (_, error) => {
+    auth.getUser.mockResolvedValueOnce({ data: { user: null }, error })
+    const state = await submit({ step: 'reauth', code: '123456' })
+    expect(state.ended).toBe(true)
+    expect(state.reauth).toBeUndefined()
+  })
+
+  it('another user answering (a replaced session) ends the form', async () => {
+    auth.getUser.mockResolvedValueOnce({
+      data: { user: { id: 'user-b' } },
+      error: null,
+    })
+    expect(await submit({ step: 'reauth', code: '123456' })).toMatchObject({
+      ended: true,
+    })
+  })
+
   it('refuses when Auth no longer knows the user', async () => {
     auth.getUser.mockResolvedValue({
       data: { user: null },

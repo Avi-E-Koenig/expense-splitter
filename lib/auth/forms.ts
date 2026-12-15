@@ -55,6 +55,27 @@ export function checkNewPassword(password: string): string | null {
 const isOutage = (e: AuthErrorLike) =>
   e.name === 'AuthRetryableFetchError' || (e.status ?? 0) >= 500
 
+/**
+ * The session itself is gone (missing, expired, revoked, a bad token), as
+ * opposed to Auth being unreachable, failing or rate-limiting: only then
+ * is there nothing to retry.
+ */
+export function isSessionGone(e: AuthErrorLike) {
+  return (
+    e.name === 'AuthSessionMissingError' ||
+    e.status === 401 ||
+    e.status === 403 ||
+    SESSION_GONE.has(e.code ?? '')
+  )
+}
+const SESSION_GONE = new Set([
+  'session_not_found',
+  'session_expired',
+  'refresh_token_not_found',
+  'bad_jwt',
+  'user_not_found',
+])
+
 /** Sign-up: "sent" for a new address and an existing one alike. */
 export function signUpOutcome(
   e: AuthErrorLike | null,
