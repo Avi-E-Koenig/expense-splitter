@@ -295,7 +295,13 @@ export function ExpenseForm() {
         aria-disabled={e.saving || undefined}
         className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-60 dark:text-bg-primary"
       >
-        {e.saving ? 'Saving…' : e.unconfirmed ? 'Try again' : 'Save expense'}
+        {e.saving
+          ? 'Saving…'
+          : e.unconfirmed
+            ? 'Try again'
+            : e.mode === 'edit'
+              ? 'Save changes'
+              : 'Save expense'}
       </button>
     </form>
   )

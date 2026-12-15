@@ -21,6 +21,7 @@ import type {
   SettlementItem,
 } from '@/lib/dashboard/rows'
 import { formatDay } from '@/lib/dashboard/present'
+import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
 import { Avatar, Money } from './money'
 
 // categories.icon holds a Lucide name; these are the predefined nine.
@@ -127,7 +128,11 @@ function ExpenseRow({
   const foreign = item.currency !== group.currency
   return (
     <details className="group/row">
-      <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden">
+      <summary
+        id={`row-expense-${item.id}`}
+        data-row-focus
+        className="flex cursor-pointer list-none items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden"
+      >
         <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
           <CategoryIcon name={item.category.icon} />
           <span className="sr-only">{item.category.name}</span>
@@ -195,6 +200,7 @@ function ExpenseRow({
           </p>
         )}
         {item.notes && <p className="text-text-secondary">{item.notes}</p>}
+        <ExpenseActions item={item} />
       </div>
     </details>
   )
@@ -232,12 +238,18 @@ function SettlementRow({
           </span>
         )}
       </span>
-      <Amounts
-        amount={item.amount}
-        currency={item.currency}
-        groupAmount={item.groupAmount}
-        group={group}
-      />
+      <span className="flex flex-col items-end gap-1">
+        <Amounts
+          amount={item.amount}
+          currency={item.currency}
+          groupAmount={item.groupAmount}
+          group={group}
+        />
+        <SettlementActions
+          item={item}
+          label={`${name(members, item.from)} paid ${name(members, item.to)}`}
+        />
+      </span>
     </div>
   )
 }
@@ -261,7 +273,7 @@ export function ActivityList({
   return (
     <section aria-labelledby="activity">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="activity" className="text-xl font-semibold">
+        <h2 id="activity" tabIndex={-1} className="text-xl font-semibold">
           Activity
         </h2>
         <p className="font-mono text-xs text-text-secondary">
@@ -275,7 +287,10 @@ export function ActivityList({
       ) : (
         <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface">
           {activity.map((item) => (
-            <li key={`${item.kind}-${item.id}`}>
+            <li
+              key={`${item.kind}-${item.id}`}
+              data-row={`${item.kind}:${item.id}`}
+            >
               {item.kind === 'expense' ? (
                 <ExpenseRow item={item} group={group} members={byId} />
               ) : (

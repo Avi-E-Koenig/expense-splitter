@@ -20,7 +20,6 @@ import { money } from '@/lib/dashboard/present'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
 import { isUuid } from '@/lib/uuid'
-import { ActivityList } from '../_components/activity-list'
 import {
   PendingExpenses,
   SaveNotice,
@@ -30,12 +29,12 @@ import {
   ExpenseSheet,
 } from '../_components/add-expense/expense-sheet'
 import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
-import { BalanceCard } from '../_components/balance-card'
 import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
-import { LedgerProblem } from '../_components/ledger-problem'
-import { MemberBalances } from '../_components/member-balances'
+import { EditSheet } from '../_components/edit/edit-sheet'
+import { LedgerEditProvider } from '../_components/edit/ledger-edit'
+import { LiveActivityList, LiveBalances } from '../_components/edit/live'
 import { SpendingBreakdown } from '../_components/spending-breakdown'
 
 const FALLBACK_TITLE = 'Group · Expense Splitter'
@@ -110,7 +109,6 @@ async function Dashboard({
   const emptyMessage = filtering ? 'Nothing matches these filters.' : undefined
   const memberNames = new Map(members.map((m) => [m.id, m.name]))
   const you = members.find((m) => m.isYou)
-  const yourBalance = you && balances?.get(you.id)
   const ctx = you && entryContext(dashboard, userId, you.id)
 
   // Source order is the reading order: your position first, then the
@@ -133,18 +131,8 @@ async function Dashboard({
       <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="space-y-6 lg:col-start-2 lg:row-start-1">
           {ctx && <ExpenseSheet />}
-          {balances && yourBalance ? (
-            <>
-              <BalanceCard group={group} balance={yourBalance} />
-              <MemberBalances
-                group={group}
-                members={members}
-                balances={balances}
-              />
-            </>
-          ) : (
-            <LedgerProblem />
-          )}
+          {ctx && <EditSheet />}
+          <LiveBalances group={group} members={members} balances={balances} />
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
           <section aria-labelledby="filters" className="space-y-2">
@@ -177,7 +165,7 @@ async function Dashboard({
             />
           </section>
           {ctx && <PendingExpenses />}
-          <ActivityList
+          <LiveActivityList
             group={group}
             members={members}
             activity={shown}
@@ -219,7 +207,13 @@ async function Dashboard({
         .map((item) => item.id)}
       ledgerRevision={dashboard.ledgerRevision}
     >
-      {page}
+      <LedgerEditProvider
+        activity={activity}
+        balances={balances}
+        ledgerRevision={dashboard.ledgerRevision}
+      >
+        {page}
+      </LedgerEditProvider>
     </GroupExpenseEntry>
   )
 }
