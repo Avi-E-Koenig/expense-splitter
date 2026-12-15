@@ -444,6 +444,37 @@ describe('configure-prod-auth.sh', () => {
       expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
     })
 
+    it('D-inspect: one GET, null/set/missing per field, no values', () => {
+      const current: Record<string, unknown> = {
+        ...settled,
+        ...applied,
+        mailer_subjects_recovery: null,
+      }
+      delete current.rate_limit_email_sent
+      const { status, out, calls } = run(
+        'D-inspect',
+        { [`GET ${API}`]: { status: 200, body: current } },
+        {},
+      )
+      expect(status).toBe(0)
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(out).toMatch(/null\s+mailer_subjects_recovery/)
+      expect(out).toMatch(/MISSING\s+rate_limit_email_sent/)
+      expect(out).toMatch(/set\s+password_min_length/)
+      expect(out).toContain('2 field(s) not set')
+      // Field names and states only: no template, subject or secret.
+      expect(out).not.toContain('Confirm your email address')
+      expect(out).not.toContain('token_hash')
+      expect(out).not.toContain(settled.security_captcha_secret)
+
+      const all = run(
+        'D-inspect',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...applied } } },
+        {},
+      )
+      expect(all.out).toContain('Every batch D field holds a value')
+    })
+
     it('after a failed final GET, points to the read-only D-verify', () => {
       const { status, out } = run('D', {
         [`GET ${API}`]: [

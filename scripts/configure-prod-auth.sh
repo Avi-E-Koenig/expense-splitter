@@ -25,6 +25,10 @@
 #   D-rollback  Restores all nine fields from BACKUP=<file>, which lowers
 #      password security again: needs ALLOW_SECURITY_DOWNGRADE=1 as well.
 #   Neither rollback checks D's preconditions.
+# D-inspect: read-only. One GET; for each field batch D changes prints only
+# whether production holds a value, null, or nothing (no values). Run it
+# before D: a null there is restored by writing null, not yet proven to
+# work (#17).
 # <batch>-verify (e.g. D-verify): read-only. One GET, compared with what
 # the batch would set; no confirmation, no write.
 # Default env file: ~/.config/expense-splitter/.env (chmod 600).
@@ -41,8 +45,8 @@ token_file="$HOME/.supabase/access-token"
 site="https://split.avi-koenig.dev"
 fail() { echo "configure-prod-auth: $*" >&2; exit 1; }
 
-[[ "$batch" =~ ^([ABCD]|D-rollback|D-rollback-templates)(-verify)?$ ]] ||
-  fail "unknown batch: $batch (A, B, C, D, D-rollback-templates or D-rollback; any of them with -verify)"
+[[ "$batch" =~ ^([ABCD]|D-rollback|D-rollback-templates)(-verify)?$|^D-inspect$ ]] ||
+  fail "unknown batch: $batch (A, B, C, D, D-rollback-templates or D-rollback; any of them with -verify; or D-inspect)"
 verify_only=""
 if [[ "$batch" == *-verify ]]; then
   verify_only=1
@@ -212,6 +216,30 @@ mgmt() { # <method> [curl args...]
     -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$token_file")") \
     -H 'Content-Type: application/json' "$@" "$api"
 }
+
+if [[ "$batch" == D-inspect ]]; then
+  echo "Read-only: which batch D fields production holds (no values shown)"
+  pre="$(mktemp)"
+  trap 'rm -f "$pre"' EXIT
+  status="$(mgmt GET -o "$pre" -w '%{http_code}')"
+  [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
+  node -e '
+    let d
+    try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
+    if (!d || typeof d !== "object" || Array.isArray(d)) {
+      console.error("configure-prod-auth: GET returned a malformed response (hidden)")
+      process.exit(1)
+    }
+    const keys = process.env.D_KEYS.split(" ")
+    const state = (k) => (!Object.hasOwn(d, k) ? "MISSING" : d[k] === null ? "null" : "set")
+    for (const k of keys) console.log(`  ${state(k).padEnd(7)} ${k}`)
+    const nulls = keys.filter((k) => state(k) !== "set").length
+    console.log(nulls
+      ? `${nulls} field(s) not set: restoring them by writing null is unproven; stop before batch D`
+      : "Every batch D field holds a value: a backup restores exactly")
+  ' "$pre"
+  exit 0
+fi
 
 echo "Preflight OK: every entry for batch $batch is present and valid."
 pre=""
