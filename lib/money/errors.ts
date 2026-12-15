@@ -1,3 +1,11 @@
+/*
+ * The SQL port (schema `money`, supabase/migrations) raises these codes as
+ * the error message, plus two SQL-only ones for inputs bigint can't hold:
+ * - NULL_INPUT: a null where a value is required; checked before all else.
+ * - NOT_AN_INTEGER: numeric NaN, ±Infinity or a fraction where an integer
+ *   is required. Rate parts report RATE_NOT_POSITIVE instead.
+ */
+
 /** Why a money value (amount, rate, currency) was rejected at the edge. */
 export type MoneyInputErrorCode =
   | 'NOT_A_STRING' // a number, null, object… where a string must arrive

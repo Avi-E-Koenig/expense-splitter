@@ -103,5 +103,8 @@ jobs:
           curl -sf -H "apikey: $PUBLISHABLE_KEY" "$API_URL/auth/v1/health"
           curl -sf "$MAILPIT_URL/api/v1/info" > /dev/null
           echo "Supabase API and Mailpit are up"
+      # TS vs SQL parity for the money functions (#6), rejections included.
+      - name: Database tests
+        run: npm run test:db
       - if: always()
         run: npm run db:stop

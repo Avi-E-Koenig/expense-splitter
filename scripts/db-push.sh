@@ -18,6 +18,8 @@ fail() { echo "db-push: $*" >&2; exit 1; }
 : "${SUPABASE_PROJECT_REF:?not set}" "${SUPABASE_DB_POOLER_HOST:?not set}" "${SUPABASE_DB_PASSWORD:?not set}"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# The post-migrate check needs psql: refuse before migrating, not after.
+command -v psql >/dev/null || fail "psql not found (needed for the post-migrate checks)"
 read_ref() { node -p "require('$root/supabase/targets.json')['$1'] || ''"; }
 expected="$(read_ref "$target")"
 other="$(read_ref "$([[ $target == staging ]] && echo production || echo staging)")"
@@ -44,4 +46,9 @@ npx supabase db push --db-url "$db_url" --dry-run
 # ask on (CI), refuses and changes nothing. --yes answers for this push
 # only; the dry run above has already listed what it will apply.
 npx supabase db push --db-url "$db_url" --yes
+# Read-only checks through the same connection: what the migrations must
+# have left in place (supabase/checks/post-migrate.sql). A miss fails the
+# job, so a staging miss never reaches production.
+echo "db-push: post-migrate checks on $target"
+"$root/scripts/post-migrate-check.sh" "$db_url"
 echo "db-push: $target is up to date"
