@@ -35,21 +35,26 @@ export function UpdatePasswordForm({
   // state that follows an input), not in an effect.
   const [seen, setSeen] = useState(state)
   // After a code email, "Send a new code" waits a minute (Auth also
-  // rate-limits per user).
+  // rate-limits per user). The minute runs from the last email: the timer
+  // follows the count of emails, so a failed submit doesn't restart it.
   const [cooling, setCooling] = useState(false)
+  const [emails, setEmails] = useState(0)
   if (state !== seen) {
     setSeen(state)
     if (state.done || state.ended) {
       setPassword('')
       setConfirm('')
     }
-    if (state.codeSent) setCooling(true)
+    if (state.codeSent) {
+      setCooling(true)
+      setEmails((n) => n + 1)
+    }
   }
   useEffect(() => {
-    if (!cooling) return
+    if (emails === 0) return
     const timer = setTimeout(() => setCooling(false), RESEND_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [cooling, seen])
+  }, [emails])
   return (
     <form
       ref={form}
