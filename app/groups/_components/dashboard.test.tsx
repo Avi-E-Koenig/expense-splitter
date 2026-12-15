@@ -310,6 +310,21 @@ describe('GroupNav', () => {
     expect(links()[0]).toHaveAttribute('aria-current', 'page')
   })
 
+  it('choosing a group closes the list and returns focus to the button', async () => {
+    render(<GroupNav groups={groups} />)
+    const button = screen.getByRole('button', {
+      name: /Groups:\s*Apartment 4B/,
+    })
+    await userEvent.click(button)
+    const link = screen.getByRole('link', { name: /Birthday/ })
+    // Navigation itself is Next's; here only the click matters.
+    link.addEventListener('click', (e) => e.preventDefault())
+    link.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveFocus()
+  })
+
   it('opens the mobile disclosure, and a new URL closes it', async () => {
     const { rerender } = render(<GroupNav groups={groups} />)
     const button = screen.getByRole('button', {

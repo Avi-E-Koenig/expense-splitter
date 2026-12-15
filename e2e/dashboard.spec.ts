@@ -129,6 +129,28 @@ test('the group list folds behind a button on mobile', async ({
   ).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('mobile: choosing a group by keyboard returns focus to the list button', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await openGroup(page, baseURL, dashboardGuests().owner)
+
+  const toggle = page.getByRole('button', { name: /Groups:/ })
+  await expect(toggle).toBeVisible()
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const camping = page.getByRole('link', { name: /Camping Weekend/ })
+  await camping.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveTitle('Camping Weekend · Expense Splitter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(toggle).toContainText('Camping Weekend')
+  // Not lost on the now-hidden link.
+  await expect(toggle).toBeFocused()
+})
+
 test('an upper-case group id opens the same group', async ({
   page,
   baseURL,
