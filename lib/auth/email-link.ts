@@ -45,6 +45,9 @@ export function parseLinkQuery(params: URLSearchParams): LinkQuery {
   return { kind: 'invalid' }
 }
 
+/** /auth/confirm's "seen" field when nobody was signed in at render. */
+export const NOBODY = 'none'
+
 /** Where a verified link lands: a reset always sets the new password. */
 export const landingAfter = (type: LinkType, next: string) =>
   type === 'recovery' ? '/update-password' : next

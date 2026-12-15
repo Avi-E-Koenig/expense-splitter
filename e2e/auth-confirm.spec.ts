@@ -53,3 +53,49 @@ test('an expired session is refreshed and saved before /auth/confirm reads it', 
   expect(after.expires_at).toBeGreaterThan(Date.now() / 1000)
   expect(await userOf(await context.cookies())).toBe(a.email)
 })
+
+test('someone signs in after the page rendered: nothing is verified, the page asks again', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const b = await pendingSignUp('confirm-b')
+  await page.goto(b.link)
+  await expect(page.getByText(/You’re signed in as/)).toHaveCount(0)
+
+  // Another tab signs in as A before the button is pressed.
+  const a = await signedInAccount('confirm-a')
+  await context.addCookies(a.cookies.map((c) => ({ ...c, url: baseURL! })))
+  await page.getByRole('button', { name: 'Confirm and sign in' }).click()
+  await expect(page.getByText(/signed in here changed/)).toBeVisible()
+  await expect(page.getByText(/You’re signed in as/)).toContainText(a.email)
+  expect(await userOf(await context.cookies())).toBe(a.email)
+
+  // A second, informed press confirms B.
+  await page.getByRole('button', { name: 'Confirm and sign in' }).click()
+  await expect(page).toHaveURL(`${baseURL}/`)
+  expect(await userOf(await context.cookies())).toBe(b.email)
+})
+
+test('a session that expires before the press: the link’s account wins', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const a = await signedInAccount('confirm-a')
+  await context.addCookies(a.cookies.map((c) => ({ ...c, url: baseURL! })))
+  const b = await pendingSignUp('confirm-b')
+  await page.goto(b.link)
+  await expect(page.getByText(/You’re signed in as/)).toContainText(a.email)
+
+  // The proxy refreshes A on the POST and the action then signs in B, in
+  // one response: B's cookies must be the ones the browser keeps.
+  const expired = expiredSessionCookies(await context.cookies())
+  await context.clearCookies()
+  await context.addCookies(
+    expired.cookies.map((c) => ({ ...c, url: baseURL! })),
+  )
+  await page.getByRole('button', { name: 'Confirm and sign in' }).click()
+  await expect(page).toHaveURL(`${baseURL}/`)
+  expect(await userOf(await context.cookies())).toBe(b.email)
+})

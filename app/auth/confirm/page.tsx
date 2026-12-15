@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
-import { parseLinkQuery, type LinkType } from '@/lib/auth/email-link'
+import { NOBODY, parseLinkQuery, type LinkType } from '@/lib/auth/email-link'
 import { createReadOnlyClient } from '@/lib/supabase/server'
 import { confirmEmailLink } from './actions'
 
@@ -58,6 +58,12 @@ async function Confirm({
   return (
     <>
       <h1 className="text-2xl font-extrabold">{copy.title}</h1>
+      {params.get('changed') === '1' && (
+        <p className="mt-4 rounded-md border border-border bg-bg-tertiary p-3">
+          Who’s signed in here changed since this page opened (another tab,
+          perhaps). Check below, then choose again.
+        </p>
+      )}
       {claims?.is_anonymous ? (
         <p className="mt-4">
           You’re using a guest session in this browser. Continuing signs you in
@@ -79,6 +85,8 @@ async function Confirm({
         <input type="hidden" name="token_hash" value={link.tokenHash} />
         <input type="hidden" name="type" value={link.type} />
         <input type="hidden" name="next" value={link.next} />
+        {/* The action verifies only if this is still who's signed in. */}
+        <input type="hidden" name="seen" value={claims?.sub ?? NOBODY} />
         <button
           type="submit"
           className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover"
