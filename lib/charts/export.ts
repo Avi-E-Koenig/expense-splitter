@@ -81,3 +81,73 @@ export function exportHeader(
 ): [string, string, string] {
   return [info.groupName, chartTitle, `${info.currency} · ${info.rangeLabel}`]
 }
+
+/**
+ * Text that XML 1.0 can hold. Postgres text allows control characters
+ * (U+0001, U+001B…) and JavaScript strings can hold lone surrogates; either
+ * in an SVG makes the image fail to decode. Each becomes U+FFFD.
+ */
+export function xmlSafe(text: string): string {
+  let safe = ''
+  // for…of walks code points: a lone surrogate comes out on its own.
+  for (const char of text) {
+    safe += isXmlChar(char.codePointAt(0)!) ? char : REPLACEMENT
+  }
+  return safe
+}
+
+const REPLACEMENT = String.fromCodePoint(0xfffd)
+
+/** XML 1.0's Char production. */
+function isXmlChar(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  )
+}
+
+/** A text's width in pixels at some font (canvas measureText in the browser). */
+export type Measure = (text: string) => number
+
+/**
+ * Greedy word wrap to `maxWidth`. A word wider than a whole line is broken
+ * between characters (a 100-character group name with no spaces still
+ * fits). Never returns an empty list.
+ */
+export function wrapText(
+  text: string,
+  maxWidth: number,
+  measure: Measure,
+): string[] {
+  const lines: string[] = []
+  let line = ''
+  const push = (word: string) => {
+    const candidate = line ? `${line} ${word}` : word
+    if (measure(candidate) <= maxWidth) {
+      line = candidate
+      return
+    }
+    if (line) lines.push(line)
+    line = ''
+    // Too wide alone: break it by characters (code points, not halves of
+    // a surrogate pair).
+    let part = ''
+    for (const char of word) {
+      if (part && measure(part + char) > maxWidth) {
+        lines.push(part)
+        part = ''
+      }
+      part += char
+    }
+    line = part
+  }
+  // Breaks only at ordinary spaces: thin and no-break spaces (dates,
+  // amounts) stay inside their word.
+  for (const word of text.split(/[ \t\n\r]+/).filter(Boolean)) push(word)
+  if (line || lines.length === 0) lines.push(line)
+  return lines
+}

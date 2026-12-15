@@ -24,8 +24,13 @@ const FILTERS: { label: string; filters: ChartFilters }[] = [
 ]
 
 const DATA = {
-  trip: { activity, members },
-  extreme: { activity: extremeActivity, members: extremeMembers },
+  trip: { activity, members, groupName: 'Trip to Japan' },
+  extreme: {
+    activity: extremeActivity,
+    members: extremeMembers,
+    // The longest a group name can be (100 characters).
+    groupName: `${'Wolfeschlegelsteinhausenbergerdorff '.repeat(2)}reunion ${'x'.repeat(20)}`,
+  },
 }
 
 // Colours follow the unfiltered order, so a filter never repaints a slice.
@@ -35,7 +40,7 @@ const colorOrderOf = (items: typeof activity) =>
 export function ChartsFixture() {
   const [active, setActive] = useState(0)
   const [data, setData] = useState<keyof typeof DATA>('trip')
-  const { activity, members } = DATA[data]
+  const { activity, members, groupName } = DATA[data]
   const colorOrder = colorOrderOf(activity)
   const { filters } = FILTERS[active]
   const expenses = chartExpenses(activity, filters)
@@ -69,7 +74,7 @@ export function ChartsFixture() {
       </button>
       <ChartExportProvider
         info={{
-          groupName: 'Trip to Japan',
+          groupName,
           currency: 'USD',
           ...exportRange(expenses, filters),
         }}

@@ -5,6 +5,8 @@ import {
   exportHeader,
   exportRange,
   slugify,
+  wrapText,
+  xmlSafe,
   type ExportInfo,
 } from './export'
 import type { ChartExpense } from './types'
@@ -91,5 +93,74 @@ describe('export labels', () => {
       'Paid vs share',
       'USD · All expenses · Mar 15 – 27, 2024',
     ])
+  })
+})
+
+describe('xmlSafe', () => {
+  it('replaces characters XML 1.0 cannot hold, keeps the rest', () => {
+    expect(xmlSafe('Trip\u0001 to\u001B Japan\u0000')).toBe('Trip� to� Japan�')
+    expect(xmlSafe('lone \uD800 and \uDC00')).toBe('lone � and �')
+    expect(xmlSafe('tab\tnew\nline 🎉 Zürich')).toBe('tab\tnew\nline 🎉 Zürich')
+    expect(xmlSafe('￾￿')).toBe('��')
+  })
+
+  it('always yields text an XML parser accepts', () => {
+    fc.assert(
+      fc.property(fc.string({ unit: 'binary', maxLength: 50 }), (s) => {
+        const safe = xmlSafe(s)
+        expect(safe).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/)
+        // No lone surrogates: encodeURIComponent throws on them.
+        expect(() => encodeURIComponent(safe)).not.toThrow()
+      }),
+    )
+  })
+})
+
+describe('wrapText', () => {
+  // One pixel per character.
+  const measure = (text: string) => [...text].length
+
+  it('wraps words greedily', () => {
+    expect(wrapText('Trip to the Japanese Alps', 10, measure)).toEqual([
+      'Trip to',
+      'the',
+      'Japanese',
+      'Alps',
+    ])
+  })
+
+  it('keeps thin and no-break spaces inside a word', () => {
+    expect(wrapText('Mar 15\u2009–\u200920, 2024', 100, measure)).toEqual([
+      'Mar 15\u2009–\u200920, 2024',
+    ])
+  })
+
+  it('breaks a word longer than a line', () => {
+    expect(wrapText('a'.repeat(25), 10, measure)).toEqual([
+      'a'.repeat(10),
+      'a'.repeat(10),
+      'a'.repeat(5),
+    ])
+  })
+
+  it('every line fits and no text is lost', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ unit: 'grapheme', maxLength: 120 }),
+        fc.integer({ min: 4, max: 40 }),
+        (text, width) => {
+          const lines = wrapText(text, width, measure)
+          expect(lines.length).toBeGreaterThan(0)
+          for (const line of lines) {
+            expect(measure(line)).toBeLessThanOrEqual(
+              Math.max(width, ...[...line].map(() => 1)),
+            )
+          }
+          expect(lines.join('').replace(/\s/g, '')).toBe(
+            text.replace(/\s/g, ''),
+          )
+        },
+      ),
+    )
   })
 })

@@ -64,7 +64,7 @@ export function ChartFrame({
       }
       const legend = exportLegend.map((row) => ({
         ...row,
-        fill: resolveColor(root, row.fill),
+        fill: row.fill && resolveColor(root, row.fill),
         stroke: row.stroke && resolveColor(root, row.stroke),
       }))
       const { svg, width, height } = buildExportSvg(

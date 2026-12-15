@@ -135,4 +135,85 @@ describe('GroupCharts', () => {
     // The legend names every slice with its amount.
     expect(lines).toContain('Food & Drink: $100.00 (79.7%)')
   })
+
+  /** Click a chart's Export PNG; the SVG, size and file name it made. */
+  async function exportOf(
+    chart: string,
+    props: Parameters<typeof GroupCharts>[0],
+  ) {
+    download.mockClear()
+    const user = userEvent.setup()
+    const { unmount } = render(<GroupCharts {...props} />)
+    await user.click(
+      screen.getByRole('button', { name: `Export PNG: ${chart}` }),
+    )
+    unmount()
+    const [svg, width, height] = download.mock.calls[0] as unknown as [
+      SVGSVGElement,
+      number,
+      number,
+    ]
+    const texts = [...svg.querySelectorAll('text')]
+    return { svg, width, height, texts }
+  }
+
+  it('wraps long names inside the image and grows it to fit', async () => {
+    const long = 'Wolfeschlegelsteinhausenbergerdorff '.repeat(2).trim()
+    const short = await exportOf('Spending by category', {
+      group,
+      members,
+      activity,
+    })
+    const wrapped = await exportOf('Spending by category', {
+      group: { ...group, name: long + 'x'.repeat(100 - long.length) },
+      members,
+      activity: activity.map((item, i) =>
+        i === 0 && item.kind === 'expense'
+          ? { ...item, category: { name: 'C'.repeat(100), icon: 'tag' } }
+          : item,
+      ),
+    })
+    expect(wrapped.width).toBe(short.width)
+    expect(wrapped.height).toBeGreaterThan(short.height)
+    // jsdom has no canvas: the estimate is ~0.62em a character, so at the
+    // header's 20px, a line holds no more than width / 12.4 characters.
+    for (const text of wrapped.texts.filter((t) => !t.closest('svg svg'))) {
+      const size = Number(text.getAttribute('font-size'))
+      const x = Number(text.getAttribute('x'))
+      expect(
+        x + [...text.textContent!].length * size * 0.62,
+      ).toBeLessThanOrEqual(wrapped.width - 24 + 0.5)
+    }
+  })
+
+  it('replaces characters XML cannot hold, in the header and the chart', async () => {
+    const { svg } = await exportOf('Paid vs share', {
+      group: { ...group, name: 'Trip\u0001 to\u001B Japan' },
+      members: [member('alex', 'Alex\u0000 Chen'), member('jordan', 'Jordan')],
+      activity,
+    })
+    const xml = new XMLSerializer().serializeToString(svg)
+    expect(xml).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/)
+    expect(xml).toContain('Trip\uFFFD to\uFFFD Japan')
+    expect(xml).toContain('Alex\uFFFD Chen')
+    // An XML parser accepts it (the image decoder's first step).
+    const parsed = new DOMParser().parseFromString(xml, 'image/svg+xml')
+    expect(parsed.querySelector('parsererror')?.textContent).toBeUndefined()
+  })
+
+  it('keys cut member names to their full names in the export', async () => {
+    const { texts } = await exportOf('Paid vs share', {
+      group,
+      members: [
+        member('alex', 'Maximiliana Wolfeschlegel'),
+        member('jordan', 'Maximiliana Wolfe-Park'),
+      ],
+      activity,
+    })
+    const lines = texts.map((t) => t.textContent)
+    expect(lines).toContain('Maximiliana… 1')
+    expect(lines).toContain('Maximiliana… 2')
+    expect(lines).toContain('Maximiliana… 1: Maximiliana Wolfeschlegel')
+    expect(lines).toContain('Maximiliana… 2: Maximiliana Wolfe-Park')
+  })
 })
