@@ -80,7 +80,7 @@ export function CategoryDonut({
               const d = arcPath(C, C, OUTER, INNER, start, end)
               return (
                 <g
-                  key={s.name}
+                  key={s.key}
                   role="img"
                   aria-label={label(i).join(', ')}
                   className="outline-none"
@@ -136,7 +136,7 @@ export function CategoryDonut({
         </div>
         <ul aria-hidden className="min-w-48 flex-1 space-y-1.5 text-sm">
           {slices.map((s) => (
-            <li key={s.name} className="flex items-center gap-2">
+            <li key={s.key} className="flex items-center gap-2">
               <span
                 className="size-3 shrink-0 rounded-sm"
                 style={{

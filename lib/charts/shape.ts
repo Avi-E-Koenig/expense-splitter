@@ -151,6 +151,10 @@ export function spendingOverTime(
 // ---------------------------------------------------------- by category
 
 export interface CategorySlice {
+  /** Stable and unique: a real category named "Other" never collides with
+   * the folded tail. */
+  key: string
+  /** Display name; the folded tail reads "Other (3 categories)". */
   name: string
   icon: string
   total: bigint
@@ -167,6 +171,9 @@ export interface CategoryBreakdown {
   categories: number
   slices: CategorySlice[]
 }
+
+/** The folded tail's key; no real category's key can equal it. */
+export const OTHER_KEY = 'aggregate:other'
 
 /** Seven named slices plus "Other": the eight categorical colour slots. */
 export const CATEGORY_LIMIT = 7
@@ -195,6 +202,7 @@ export function categoryBreakdown(
   for (const { category, groupAmount } of expenses) {
     total += groupAmount
     const slice = byName.get(category.name) ?? {
+      key: `category:${category.name}`,
       name: category.name,
       icon: category.icon,
       total: 0n,
@@ -220,7 +228,8 @@ export function categoryBreakdown(
     slices = [
       ...sorted.slice(0, limit),
       {
-        name: 'Other',
+        key: OTHER_KEY,
+        name: `Other (${tail.length} categories)`,
         icon: 'ellipsis',
         total: tail.reduce((sum, s) => sum + s.total, 0n),
         count: tail.reduce((sum, s) => sum + s.count, 0),

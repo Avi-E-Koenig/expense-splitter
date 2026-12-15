@@ -272,11 +272,30 @@ describe('categoryBreakdown', () => {
     expect(got.slices).toHaveLength(8)
     expect(got.categories).toBe(9)
     expect(got.slices.at(-1)).toMatchObject({
-      name: 'Other',
+      key: 'aggregate:other',
+      name: 'Other (2 categories)',
       isOther: true,
       total: 93n + 92n,
       count: 2,
     })
+  })
+
+  it('keeps a real "Other" category apart from the folded tail', () => {
+    const names = ['A', 'B', 'C', 'D', 'E', 'F', 'Other', 'H', 'I']
+    const got = categoryBreakdown(
+      names.map((n, i) => expense('2024-01-01', BigInt(100 - i), n)),
+    )
+    const keys = got.slices.map((s) => s.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(got.slices[6]).toMatchObject({
+      key: 'category:Other',
+      isOther: false,
+    })
+    expect(got.slices[7]).toMatchObject({
+      key: 'aggregate:other',
+      name: 'Other (2 categories)',
+    })
+    expect(got.slices[6].name).not.toBe(got.slices[7].name)
   })
 
   it('does not fold a single extra category', () => {

@@ -90,8 +90,9 @@ export function DataTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map((row) => (
-          <tr key={row[0]} className="border-b border-border-subtle">
+        {/* Index keys: names can repeat (two members called Sam). */}
+        {rows.map((row, r) => (
+          <tr key={r} className="border-b border-border-subtle">
             {row.map((cell, i) =>
               i === 0 ? (
                 <th
