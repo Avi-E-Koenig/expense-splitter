@@ -82,14 +82,35 @@ function isArgs(v: unknown): v is SaveExpenseArgs {
   )
 }
 
+// The result is checked in full before the client sees "saved": the form
+// calls BigInt() on these strings after it has let go of the request, so a
+// malformed one must surface as "unknown" (retry), never as a throw.
+const COUNT = /^[1-9]\d*$/
+const MINOR = /^-?\d+$/
+const SHARE = /^\d+$/
+
 function isSaved(v: unknown): v is SavedExpense {
   if (!v || typeof v !== 'object') return false
   const r = v as Record<string, unknown>
+  const matches = (re: RegExp, x: unknown) =>
+    typeof x === 'string' && re.test(x)
   return (
-    typeof r.expense_id === 'string' &&
+    matches(UUID, r.expense_id) &&
     typeof r.replayed === 'boolean' &&
-    typeof r.ledger_revision === 'string' &&
-    typeof r.amount_minor === 'string' &&
-    Array.isArray(r.shares)
+    matches(COUNT, r.ledger_revision) &&
+    typeof r.currency === 'string' &&
+    matches(COUNT, r.amount_minor) &&
+    matches(COUNT, r.group_amount_minor) &&
+    Array.isArray(r.shares) &&
+    r.shares.length > 0 &&
+    r.shares.every((s: unknown) => {
+      if (!s || typeof s !== 'object') return false
+      const x = s as Record<string, unknown>
+      return (
+        matches(UUID, x.member_id) &&
+        matches(SHARE, x.share_minor) &&
+        matches(MINOR, x.owed_minor)
+      )
+    })
   )
 }

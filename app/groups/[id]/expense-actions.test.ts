@@ -34,7 +34,13 @@ const saved = {
   currency: 'USD',
   amount_minor: '10000',
   group_amount_minor: '10000',
-  shares: [],
+  shares: [
+    {
+      member_id: '00000000-0000-4000-8000-000000000001',
+      share_minor: '10000',
+      owed_minor: '0',
+    },
+  ],
 }
 
 beforeEach(() => {
@@ -42,6 +48,13 @@ beforeEach(() => {
   revalidatePath.mockReset()
   getClaims.mockResolvedValue({ data: { claims: { sub: USER } } })
 })
+
+const ok = (patch: Record<string, unknown>) =>
+  rpc.mockResolvedValue({
+    data: { ...saved, ...patch },
+    error: null,
+    status: 200,
+  })
 
 describe('saveExpenseAction', () => {
   it('saves as the session user and refreshes the page and the sidebar', async () => {
@@ -101,6 +114,15 @@ describe('saveExpenseAction', () => {
     [
       'an odd success body',
       () => rpc.mockResolvedValue({ data: 42, error: null, status: 200 }),
+    ],
+    ['a numeric amount in the result', () => ok({ amount_minor: 10000 })],
+    ['a non-decimal amount', () => ok({ amount_minor: '1e5' })],
+    ['a missing revision', () => ok({ ledger_revision: undefined })],
+    ['no shares', () => ok({ shares: [] })],
+    ['a share that is not an object', () => ok({ shares: [null] })],
+    [
+      'a share with a bad amount',
+      () => ok({ shares: [{ ...saved.shares[0], share_minor: '12.5' }] }),
     ],
   ])('%s is unknown, never a throw', async (_label, arrange) => {
     arrange()
