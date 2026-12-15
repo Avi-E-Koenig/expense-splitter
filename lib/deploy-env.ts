@@ -33,15 +33,24 @@ export const SUPABASE_REFS = {
   staging: targets.staging,
 } as const
 
-export type VercelEnv = 'production' | 'preview' | 'development' | 'local'
+export type VercelEnv =
+  'production' | 'preview' | 'development' | 'local' | 'unknown'
 
+/**
+ * 'local' only when neither VERCEL nor VERCEL_ENV is set. On Vercel (or
+ * with an unrecognised VERCEL_ENV) anything but a known value is
+ * 'unknown', which every check treats as a failure, never as local.
+ */
 export function vercelEnvOf(env: Env): VercelEnv {
   const value = env.VERCEL_ENV
-  return value === 'production' ||
+  if (
+    value === 'production' ||
     value === 'preview' ||
     value === 'development'
-    ? value
-    : 'local'
+  ) {
+    return value
+  }
+  return !value && !env.VERCEL ? 'local' : 'unknown'
 }
 
 /**
@@ -85,11 +94,12 @@ export function credentialNames(env: Env): string[] {
 
 /**
  * Privileged code (secret key, cron, guest seeding) runs only in Vercel
- * production or against a local Supabase stack. Anything else fails closed.
+ * production whose Supabase config validates, or against a local Supabase
+ * stack. Anything else fails closed.
  */
 export function canUsePrivileged(env: Env): boolean {
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'production') return true
+  if (vercelEnv === 'production') return supabaseConfigProblem(env) === null
   return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
 }
 
@@ -130,6 +140,7 @@ function supabaseConfigProblem(env: Env): string | null {
  */
 export function deployEnvProblems(env: Env): string[] {
   const vercelEnv = vercelEnvOf(env)
+  if (vercelEnv === 'unknown') return ['Unknown Vercel environment']
   if (vercelEnv !== 'production' && vercelEnv !== 'preview') return []
   const problems: string[] = []
   const configProblem = supabaseConfigProblem(env)

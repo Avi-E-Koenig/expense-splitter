@@ -15,6 +15,7 @@ const {
   health,
   supabasePublicConfig,
   supabaseRefOf,
+  vercelEnvOf,
 } = await import('./deploy-env')
 
 const PROD_URL = 'https://prodprodprodprodprod.supabase.co'
@@ -86,9 +87,30 @@ describe('credentialNames', () => {
   })
 })
 
+describe('vercelEnvOf', () => {
+  it('is local only when nothing says Vercel', () => {
+    expect(vercelEnvOf({})).toBe('local')
+    expect(vercelEnvOf({ VERCEL_ENV: 'preview' })).toBe('preview')
+  })
+
+  it.each([
+    { VERCEL: '1' },
+    { VERCEL: '1', VERCEL_ENV: 'staging' },
+    { VERCEL_ENV: 'Production' },
+  ])('is unknown, never local, for %o', (env) => {
+    expect(vercelEnvOf(env)).toBe('unknown')
+  })
+})
+
 describe('canUsePrivileged', () => {
-  it('allows Vercel production and a local stack', () => {
-    expect(canUsePrivileged({ VERCEL_ENV: 'production' })).toBe(true)
+  it('allows Vercel production with its own project, and a local stack', () => {
+    expect(
+      canUsePrivileged({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toBe(true)
     expect(
       canUsePrivileged({ NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }),
     ).toBe(true)
@@ -105,6 +127,26 @@ describe('canUsePrivileged', () => {
       false,
     )
     expect(canUsePrivileged({})).toBe(false)
+  })
+
+  it('refuses production until its project config validates', () => {
+    expect(canUsePrivileged({ VERCEL_ENV: 'production' })).toBe(false)
+    expect(
+      canUsePrivileged({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toBe(false)
+  })
+
+  it('refuses an unknown Vercel environment, even with a local stack', () => {
+    expect(
+      canUsePrivileged({
+        VERCEL: '1',
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+      }),
+    ).toBe(false)
   })
 })
 
@@ -190,6 +232,15 @@ describe('deployEnvProblems', () => {
 
   it('does not apply outside Vercel', () => {
     expect(deployEnvProblems({})).toEqual([])
+  })
+
+  it('fails on Vercel when VERCEL_ENV is missing or unknown', () => {
+    expect(deployEnvProblems({ VERCEL: '1' })).toEqual([
+      'Unknown Vercel environment',
+    ])
+    expect(deployEnvProblems({ VERCEL: '1', VERCEL_ENV: 'qa' })).toEqual([
+      'Unknown Vercel environment',
+    ])
   })
 })
 
