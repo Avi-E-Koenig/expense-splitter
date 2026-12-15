@@ -155,15 +155,15 @@ test('keyboard: focus stays on Apply, an inverted range focuses From, a removed 
   await expect(apply).toBeVisible()
   await expect(apply).toBeFocused()
 
-  // Removing a chip keeps the other filters and unrelated params.
-  await page.goto(`${path}?add=expense&category=Food+%26+Drink&from=2024-03-20`)
+  // Removing a chip keeps the other filters and unrelated params (a
+  // neutral one: ?add=expense would open the sheet, which takes focus;
+  // the unit tests cover that param).
+  await page.goto(`${path}?ref=e2e&category=Food+%26+Drink&from=2024-03-20`)
   const chips = page.getByRole('list', { name: 'Active filters' })
   const remove = chips.getByRole('link', { name: 'Remove Food & Drink' })
   await remove.focus()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(
-    new RegExp(`${path}\\?add=expense&from=2024-03-20$`),
-  )
+  await expect(page).toHaveURL(new RegExp(`${path}\\?ref=e2e&from=2024-03-20$`))
   await expect(
     page.getByText(/^\d+ expenses?, .* · from Mar 20, 2024$/),
   ).toBeFocused()
