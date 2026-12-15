@@ -164,16 +164,19 @@ export default function Privacy() {
         <p>We set no advertising or analytics cookies.</p>
       </Section>
 
-      {/* TODO-verify(#17): the button ships and the scopes stay email +
+      {/* Provider on in prod (docs/m0-checklist.md batch B, check 3).
+          TODO-verify(#17): the button ships and the scopes stay email +
           profile (Supabase's defaults). */}
       <Section id="google" title="Google sign-in">
         <p>
-          <strong>Signing in with Google is planned, not available yet.</strong>{' '}
-          When it is, if you sign in with Google, we&apos;ll ask Google only for
-          your email address and basic profile. Google will then share a stable
-          account identifier, your email address and whether it&apos;s verified,
-          your name and a link to your profile picture. We won&apos;t get your
-          Google password or access to anything else in your Google account.
+          Google sign-in is switched on with our sign-in provider, Supabase. The{' '}
+          <strong>Sign in with Google</strong> button isn&apos;t in the app yet.
+          If you sign in with Google, we ask Google only for your email address
+          and basic profile. Google then shares a stable account identifier,
+          your email address and whether it&apos;s verified, your name and a
+          link to your profile picture, and Supabase stores them with your
+          account. We don&apos;t get your Google password or access to anything
+          else in your Google account.
         </p>
         <p>
           Linking Google to an existing guest account is planned, not available
@@ -233,7 +236,7 @@ export default function Privacy() {
             <strong>Cloudflare:</strong> Turnstile bot protection.
           </li>
           <li>
-            <strong>Google:</strong> sign-in, if you use it (planned).
+            <strong>Google:</strong> sign-in, if you use it.
           </li>
           <li>
             <strong>Forward Email:</strong> account emails, such as confirming

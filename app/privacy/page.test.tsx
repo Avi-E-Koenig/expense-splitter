@@ -104,11 +104,17 @@ it('describes the demo marker as choosing the button the demo page offers', () =
   expect(storage).not.toHaveTextContent(/keeps your guest progress/i)
 })
 
-// Not live yet (#17 Google button, #12 automatic rates): marked planned.
-it('marks Google sign-in as planned until the button ships', () => {
+// Google is enabled in Supabase (docs/m0-checklist.md batch B); only the
+// in-app button is pending (#17). Automatic rates are planned (#12).
+it('describes Google sign-in as enabled, with only the button pending', () => {
   render(<Privacy />)
-  expect(section(/google sign-in/i)).toHaveTextContent(/planned/i)
-  expect(section(/who processes/i)).toHaveTextContent(/google:.*planned/i)
+  const google = section(/google sign-in/i)
+  expect(google).toHaveTextContent(/switched on/i)
+  expect(google).toHaveTextContent(/button (isn.t|is not) in the app yet/i)
+  const entry = [...section(/who processes/i).querySelectorAll('li')].find(
+    (li) => /^google:/i.test(li.textContent ?? ''),
+  )
+  expect(entry).toHaveTextContent(/sign-in, if you use it\.$/i)
 })
 
 it('marks automatic exchange rates as planned', () => {
