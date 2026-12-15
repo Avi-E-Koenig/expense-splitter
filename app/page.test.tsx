@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import { GUEST_DEMO_LIVE, SIGN_UP_LIVE } from '@/lib/features'
 import Home from './page'
 
 it('has one h1 and an h2 per section', () => {
@@ -9,16 +10,14 @@ it('has one h1 and an h2 per section', () => {
   ).toBeInTheDocument()
 })
 
-it('offers both entry points from the hero', () => {
+// The CTAs themselves are covered flag by flag in hero-actions.test.tsx.
+// Here: the page honours the real flags, so prod never links a missing route.
+it('links to a gated route only when its flag is on', () => {
   render(<Home />)
-  const hero = screen.getByRole('region', { name: /split expenses/i })
-  expect(
-    within(hero).getByRole('link', { name: 'Try as guest' }),
-  ).toHaveAttribute('href', '/guest')
-  expect(within(hero).getByRole('link', { name: 'Sign up' })).toHaveAttribute(
-    'href',
-    '/sign-up',
-  )
+  const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'))
+  expect(hrefs.includes('/guest')).toBe(GUEST_DEMO_LIVE)
+  expect(hrefs.includes('/sign-up')).toBe(SIGN_UP_LIVE)
+  expect(hrefs.includes('/sign-in')).toBe(SIGN_UP_LIVE)
 })
 
 it('lists four feature highlights', () => {

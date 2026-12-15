@@ -9,12 +9,14 @@ import {
 } from 'lucide-react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { GUEST_DEMO_LIVE, SIGN_UP_LIVE } from '@/lib/features'
+import { HeroActions } from './_landing/hero-actions'
 import { ProductShot } from './_landing/product-shot'
 
 export const metadata: Metadata = {
   title: 'Expense Splitter: split expenses, settle up, stay friends',
   description:
-    'Track shared costs in multiple currencies, split them exactly, and settle up in fewer payments. Try it as a guest, no sign-up needed.',
+    'Track shared costs in multiple currencies, split them exactly, and settle up in fewer payments.',
 }
 
 type Feature = { icon: LucideIcon; title: string; body: string }
@@ -42,16 +44,6 @@ const FEATURES: Feature[] = [
   },
 ]
 
-// No prefetch for the auth entry points: /guest starts an anonymous session,
-// so it must only run when someone clicks, never because the link scrolled
-// into view. /sign-up and /sign-in follow suit until their routes exist
-// (#7, #17); prefetching a missing route logs a 404 on every visit.
-
-// Shared by both hero CTAs so they're the same size: the spec asks for two
-// equally prominent entry points, not a primary and a hidden one.
-const CTA =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-5 font-semibold motion-safe:transition-colors'
-
 export default function Home() {
   return (
     <>
@@ -75,36 +67,10 @@ export default function Home() {
               multiple currencies. Expense Splitter keeps every balance exact
               and suggests settlements that clear the group in fewer payments.
             </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link
-                href="/guest"
-                prefetch={false}
-                className={`${CTA} bg-accent text-white hover:bg-accent-hover dark:text-bg-primary`}
-              >
-                Try as guest
-                <ArrowRight aria-hidden className="size-5" strokeWidth={1.75} />
-              </Link>
-              <Link
-                href="/sign-up"
-                prefetch={false}
-                className={`${CTA} border border-border bg-surface text-text-primary hover:bg-bg-tertiary`}
-              >
-                Sign up
-              </Link>
-            </div>
-            <p className="mt-4 text-sm text-text-tertiary">
-              No sign-up for the demo.{' '}
-              <>
-                Already have an account?{' '}
-                <Link
-                  href="/sign-in"
-                  prefetch={false}
-                  className="font-semibold text-accent underline-offset-4 hover:underline"
-                >
-                  Sign in
-                </Link>
-              </>
-            </p>
+            <HeroActions
+              guestLive={GUEST_DEMO_LIVE}
+              signUpLive={SIGN_UP_LIVE}
+            />
           </div>
           <ProductShot />
         </section>
