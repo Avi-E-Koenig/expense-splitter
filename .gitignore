@@ -54,3 +54,4 @@ coverage/
 # Project additions (FM rules above kept verbatim)
 .env*
 !.env.example
+next-env.d.ts
