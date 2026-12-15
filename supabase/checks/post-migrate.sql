@@ -240,8 +240,9 @@ begin
   end if;
 
   -- Functions: owned by the migrating role, search_path pinned. The
-  -- definers (is_group_member, seed_guest, save_expense) and ledger_amount
-  -- (the view calls it as the caller): EXECUTE for authenticated only. Trigger, seed and lock internals
+  -- definers (is_group_member, seed_guest, save_expense), ledger_amount
+  -- (the view calls it as the caller) and get_group_snapshot (invoker):
+  -- EXECUTE for authenticated only. Trigger, seed and lock internals
   -- (lock_group_ledger): nobody.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
     from pg_catalog.pg_proc p
@@ -264,7 +265,8 @@ begin
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
-               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure))
+               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.get_group_snapshot(uuid)'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
           or has_function_privilege('public', p.oid, 'execute')
           or has_function_privilege('service_role', p.oid, 'execute'));
@@ -316,8 +318,8 @@ begin
 end
 $$;
 
--- #8: the ledger write contract (lock_group_ledger, ledger_receipts) and
--- save_expense. The ledger block above already
+-- #8: the ledger write contract (lock_group_ledger, ledger_receipts),
+-- save_expense and get_group_snapshot. The ledger block above already
 -- covers owner, search_path, definer flags, EXECUTE grants and the
 -- receipts table's RLS and grants; this adds what is specific to them.
 -- Their behaviour as a stranger is in the smoke below.
@@ -325,18 +327,21 @@ do $$
 declare
   save constant regprocedure :=
     'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)';
+  snap constant regprocedure := 'public.get_group_snapshot(uuid)';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
   n integer;
 begin
-  -- Exactly one save_expense: a replacement signature (#10, #12) must
-  -- drop the old overload.
+  -- Exactly one save_expense and one get_group_snapshot: a replacement
+  -- signature (#10, #12) must drop the old overload.
   select count(*) into n from pg_catalog.pg_proc p
    where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('save_expense', 'lock_group_ledger');
-  if n <> 2 then
-    raise exception 'ledger writes: % save_expense/lock_group_ledger overloads, expected 2', n;
+     and p.proname in ('save_expense', 'get_group_snapshot', 'lock_group_ledger');
+  if n <> 3 then
+    raise exception 'ledger writes: % save_expense/get_group_snapshot/lock_group_ledger overloads, expected 3', n;
   end if;
   if (select p.provolatile from pg_catalog.pg_proc p where p.oid = save) <> 'v'
+     or (select p.provolatile from pg_catalog.pg_proc p where p.oid = snap) <> 's'
+     or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = snap)
      or (select p.prosecdef from pg_catalog.pg_proc p where p.oid = lock_fn) then
     raise exception 'ledger writes: volatility or security mode changed';
   end if;
@@ -348,7 +353,7 @@ begin
   ) then
     raise exception 'ledger writes: ledger_receipts primary key changed';
   end if;
-  raise notice 'ledger writes: save_expense, lock, receipts OK';
+  raise notice 'ledger writes: save_expense, get_group_snapshot, lock, receipts OK';
 end
 $$;
 
@@ -391,8 +396,12 @@ begin
   if n <> 0 then
     raise exception 'ledger smoke: a stranger can read % ledger rows', n;
   end if;
-  -- #8: save_expense refuses before writing anything (this transaction
-  -- is read-only: a write would fail with another error).
+  -- #8: no snapshot of someone else's group; save_expense refuses before
+  -- writing anything (this transaction is read-only: a write would fail
+  -- with another error).
+  if public.get_group_snapshot(current_setting('post_migrate.group')::uuid) is not null then
+    raise exception 'ledger smoke: a stranger got a group snapshot';
+  end if;
   begin
     perform public.save_expense(
       current_setting('post_migrate.group')::uuid, gen_random_uuid(), '100',

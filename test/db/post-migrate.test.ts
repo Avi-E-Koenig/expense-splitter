@@ -232,7 +232,7 @@ describe('post-migrate checks', () => {
                      limit 1)`,
       /not netting to zero/,
     ],
-    // #8: the ledger write contract and save_expense.
+    // #8: the ledger write contract, save_expense, get_group_snapshot.
     [
       'save_expense for anon',
       'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text) to anon',
@@ -241,6 +241,11 @@ describe('post-migrate checks', () => {
     [
       'the group lock callable by authenticated',
       'grant execute on function public.lock_group_ledger(uuid) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a snapshot that bypasses RLS',
+      'alter function public.get_group_snapshot(uuid) security definer',
       /definer\/EXECUTE wrong/,
     ],
     [
@@ -276,6 +281,13 @@ describe('post-migrate checks', () => {
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /accepted a stranger/,
+    ],
+    [
+      "a snapshot of a stranger's group",
+      `create or replace function public.get_group_snapshot(p_group_id uuid)
+       returns jsonb language sql stable security invoker
+       set search_path = '' as $$ select '{}'::jsonb $$`,
+      /stranger got a group snapshot/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
