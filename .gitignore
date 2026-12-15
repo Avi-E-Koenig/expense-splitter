@@ -50,3 +50,7 @@ coverage/
 
 # Misc
 *.tsbuildinfo
+
+# Project additions (FM rules above kept verbatim)
+.env*
+!.env.example
