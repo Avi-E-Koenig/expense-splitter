@@ -131,7 +131,7 @@ begin
   if amount is null or scope is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
-  max_abs := case scope
+  max_abs := case scope collate "C"
     when 'transaction' then 999999999999999          -- one transaction
     when 'aggregate' then 9223372036854775807        -- 2^63 - 1
   end;
