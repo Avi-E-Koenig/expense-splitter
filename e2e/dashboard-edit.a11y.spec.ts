@@ -55,11 +55,24 @@ for (const scheme of ['light', 'dark'] as const) {
       ).toBeVisible()
       await noOverflow(page)
       if (width === 320) {
-        // The sheet covers the sticky Add: Tab never reaches it.
+        // Keyboard traversal with the sheet open: Tab never reaches the
+        // covered sticky Add, and whatever it reaches behind the sheet is
+        // scrolled above it (the page reserves the sheet's height).
         const sticky = page.locator('#add-expense-button-mobile')
         for (let i = 0; i < 40; i++) {
           await page.keyboard.press('Tab')
           await expect(sticky).not.toBeFocused()
+          const obscured = await page.evaluate(() => {
+            const sheet = document.querySelector('[data-sheet="edit"]')
+            const el = document.activeElement as HTMLElement | null
+            if (!sheet || !el || sheet.contains(el) || el === document.body) {
+              return null
+            }
+            const r = el.getBoundingClientRect()
+            const top = sheet.getBoundingClientRect().top
+            return r.bottom > top + 1 ? el.outerHTML.slice(0, 80) : null
+          })
+          expect(obscured).toBeNull()
         }
       }
       let { violations } = await new AxeBuilder({ page })

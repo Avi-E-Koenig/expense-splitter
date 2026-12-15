@@ -142,12 +142,17 @@ export function LedgerEditProvider({
     setMutations((ms) => ms.filter((m) => !caughtUp(m, revision)))
   }, [live, mutations, revision])
 
-  // Focus moves after the render that removed the row.
+  // Focus moves after the render that removed (or changed) the row. A
+  // target that's gone or hidden (an edit took its row out of the active
+  // filters; its row is collapsed) falls back to the Activity heading.
   useEffect(() => {
     const id = focusNext.current
     if (!id) return
     focusNext.current = null
-    document.getElementById(id)?.focus()
+    const el = document.getElementById(id)
+    const target =
+      el && reachable(el) ? el : document.getElementById(ACTIVITY_HEADING_ID)
+    target?.focus()
   })
 
   const urlWithEdit = useCallback(
@@ -352,6 +357,14 @@ export function LedgerEditProvider({
       </p>
     </Ctx.Provider>
   )
+}
+
+/** In the document, not hidden or inert, not inside a collapsed row. */
+function reachable(el: HTMLElement): boolean {
+  if (!el.isConnected || el.closest('[hidden], [inert]')) return false
+  const details = el.closest('details')
+  if (details && !details.open && !el.closest('summary')) return false
+  return true
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

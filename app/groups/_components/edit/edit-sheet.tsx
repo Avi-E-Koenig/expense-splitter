@@ -30,6 +30,7 @@ import { money } from '@/lib/dashboard/present'
 import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
 import { editButtonId, useLedgerEdit } from './ledger-edit'
+import { useSheetRoom } from '../sheet-room'
 
 const newId = () => crypto.randomUUID()
 
@@ -74,7 +75,15 @@ interface Sent {
   draft: Draft
 }
 
-type ConflictState = null | { kind: 'changed' } | { kind: 'gone' }
+type ConflictState =
+  | null
+  /**
+   * `needs`: the version the page's snapshot must reach before the panel
+   * can show "their" values: the RPC's current version, else anything
+   * past the version the refused request expected.
+   */
+  | { kind: 'changed'; needs: number }
+  | { kind: 'gone' }
 
 /**
  * Editing one expense: the add form, driven by this state through
@@ -94,6 +103,11 @@ function EditForm({ item }: { item: ExpenseItem }) {
   // The version this form edits. Moves on only when the user picks a
   // side of a conflict.
   const [base, setBase] = useState(item)
+  // The version every new request is sent against: the one this draft
+  // was made from. A restored unconfirmed request brings its own, so
+  // changes saved since it was sent are never silently overwritten; it
+  // moves on only when the user resolves a conflict.
+  const [expected, setExpected] = useState(item.version!)
   const ctx = editContext(api.ctx, base)
   const [draft, setDraft] = useState<Draft>(() =>
     draftFromExpense(item, api.ctx),
@@ -132,6 +146,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after hydration */
     setSent({ args: stored.args, draft: restored })
     setDraft(restored)
+    setExpected(stored.args.p_expected_version)
     setFormMessage(
       "An earlier save of these changes wasn't confirmed. Save again to retry it: it won't apply twice.",
     )
@@ -141,13 +156,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     if (conflict) conflictRef.current?.focus()
   }, [conflict])
+  useSheetRoom(ref, true)
 
   const latest = api.find(item.id)
   const refreshed =
+    conflict?.kind === 'changed' &&
     latest !== undefined &&
     latest.version !== null &&
-    base.version !== null &&
-    latest.version > base.version
+    latest.version >= conflict.needs
 
   const focusField = useCallback((field: DraftField) => {
     if (DETAIL_FIELDS.has(field)) setDetailsOpen(true)
@@ -224,7 +240,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
       return
     }
     if (outcome.status === 'conflict' || outcome.status === 'gone') {
-      setConflict({ kind: outcome.status === 'gone' ? 'gone' : 'changed' })
+      setConflict(
+        outcome.status === 'gone'
+          ? { kind: 'gone' }
+          : {
+              kind: 'changed',
+              needs: outcome.currentVersion ?? args.p_expected_version + 1,
+            },
+      )
       api.refresh()
       api.announce(
         outcome.status === 'gone'
@@ -275,12 +298,13 @@ function EditForm({ item }: { item: ExpenseItem }) {
     // the first one did commit, this one gets a version conflict instead
     // of applying on top of it.
     if (sent) store.clear(ctx.userId, ctx.groupId, sent.args.p_request_id)
-    void send(build(newId(), base.version!), false)
+    void send(build(newId(), expected), false)
   }
 
   function saveMineAnyway() {
     if (!refreshed || !latest || inFlight.current) return
     setBase(latest)
+    setExpected(latest.version!)
     const found = validateDraft(draft, ctx)
     const first = firstErrorField(found)
     if (first) {
@@ -295,6 +319,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   function useTheirs() {
     if (!refreshed || !latest) return
     setBase(latest)
+    setExpected(latest.version!)
     setDraft(draftFromExpense(latest, api.ctx))
     setErrors({})
     setConflict(null)
@@ -341,11 +366,13 @@ function EditForm({ item }: { item: ExpenseItem }) {
   }
 
   const later = settledSince(base, api.snapshot)
-  const changes = refreshed ? conflictChanges(latest, draft, api.ctx) : []
+  const changes =
+    refreshed && latest ? conflictChanges(latest, draft, api.ctx) : []
 
   return (
     <section
       ref={ref}
+      data-sheet="edit"
       aria-labelledby={titleId}
       onKeyDown={(ev) => {
         if (ev.key === 'Escape') {

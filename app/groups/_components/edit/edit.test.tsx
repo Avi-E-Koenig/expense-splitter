@@ -715,3 +715,129 @@ describe('review round 1', () => {
     expect(document.getElementById('sticky-add')).not.toHaveAttribute('inert')
   })
 })
+
+describe('review round 2', () => {
+  const conflictAt = (currentVersion: number | null) => ({
+    status: 'conflict',
+    currentVersion,
+  })
+  const restore = (args: Record<string, unknown>) =>
+    localStorage.setItem(
+      `expense-splitter:edit-expense:${dinner.id}:${ctx.userId}:${ctx.groupId}:${args.p_request_id}`,
+      JSON.stringify({
+        userId: ctx.userId,
+        args,
+        sentAt: '2024-12-01T00:00:00Z',
+      }),
+    )
+  const v1Request = {
+    p_group_id: group.id,
+    p_request_id: id(77),
+    p_amount_minor: '4000',
+    p_currency: 'USD',
+    p_payer_member_id: ALEX,
+    p_participant_ids: [ALEX, BEN],
+    p_occurred_on: '2024-03-10',
+    p_category_id: FOOD,
+    p_description: 'Dinner',
+    p_notes: null,
+    p_expense_id: dinner.id,
+    p_expected_version: 1,
+  }
+  // The page already holds v2: someone else saved after the request.
+  const v2 = { ...dinner, description: 'Dinner (v2)', version: 2 }
+
+  it('an edited restored request is still sent against ITS version', async () => {
+    const user = userEvent.setup()
+    restore(v1Request)
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={[payback, taxi, v2]} />)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Amount')).toHaveValue('40.00'),
+    )
+    await user.clear(screen.getByLabelText('Amount'))
+    await user.type(screen.getByLabelText('Amount'), '45')
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(actions.update).toHaveBeenLastCalledWith(
+      ctx.userId,
+      expect.objectContaining({
+        p_amount_minor: '4500',
+        p_expected_version: 1,
+        p_request_id: expect.not.stringMatching(id(77)),
+      }),
+    )
+  })
+
+  it.each([
+    ['with', 2],
+    ['without', null],
+  ])(
+    'a restored request refused against an already-loaded newer version shows their values at once (%s the current version)',
+    async (_, current) => {
+      const user = userEvent.setup()
+      restore(v1Request)
+      actions.update.mockResolvedValue(conflictAt(current))
+      nav.search = `edit=${dinner.id}`
+      render(<Page activity={[payback, taxi, v2]} />)
+      await waitFor(() =>
+        expect(screen.getByLabelText('Amount')).toHaveValue('40.00'),
+      )
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(actions.update).toHaveBeenLastCalledWith(ctx.userId, v1Request)
+      const panel = await screen.findByRole('group', {
+        name: 'Conflicting change',
+      })
+      expect(panel).not.toHaveTextContent('Loading their version')
+      expect(
+        within(panel).getByRole('row', { name: /Description/ }),
+      ).toHaveTextContent('Dinner (v2)')
+      actions.update.mockReturnValue(new Promise(() => {}))
+      await user.click(
+        within(panel).getByRole('button', { name: 'Save mine anyway' }),
+      )
+      expect(actions.update).toHaveBeenLastCalledWith(
+        ctx.userId,
+        expect.objectContaining({ p_expected_version: 2 }),
+      )
+    },
+  )
+
+  it('after an edit drops its row out of the filters, focus goes to the Activity heading', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue({
+      status: 'saved',
+      result: {
+        expense_id: dinner.id,
+        replayed: false,
+        ledger_revision: '6',
+        currency: 'USD',
+        amount_minor: '3000',
+        group_amount_minor: '3000',
+        version: 3,
+        shares: [],
+      },
+    })
+    nav.search = `edit=${dinner.id}`
+    const filters = { ...DEFAULT_FILTERS, category: 'Food & Drink' }
+    const { rerender } = render(<Page activity={snapshot} filters={filters} />)
+    await user.selectOptions(screen.getByLabelText('Category'), 'Gear')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+    // The router closes the sheet.
+    nav.search = ''
+    rerender(<Page activity={snapshot} filters={filters} />)
+    expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
+  })
+
+  it('reserves the room the mobile edit sheet covers, and gives it back', () => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as never
+    nav.search = `edit=${dinner.id}`
+    const { unmount } = render(<Page activity={snapshot} />)
+    expect(document.body.style.paddingBottom).toMatch(/px$/)
+    expect(document.documentElement.style.scrollPaddingBottom).toMatch(/px$/)
+    unmount()
+    expect(document.body.style.paddingBottom).toBe('')
+    expect(document.documentElement.style.scrollPaddingBottom).toBe('')
+  })
+})
