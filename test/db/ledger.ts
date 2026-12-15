@@ -252,12 +252,20 @@ export async function userTransaction(user: User) {
  * True as soon as it is; false if it isn't within `ms`.
  */
 export async function waitsOnAdvisoryLock(pid: number, ms = 5_000) {
+  return waitsOnLock(pid, 'advisory', ms)
+}
+
+/**
+ * The same for any lock type ('transactionid': waiting for another
+ * transaction's uncommitted row, as a second insert of one key does).
+ */
+export async function waitsOnLock(pid: number, locktype: string, ms = 5_000) {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {
     const { rows } = await pool.query(
       `select 1 from pg_catalog.pg_locks
-        where pid = $1 and locktype = 'advisory' and not granted`,
-      [pid],
+        where pid = $1 and locktype = $2 and not granted`,
+      [pid, locktype],
     )
     if (rows.length > 0) return true
     await new Promise((r) => setTimeout(r, 25))

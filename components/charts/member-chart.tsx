@@ -1,7 +1,7 @@
 'use client'
 
 import { useId } from 'react'
-import { money, moneyAxis, toMajor } from '@/lib/charts/format'
+import { memberLabels, money, moneyAxis, toMajor } from '@/lib/charts/format'
 import { linearScale } from '@/lib/charts/scale'
 import type { MemberContribution } from '@/lib/charts/shape'
 import type { CurrencyCode } from '@/lib/money/currencies'
@@ -12,9 +12,6 @@ const ROW = 52
 const BAR = 16
 const M = { top: 8, right: 24, bottom: 28, left: 104 }
 
-const short = (name: string) =>
-  name.length > 14 ? `${name.slice(0, 13)}…` : name
-
 /**
  * What each member paid out next to their share of the same expenses.
  * Paid is solid, share is hatched: the two read apart in greyscale, in
@@ -23,9 +20,12 @@ const short = (name: string) =>
 export function MemberChart({
   rows,
   currency,
+  emptyMessage,
 }: {
   rows: readonly MemberContribution[]
   currency: CurrencyCode
+  /** Shown when there is nothing to chart. */
+  emptyMessage?: string
 }) {
   const [box, width] = useWidth(640)
   const hatch = `hatch-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
@@ -62,11 +62,24 @@ export function MemberChart({
       ? `${fronted.name} fronted the most: paid ${money(fronted.paid, currency)} against a ${money(fronted.share, currency)} share.`
       : 'Everyone paid exactly their share.'
 
+  // Distinct short labels; the export (which has no tooltips) gets a key
+  // with the full name of every member whose label was cut.
+  const labels = memberLabels(rows.map((r) => r.name))
+  const key = rows.flatMap((r, i) =>
+    labels[i] === r.name ? [] : [{ label: `${labels[i]}: ${r.name}` }],
+  )
+
   return (
     <ChartFrame
       title="Paid vs share"
       summary={summary}
       empty={rows.every((r) => r.paid === 0n && r.share === 0n)}
+      emptyMessage={emptyMessage}
+      exportLegend={[
+        { label: 'Paid', fill: 'var(--series-1)' },
+        { label: 'Share', fill: `url(#${hatch})`, stroke: 'var(--series-2)' },
+        ...key,
+      ]}
       table={
         <DataTable
           caption="Paid vs share per member"
@@ -158,7 +171,7 @@ export function MemberChart({
                 textAnchor="end"
                 className="fill-text-primary text-sm"
               >
-                {short(r.name)}
+                {labels[i]}
               </text>
             ))}
           </g>

@@ -51,3 +51,38 @@ test('charts cause no layout shift', async ({ page }) => {
   )
   expect(shift).toBe(0)
 })
+
+// WCAG 1.4.10 reflow at 320 CSS px with 1.4.4's 200% text, as the
+// dashboard's own check does, on the trip and on extreme data.
+for (const extreme of [false, true]) {
+  test(`reflows at 320px with 200% text${extreme ? ' (extreme data)' : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto('/e2e-fixtures/charts')
+    if (extreme) {
+      await page.getByRole('button', { name: 'Extreme data' }).click()
+    }
+    await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
+    const show = page.getByRole('button', { name: 'Show as table' })
+    for (let n = 3; n > 0; n--) {
+      await show.first().click()
+      await expect(show).toHaveCount(n - 1)
+    }
+    const overflow = await page.evaluate(() => {
+      const root = document.documentElement
+      // A data table may scroll inside its own focusable region (WCAG
+      // 1.4.10 exempts tables); the region itself must fit.
+      const wide = [...document.querySelectorAll('body *')]
+        .filter((el) => !el.closest('[role="region"] > table'))
+        .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1)
+        .map((el) => `${el.tagName} "${el.textContent?.slice(0, 20)}"`)
+      const clipped = [...document.querySelectorAll('.tabular-nums')]
+        .filter((el) => !el.closest('table'))
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => el.textContent)
+      return { scroll: root.scrollWidth - root.clientWidth, wide, clipped }
+    })
+    expect(overflow).toEqual({ scroll: 0, wide: [], clipped: [] })
+  })
+}

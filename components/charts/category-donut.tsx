@@ -1,6 +1,6 @@
 'use client'
 
-import { expenseCount, money, percent } from '@/lib/charts/format'
+import { centerMoney, expenseCount, money, percent } from '@/lib/charts/format'
 import { arcPath, sliceAngles } from '@/lib/charts/scale'
 import type { CategoryBreakdown } from '@/lib/charts/shape'
 import type { CurrencyCode } from '@/lib/money/currencies'
@@ -20,10 +20,13 @@ const INNER = 64
 export function CategoryDonut({
   breakdown,
   currency,
+  emptyMessage,
   colorOrder,
 }: {
   breakdown: CategoryBreakdown
   currency: CurrencyCode
+  /** Shown when there is nothing to chart. */
+  emptyMessage?: string
   /** Category names in colour-slot order; pass the unfiltered order so a
    * filter never repaints a category. Defaults to this breakdown's order. */
   colorOrder?: readonly string[]
@@ -55,6 +58,11 @@ export function CategoryDonut({
       title="Spending by category"
       summary={summary}
       empty={slices.length === 0}
+      emptyMessage={emptyMessage}
+      exportLegend={slices.map((s) => ({
+        label: `${s.name}: ${money(s.total, currency)} (${percent(s.fraction)})`,
+        fill: categoryColor(s.name, order, s.isOther),
+      }))}
       table={
         <DataTable
           caption="Spending by category"
@@ -111,7 +119,8 @@ export function CategoryDonut({
             <text
               aria-hidden
               x={C}
-              y={C - 6}
+              y={C}
+              dy="-0.5em"
               textAnchor="middle"
               className="fill-text-secondary text-xs"
             >
@@ -120,11 +129,12 @@ export function CategoryDonut({
             <text
               aria-hidden
               x={C}
-              y={C + 14}
+              y={C}
+              dy="1em"
               textAnchor="middle"
               className="fill-text-primary font-mono text-sm font-semibold"
             >
-              {money(total, currency)}
+              {centerMoney(total, currency)}
             </text>
           </svg>
           {shown !== null && drawn[shown] && (
@@ -140,13 +150,15 @@ export function CategoryDonut({
         {/* The legend repeats each drawn slice's name for sighted readers
             (hidden from assistive tech, which reads the slices). A slice
             too small to draw has its row as the focusable mark instead. */}
-        <div className="min-w-48 flex-1 space-y-1.5 text-sm">
+        {/* Grows beside the donut when there's room, wraps below it when
+            not, and never forces the page wider (320px, 200% text). */}
+        <div className="min-w-0 flex-[1_1_12rem] space-y-1.5 text-sm">
           {slices.map((s, i) => {
             const zero = !drawn[i]
             return (
               <div
                 key={s.key}
-                className="flex items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                className="flex flex-wrap items-center gap-x-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 {...(zero
                   ? {
                       role: 'img',
@@ -161,16 +173,33 @@ export function CategoryDonut({
                     background: categoryColor(s.name, order, s.isOther),
                   }}
                 />
-                <span className="flex-1">{s.name}</span>
-                <span className="font-mono text-text-secondary tabular-nums">
-                  {money(s.total, currency)}
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {s.name}
                 </span>
-                <span className="w-12 text-right font-mono text-text-secondary tabular-nums">
-                  {percent(s.fraction)}
+                {/* Amounts keep at least ~10 characters a line before an
+                    extreme figure wraps (overflow-wrap would otherwise let
+                    it shrink to one character). */}
+                <span className="flex min-w-[min(100%,14ch)] flex-1 justify-end gap-2 font-mono text-text-secondary tabular-nums">
+                  <span className="min-w-0 text-right [overflow-wrap:anywhere]">
+                    {money(s.total, currency)}
+                  </span>
+                  <span className="w-12 shrink-0 text-right">
+                    {percent(s.fraction)}
+                  </span>
                 </span>
               </div>
             )
           })}
+          {/* The exact total; the ring's centre may show it shortened. */}
+          <div
+            aria-hidden
+            className="flex flex-wrap gap-x-2 border-t border-border-subtle pt-1.5 font-semibold"
+          >
+            <span className="flex-1">Total</span>
+            <span className="ml-auto min-w-0 font-mono [overflow-wrap:anywhere] tabular-nums">
+              {money(total, currency)}
+            </span>
+          </div>
         </div>
       </div>
     </ChartFrame>

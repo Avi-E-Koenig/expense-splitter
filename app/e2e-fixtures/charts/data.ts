@@ -63,3 +63,28 @@ export const activity: ChartActivity[] = [
     groupAmount: 50000n,
   },
 ]
+
+/** The extreme case: the largest amount, long names (reflow at 320px). */
+export const extremeMembers: ChartMember[] = [
+  {
+    id: 'long',
+    name: 'Maximiliana Wolfeschlegelsteinhausenbergerdorff',
+    removed: false,
+  },
+  { id: 'short', name: 'Bo', removed: false },
+]
+
+export const extremeActivity: ChartActivity[] = [
+  expense('x1', '2024-03-15', 999_999_999_999_999n, 'Other', 'long', [
+    'long',
+    'short',
+  ]),
+  expense(
+    'x2',
+    '2024-03-16',
+    1n,
+    'Supercalifragilisticexpialidocious souvenirs and assorted trinkets',
+    'short',
+    ['short'],
+  ),
+]

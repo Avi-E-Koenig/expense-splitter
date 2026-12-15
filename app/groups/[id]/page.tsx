@@ -13,6 +13,7 @@ import {
   filtersToSearch,
   isFiltering,
   parseFilters,
+  toChartFilters,
   withFilters,
 } from '@/lib/dashboard/filters'
 import { money } from '@/lib/dashboard/present'
@@ -32,6 +33,7 @@ import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
 import { BalanceCard } from '../_components/balance-card'
 import { FilterForm } from '../_components/filters/filter-form'
 import { FilterStatus } from '../_components/filters/filter-status'
+import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
@@ -113,7 +115,7 @@ async function Dashboard({
   const ctx = you && entryContext(dashboard, userId, you.id)
 
   // Source order is the reading order: your position first, then the
-  // members, then activity. From lg up, activity moves to the wide left
+  // members, then activity, then the charts. From lg up, activity moves to the wide left
   // column beside them, and the add-expense form opens at the top of the
   // right column (below lg it slides up over the page instead).
   const page = (
@@ -189,6 +191,12 @@ async function Dashboard({
             members={members}
             activity={shown}
             emptyMessage={emptyMessage}
+          />
+          <GroupCharts
+            group={group}
+            members={members}
+            activity={activity}
+            filters={toChartFilters(filters)}
           />
           <SpendingBreakdown
             group={group}
