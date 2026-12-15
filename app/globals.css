@@ -15,6 +15,22 @@
     var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
 }
 
+/* dark: matches exactly when tokens.css switches to its dark palette:
+   a manual data-theme="dark", or a dark OS unless light was chosen. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(
+      :root:not([data-theme='light']),
+      :root:not([data-theme='light']) *
+    ) {
+      @slot;
+    }
+  }
+}
+
 @layer base {
   body {
     background-color: var(--color-bg-primary);

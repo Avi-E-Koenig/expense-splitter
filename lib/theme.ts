@@ -1,0 +1,62 @@
+// Theme = the starter's strategy (starter/tokens.css): no data-theme on
+// <html> follows the OS; data-theme="light" | "dark" is a saved manual choice.
+
+export type Theme = 'light' | 'dark'
+
+export const THEME_STORAGE_KEY = 'theme'
+const CHANGE_EVENT = 'themechange'
+const DARK_QUERY = '(prefers-color-scheme: dark)'
+
+export function parseTheme(value: unknown): Theme | null {
+  return value === 'light' || value === 'dark' ? value : null
+}
+
+/**
+ * Runs inline in <head> before first paint, so a saved choice is applied
+ * before anything renders (no flash). Kept static, with no per-request
+ * values, so a future CSP can allow it by hash. Only a valid value is
+ * written to the DOM.
+ */
+export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}})()`
+
+/** The theme on screen now: the manual choice if any, otherwise the OS. */
+export function getTheme(): Theme {
+  const chosen = parseTheme(document.documentElement.getAttribute('data-theme'))
+  if (chosen) return chosen
+  return window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light'
+}
+
+/** Applies a manual choice and saves it; storage may be unavailable. */
+export function setTheme(theme: Theme): void {
+  document.documentElement.setAttribute('data-theme', theme)
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme)
+  } catch {
+    // Private mode or blocked storage: the choice lasts for this page only.
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT))
+}
+
+/**
+ * Notifies on anything that can change the visible theme: a toggle here, a
+ * toggle in another tab (storage event) or an OS switch while following it.
+ */
+export function subscribeToTheme(onChange: () => void): () => void {
+  const media = window.matchMedia(DARK_QUERY)
+  const onStorage = (event: StorageEvent) => {
+    // key is null when another tab calls localStorage.clear().
+    if (event.key !== null && event.key !== THEME_STORAGE_KEY) return
+    const theme = parseTheme(event.newValue)
+    if (theme) document.documentElement.setAttribute('data-theme', theme)
+    else document.documentElement.removeAttribute('data-theme')
+    onChange()
+  }
+  media.addEventListener('change', onChange)
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(CHANGE_EVENT, onChange)
+  return () => {
+    media.removeEventListener('change', onChange)
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(CHANGE_EVENT, onChange)
+  }
+}
