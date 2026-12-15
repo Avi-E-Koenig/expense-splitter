@@ -104,7 +104,7 @@ describe('chart formatting', () => {
       ),
     ).toBe('March 2024')
     expect(periodTick(bucket, 'week')).toBe('Mar 4')
-    expect(periodTick(bucket, 'month')).toBe('Mar')
+    expect(periodTick(bucket, 'month')).toBe('Mar 24')
   })
 
   it('names a month clipped by a range by its real days', () => {
@@ -116,6 +116,31 @@ describe('chart formatting', () => {
     expect(label('2024-02-01', '2024-02-10')).toBe('Feb 1\u2009–\u200910, 2024')
     expect(label('2024-02-01', '2024-02-29')).toBe('February 2024')
     expect(label('0099-12-01', '0099-12-31')).toBe('December 99')
+  })
+
+  it('names quarters, years, decades and centuries', () => {
+    const b = (start: string, end: string) => ({
+      start,
+      end,
+      total: 0n,
+      count: 0,
+    })
+    expect(periodLabel(b('2024-04-01', '2024-06-30'), 'quarter')).toBe(
+      'Q2 2024',
+    )
+    expect(periodTick(b('2024-04-01', '2024-06-30'), 'quarter')).toBe('Q2 2024')
+    expect(periodLabel(b('2024-01-01', '2024-12-31'), 'year')).toBe('2024')
+    expect(periodLabel(b('2020-01-01', '2029-12-31'), 'decade')).toBe(
+      '2020 – 2029',
+    )
+    expect(periodTick(b('2020-01-01', '2029-12-31'), 'decade')).toBe('2020s')
+    expect(periodLabel(b('1900-01-01', '1999-12-31'), 'century')).toBe(
+      '1900 – 1999',
+    )
+    // Clipped by a range: its real days.
+    expect(periodLabel(b('0001-01-01', '0099-12-31'), 'century')).toBe(
+      'Jan 1, 1\u2009–\u2009Dec 31, 99',
+    )
   })
 
   it('counts expenses', () => {

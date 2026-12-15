@@ -9,7 +9,7 @@
 import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { niceTicks } from './scale'
-import type { Granularity, TimeBucket } from './shape'
+import { naturalPeriod, type Granularity, type TimeBucket } from './shape'
 
 const LOCALE = 'en-US'
 
@@ -107,34 +107,59 @@ const utc = (options: Intl.DateTimeFormatOptions) =>
 const fullDay = utc({ month: 'short', day: 'numeric', year: 'numeric' })
 const shortDay = utc({ month: 'short', day: 'numeric' })
 const monthYear = utc({ month: 'long', year: 'numeric' })
-const shortMonth = utc({ month: 'short' })
+const shortMonthYear = utc({ month: 'short', year: '2-digit' })
 
 const date = (day: string) => new Date(`${day}T00:00:00Z`)
 
+const yearOf = (day: string) => date(day).getUTCFullYear()
+const quarterOf = (day: string) => Math.floor(date(day).getUTCMonth() / 3) + 1
+
+/** The bucket covers its whole natural period (not clipped by a range). */
+function isWhole(bucket: TimeBucket, granularity: Granularity): boolean {
+  const natural = naturalPeriod(bucket.start, granularity)
+  return natural.start === bucket.start && natural.end === bucket.end
+}
+
 /**
  * The full name of a period: "Mar 4, 2024", "Mar 4 – 10, 2024", "March
- * 2024". A month clipped by a filter range reads as its real days
- * ("Mar 20 – 31, 2024"), never as the whole month.
+ * 2024", "Q1 2024", "2024", "2020 – 2029", "1901 – 2000". A period clipped
+ * by a filter range reads as its real days ("Mar 20 – 31, 2024"), never
+ * as the whole period.
  */
 export function periodLabel(bucket: TimeBucket, granularity: Granularity) {
   if (granularity === 'day') return fullDay.format(date(bucket.start))
-  if (granularity === 'month' && isWholeMonth(bucket)) {
-    return monthYear.format(date(bucket.start))
+  if (granularity === 'week' || !isWhole(bucket, granularity)) {
+    return fullDay.formatRange(date(bucket.start), date(bucket.end))
   }
-  return fullDay.formatRange(date(bucket.start), date(bucket.end))
+  const year = yearOf(bucket.start)
+  switch (granularity) {
+    case 'month':
+      return monthYear.format(date(bucket.start))
+    case 'quarter':
+      return `Q${quarterOf(bucket.start)} ${year}`
+    case 'year':
+      return String(year)
+    default:
+      return `${year} – ${yearOf(bucket.end)}`
+  }
 }
 
-/** Starts on the 1st and ends on the month's last day. */
-function isWholeMonth({ start, end }: TimeBucket): boolean {
-  const dayAfter = new Date(date(end).getTime() + 86_400_000)
-  return start.endsWith('-01') && dayAfter.getUTCDate() === 1
-}
-
-/** A short axis tick for a period: "Mar 4" or "Mar". */
+/** A short axis tick: "Mar 4", "Mar 24", "Q1 2024", "2024", "1990s". */
 export function periodTick(bucket: TimeBucket, granularity: Granularity) {
-  return (granularity === 'month' ? shortMonth : shortDay).format(
-    date(bucket.start),
-  )
+  const year = yearOf(bucket.start)
+  switch (granularity) {
+    case 'day':
+    case 'week':
+      return shortDay.format(date(bucket.start))
+    case 'month':
+      return shortMonthYear.format(date(bucket.start))
+    case 'quarter':
+      return `Q${quarterOf(bucket.start)} ${year}`
+    case 'year':
+      return String(year)
+    default:
+      return `${year}s`
+  }
 }
 
 /** "1 expense", "3 expenses". */
