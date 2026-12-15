@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   axisMoney,
+  centerMoney,
   minorStep,
   moneyAxis,
   expenseCount,
@@ -17,6 +18,13 @@ describe('chart formatting', () => {
   it('formats exact amounts with the currency’s own decimals', () => {
     expect(money(123456n, 'USD')).toBe('$1,234.56')
     expect(money(84000n, 'JPY')).toBe('¥84,000')
+  })
+
+  it('shortens only a long total for the donut centre', () => {
+    expect(centerMoney(160174n, 'USD')).toBe('$1,601.74')
+    expect(centerMoney(1234567n, 'USD')).toBe('$12.3K')
+    expect(centerMoney(999999999999999999n, 'USD')).toBe('$10,000T')
+    expect(centerMoney(84000n, 'JPY')).toBe('¥84,000')
   })
 
   it('converts minor units to major for geometry', () => {

@@ -86,7 +86,7 @@ export function ChartFrame({
     <figure
       ref={figure}
       aria-labelledby={titleId}
-      className={`${SERIES_VARS} rounded-lg border border-border bg-surface p-4`}
+      className={`${SERIES_VARS} min-w-0 rounded-lg border border-border bg-surface p-4`}
     >
       <figcaption className="mb-3">
         <h3 id={titleId} className="text-base font-semibold">
@@ -126,7 +126,17 @@ export function ChartFrame({
               {exportState === 'failed' ? 'Couldn’t export the image.' : ''}
             </p>
           </div>
-          <div id={tableId} hidden={!open} className="mt-2 overflow-x-auto">
+          {/* A data table may scroll sideways when narrow (WCAG 1.4.10
+              exempts two-dimensional tables); the scroller takes focus so
+              keyboard users can scroll it. */}
+          <div
+            id={tableId}
+            hidden={!open}
+            role="region"
+            aria-label={`${title}: table`}
+            tabIndex={0}
+            className="mt-2 overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-focus"
+          >
             {table}
           </div>
         </>
@@ -170,14 +180,14 @@ export function DataTable({
                 <th
                   key={i}
                   scope="row"
-                  className="py-1.5 text-left font-normal"
+                  className="py-1.5 text-left font-normal [overflow-wrap:anywhere]"
                 >
                   {cell}
                 </th>
               ) : (
                 <td
                   key={i}
-                  className="py-1.5 text-right font-mono tabular-nums"
+                  className="py-1.5 text-right font-mono [overflow-wrap:anywhere] tabular-nums"
                 >
                   {cell}
                 </td>

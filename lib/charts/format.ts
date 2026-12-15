@@ -18,6 +18,29 @@ export function money(minor: bigint, currency: CurrencyCode): string {
   return formatMoney(minor, currency, LOCALE)
 }
 
+const centerCompact = new Map<CurrencyCode, Intl.NumberFormat>()
+
+/**
+ * A total short enough for the donut's hole: exact up to 9 characters
+ * ("$1,601.74"), otherwise compact ("$10T"). The exact figure is always
+ * in the caption and legend.
+ */
+export function centerMoney(minor: bigint, currency: CurrencyCode): string {
+  const exact = money(minor, currency)
+  if (exact.length <= 9) return exact
+  let format = centerCompact.get(currency)
+  if (!format) {
+    format = new Intl.NumberFormat(LOCALE, {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      maximumSignificantDigits: 3,
+    })
+    centerCompact.set(currency, format)
+  }
+  return format.format(toMajor(minor, currency))
+}
+
 /** Major units as a float, for geometry only. */
 export function toMajor(minor: bigint, currency: CurrencyCode): number {
   return Number(minor) / 10 ** minorUnits(currency)
