@@ -124,8 +124,9 @@ export default function Privacy() {
           <li>
             Only this browser can open your demo, through its sign-in cookie
             (see below). If you clear your cookies, or choose{' '}
-            <strong>Start a new demo</strong> (which ends the earlier session),
-            you lose access to the earlier demo.
+            <strong>Start a new demo</strong>, this browser&apos;s access is
+            replaced by the new demo&apos;s and you lose access to the earlier
+            one. We also try to revoke the earlier session; that is best effort.
           </li>
           <li>
             Please don&apos;t enter sensitive or real financial information in
@@ -133,8 +134,8 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Keeping a guest&apos;s data by creating an account is planned, not
-          available yet.
+          Keeping a guest&apos;s data by creating an account isn&apos;t
+          available through the app yet.
         </p>
       </Section>
 
@@ -146,9 +147,10 @@ export default function Privacy() {
             <strong>Sign-in cookies</strong> keep you signed in, as a guest or
             with an account. Each one expires 400 days after it was last
             renewed, and it&apos;s renewed whenever your session refreshes while
-            you use the app. Your session can end sooner: signing out, starting
-            a new demo, or our ending the session makes the cookie useless
-            before it expires.
+            you use the app. Your session can end sooner, for example when you
+            sign out or a new demo replaces it. Revoking a session is best
+            effort: a short-lived sign-in token already issued stays valid until
+            it expires (about an hour).
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is
@@ -179,8 +181,8 @@ export default function Privacy() {
           else in your Google account.
         </p>
         <p>
-          Linking Google to an existing guest account is planned, not available
-          yet.
+          Linking Google to an existing guest account isn&apos;t available
+          through the app yet.
         </p>
       </Section>
 
@@ -242,8 +244,9 @@ export default function Privacy() {
             <strong>Your account:</strong> until it&apos;s deleted (see above).
           </li>
           <li>
-            <strong>Guest accounts:</strong> no automatic deletion yet; until
-            you ask us to delete one. We plan to set a retention period.
+            <strong>Guest accounts:</strong> no automatic deletion yet. Guest
+            records stay unless we delete them after a verified request. We plan
+            to set a retention period.
           </li>
           <li>
             <strong>Shared records:</strong> for as long as the group exists,
@@ -251,8 +254,16 @@ export default function Privacy() {
             group.
           </li>
           <li>
-            <strong>Request logs:</strong> for as long as our hosting and
-            sign-in providers keep them, under their own retention policies.
+            <strong>Request logs:</strong> on our current plans, Supabase keeps
+            API and database logs for 1 day and auth audit logs for 24 hours (
+            <External href="https://supabase.com/pricing">
+              Supabase&apos;s schedule
+            </External>
+            ), and Vercel keeps runtime logs for 1 hour (
+            <External href="https://vercel.com/docs/limits">
+              Vercel&apos;s schedule
+            </External>
+            ).
           </li>
           <li>
             <strong>Emails you send us:</strong> as long as needed to handle

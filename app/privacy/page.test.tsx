@@ -181,3 +181,43 @@ it('names every form Turnstile protects', () => {
   ])
     expect(turnstile).toHaveTextContent(form)
 })
+
+// Review round 2 (#63).
+it('makes revoking the replaced demo session best effort', () => {
+  render(<Privacy />)
+  const text = `${section(/guest mode/i).textContent} ${section(/browser storage/i).textContent}`
+  expect(text).toMatch(/best.effort/i)
+  expect(text).toMatch(/replace/i)
+  expect(text).not.toMatch(/ends the earlier session/i)
+  expect(text).not.toMatch(/makes the cookie useless/i)
+})
+
+it('says guest conversion and Google linking are not in the app UI yet', () => {
+  render(<Privacy />)
+  expect(section(/guest mode/i)).toHaveTextContent(/through the app yet/i)
+  expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
+})
+
+it('keeps guest records unless deleted after a verified request', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/unless .* verified request/i)
+  expect(keep).not.toHaveTextContent(/until you ask us to delete one/i)
+})
+
+it('gives the providers’ log retention periods and links their schedules', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/1 day/i)
+  expect(keep).toHaveTextContent(/24 hours/i)
+  expect(keep).toHaveTextContent(/1 hour/i)
+  const hrefs = [...keep.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toEqual(
+    expect.arrayContaining([
+      'https://supabase.com/pricing',
+      'https://vercel.com/docs/limits',
+    ]),
+  )
+})
