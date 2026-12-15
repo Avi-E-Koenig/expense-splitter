@@ -41,6 +41,16 @@
 # pass CONFIRM=<project ref>.
 set -euo pipefail
 set +x # never trace: the commands below handle secret values
+# Internal names come from nowhere but this script. Assigning "" to a
+# variable inherited from the caller keeps its export attribute, so later
+# values (the backup, the templates) would reach every child process, and
+# an oversized one breaks exec (even the EXIT trap's rm). unset drops the
+# variable and its export attribute; the reset below then starts each one
+# empty and unexported.
+unset -v answer api backup backup_file batch body build count d_keys \
+  env_file expect expect_file file keys line link method nulls pair \
+  payload_file plan pre ref require saved secrets site status \
+  template_keys tmp_files token_file type verify_only
 
 batch="${1:?usage: configure-prod-auth.sh <A|B|C|D|D-rollback-templates|D-rollback>[-verify] [env-file]}"
 env_file="${2:-$HOME/.config/expense-splitter/.env}"

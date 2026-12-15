@@ -38,7 +38,8 @@ const good = {
   TURNSTILE_SECRET_KEY: SECRETS[2],
 }
 
-// The stub: routes come from STUB_ROUTES ({"METHOD URL": {status, body}}),
+// The stub: routes come from the file STUB_ROUTES names ({"METHOD URL":
+// {status, body}}; a file, so a large body fits),
 // every call is logged to STUB_LOG, an unknown route exits 99.
 const STUB = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -62,9 +63,14 @@ method ??= data === undefined ? 'GET' : 'POST'
 const stdin = data === '@-' ? fs.readFileSync(0, 'utf8')
   : data?.startsWith('@') ? fs.readFileSync(data.slice(1), 'utf8') : ''
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ method, url, args, stdin }) + '\\n')
+// What this child inherited: the lower-case (internal) names and the size.
+if (process.env.STUB_ENV_LOG) fs.appendFileSync(process.env.STUB_ENV_LOG, JSON.stringify({
+  names: Object.keys(process.env).filter((k) => /^[a-z][a-z_]*$/.test(k)), // not bash's _
+  bytes: Object.entries(process.env).reduce((n, [k, v]) => n + k.length + v.length + 2, 0),
+}) + '\\n')
 // A route may list several responses: the nth call gets the nth (the last
 // repeats), counted from the log, which already holds this call.
-let route = JSON.parse(process.env.STUB_ROUTES || '{}')[method + ' ' + url]
+let route = JSON.parse(fs.readFileSync(process.env.STUB_ROUTES, 'utf8'))[method + ' ' + url]
 if (Array.isArray(route)) {
   const seen = fs.readFileSync(process.env.STUB_LOG, 'utf8').trim().split('\\n')
     .map((l) => JSON.parse(l)).filter((c) => c.method === method && c.url === url).length
@@ -113,13 +119,15 @@ function runScript(
   cwd?: string,
 ) {
   const log = join(home, 'curl.log')
+  const routesFile = join(home, 'routes.json')
+  writeFileSync(routesFile, JSON.stringify(routes))
   const r = spawnSync('bash', [resolve(script), ...args], {
     cwd,
     env: {
       PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
       HOME: home,
       STUB_LOG: log,
-      STUB_ROUTES: JSON.stringify(routes),
+      STUB_ROUTES: routesFile,
       ...env,
     } as unknown as NodeJS.ProcessEnv,
     encoding: 'utf8',
@@ -609,6 +617,53 @@ describe('configure-prod-auth.sh', () => {
       expect(unset.status).toBe(1)
       expect(unset.out).toContain('NULL (unset; see ALLOW_NULL_BACKUP)')
       expect(unset.calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('inherited exported names reach no child, even with an oversized backup', () => {
+      const { home } = sandbox({})
+      const tmp = join(home, 'tmp')
+      mkdirSync(tmp)
+      const envLog = join(home, 'env.log')
+      // A previous template well over exec's 128 KiB per-entry limit.
+      const big = 'x'.repeat(200 * 1024)
+      const { status, out, calls } = run(
+        'D',
+        {
+          [`GET ${API}`]: [
+            {
+              status: 200,
+              body: {
+                ...settled,
+                ...previous,
+                mailer_templates_recovery_content: big,
+              },
+            },
+            { status: 200, body: { ...settled, ...applied } },
+          ],
+          [`PATCH ${API}`]: { status: 200 },
+        },
+        {
+          CONFIRM: PROD,
+          TMPDIR: tmp,
+          STUB_ENV_LOG: envLog,
+          ...contaminated(home),
+        },
+        home,
+      )
+      expect(out).toContain('Batch applied and verified.')
+      expect(status).toBe(0)
+      expect(calls.map((c) => c.method)).toEqual(['GET', 'PATCH', 'GET'])
+      const children = readFileSync(envLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as { names: string[]; bytes: number })
+      expect(children).toHaveLength(3)
+      for (const c of children) {
+        expect(c.names).toEqual([])
+        expect(c.bytes).toBeLessThan(64 * 1024)
+      }
+      // The EXIT trap ran: no private temp file is left.
+      expect(readdirSync(tmp)).toEqual([])
     })
 
     it('D-inspect: one GET, null/set/missing per field, no values', () => {
