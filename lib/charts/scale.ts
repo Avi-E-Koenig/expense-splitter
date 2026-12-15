@@ -125,10 +125,18 @@ export function sliceAngles(totals: readonly bigint[]): SliceAngles[] {
   const turn = (part: bigint) =>
     whole === 0n ? 0 : (2 * Math.PI * Number(part)) / Number(whole)
   let running = 0n
+  let previous = 0
   return totals.map((total) => {
-    const start = turn(running)
+    // Each slice starts where the last ended, and an empty one stays empty.
+    const start = previous
     running += total
-    const end = running === whole && whole !== 0n ? 2 * Math.PI : turn(running)
+    const end =
+      total === 0n
+        ? start
+        : running === whole
+          ? 2 * Math.PI
+          : Math.max(start, turn(running))
+    previous = end
     return { start, end, mid: (start + end) / 2 }
   })
 }
