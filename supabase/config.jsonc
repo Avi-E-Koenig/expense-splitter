@@ -276,7 +276,9 @@
       // On, as in production: Mailpit catches the confirmation email.
       "enable_confirmations": true,
       // If enabled, users will need to reauthenticate or have logged in recently to change their password.
-      "secure_password_change": false,
+      // On, as in production (batch D): an old session needs a recent sign-in
+      // or a reauthentication code to change the password.
+      "secure_password_change": true,
       // If enabled, users will need to provide their current password to change their password, unless
       // they signed in with a one-time password, magic link, or recovery link.
       // "require_current_password": true,

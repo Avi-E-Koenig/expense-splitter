@@ -28,6 +28,8 @@ export type FormState = {
   sent?: boolean
   /** New password: saved. */
   done?: boolean
+  /** New password: Auth wants a reauthentication code (emailed). */
+  reauth?: boolean
 }
 
 const text = (data: FormData, name: string) => {
@@ -131,6 +133,16 @@ export async function requestReset(
   return 'sent' in outcome ? { email, sent: true } : { email, ...outcome }
 }
 
+/**
+ * Sets a new password. The page sends who it showed ("user", "session");
+ * if another account (or another session) is signed in by the submit,
+ * nothing changes. A guest has no password to set.
+ *
+ * secure_password_change is on: a session older than Auth's window needs
+ * a code. Auth answers reauthentication_needed; we ask it to email one
+ * (reauthenticate) and the form comes back with a code field, sent as the
+ * nonce on the next submit.
+ */
 export async function updatePassword(
   _: FormState,
   data: FormData,
@@ -144,20 +156,54 @@ export async function updatePassword(
       fields: { password: 'The two passwords don’t match.' },
     }
   }
-  const result = await call(async () => {
+  const code = text(data, 'code').trim()
+
+  const result = await call(async (): Promise<FormState> => {
     const supabase = await createActionClient()
-    // Ask Auth, not the cookie: the session may have been revoked.
-    const { data: user, error } = await supabase.auth.getUser()
-    if (error || !user.user) {
-      return { error: error ?? { name: 'AuthSessionMissingError' } }
+    const { data: verified } = await supabase.auth.getClaims()
+    const claims = verified?.claims
+    if (!claims || claims.is_anonymous) {
+      return { email: '', message: SIGN_IN_FIRST }
     }
-    return supabase.auth.updateUser({ password })
+    if (
+      claims.sub !== text(data, 'user') ||
+      claims.session_id !== text(data, 'session')
+    ) {
+      return { email: '', message: ACCOUNT_CHANGED }
+    }
+    // Ask Auth, not the cookie: the session may have been revoked.
+    const { data: user, error: userError } = await supabase.auth.getUser()
+    if (userError || user.user?.id !== claims.sub) {
+      return outcomeState(
+        userError ?? { name: 'AuthSessionMissingError' },
+        !!code,
+      )
+    }
+    const { error } = await supabase.auth.updateUser({
+      password,
+      ...(code ? { nonce: code } : {}),
+    })
+    if (error?.code === 'reauthentication_needed' && !code) {
+      const sent = await supabase.auth.reauthenticate()
+      if (sent.error) return outcomeState(sent.error, false)
+      return { email: '', reauth: true, message: REAUTH_SENT }
+    }
+    return outcomeState(error, !!code)
   })
-  if (result === 'failed') return { email: '', message: GENERIC_ERROR }
-  const outcome = updatePasswordOutcome(
-    result.error ? (result.error as AuthErrorLike) : null,
-  )
-  return 'ok' in outcome ? { email: '', done: true } : { email: '', ...outcome }
+  return result === 'failed' ? { email: '', message: GENERIC_ERROR } : result
+}
+
+const SIGN_IN_FIRST = 'Sign in with your account to set a password.'
+const ACCOUNT_CHANGED =
+  'Who’s signed in here changed since this page opened. Reload it and check the account.'
+const REAUTH_SENT =
+  'To confirm it’s you, we emailed you a 6-digit code. Enter it below and save again.'
+
+// A failed attempt with a code keeps the code field on screen.
+function outcomeState(e: AuthErrorLike | null, reauth: boolean): FormState {
+  const outcome = updatePasswordOutcome(e)
+  if ('ok' in outcome) return { email: '', done: true }
+  return { email: '', ...outcome, ...(reauth ? { reauth: true } : {}) }
 }
 
 /**

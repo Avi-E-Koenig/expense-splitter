@@ -1,0 +1,118 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const auth = {
+  getClaims: vi.fn(),
+  getUser: vi.fn(),
+  updateUser: vi.fn(),
+  reauthenticate: vi.fn(),
+}
+vi.mock('@/lib/supabase/server', () => ({
+  createActionClient: async () => ({ auth }),
+}))
+vi.mock('next/headers', () => ({ cookies: async () => ({ getAll: () => [] }) }))
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => {
+    throw new Error(`REDIRECT ${url}`)
+  },
+}))
+
+const { updatePassword } = await import('./actions')
+
+const PASSWORD = 'a-new-password-1'
+function form(extra: Record<string, string> = {}) {
+  const data = new FormData()
+  const fields = {
+    password: PASSWORD,
+    confirm: PASSWORD,
+    user: 'user-a',
+    session: 'session-a',
+    ...extra,
+  }
+  for (const [k, v] of Object.entries(fields)) data.set(k, v)
+  return data
+}
+const submit = (extra?: Record<string, string>) =>
+  updatePassword({ email: '' }, form(extra))
+
+const signedIn = (claims: Record<string, unknown> | null) =>
+  auth.getClaims.mockResolvedValue({ data: claims ? { claims } : null })
+
+beforeEach(() => {
+  for (const fn of Object.values(auth)) fn.mockReset()
+  signedIn({ sub: 'user-a', session_id: 'session-a', is_anonymous: false })
+  auth.getUser.mockResolvedValue({
+    data: { user: { id: 'user-a' } },
+    error: null,
+  })
+  auth.updateUser.mockResolvedValue({ error: null })
+  auth.reauthenticate.mockResolvedValue({ error: null })
+})
+
+describe('updatePassword', () => {
+  it('sets the password for the account the page showed', async () => {
+    expect(await submit()).toEqual({ email: '', done: true })
+    expect(auth.updateUser).toHaveBeenCalledWith({ password: PASSWORD })
+  })
+
+  it.each([
+    ['another account', { user: 'user-b' }],
+    ['another session of the same account', { session: 'session-b' }],
+    ['no binding at all (a direct call)', { user: '', session: '' }],
+  ])('refuses when the page showed %s', async (_, extra) => {
+    const state = await submit(extra)
+    expect(state.message).toMatch(/changed since this page opened/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('refuses a guest, and nobody', async () => {
+    signedIn({ sub: 'user-a', session_id: 'session-a', is_anonymous: true })
+    expect((await submit()).message).toMatch(/Sign in with your account/)
+    signedIn(null)
+    expect((await submit()).message).toMatch(/Sign in with your account/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('refuses when Auth no longer knows the user', async () => {
+    auth.getUser.mockResolvedValue({
+      data: { user: null },
+      error: { name: 'AuthSessionMissingError', status: 400 },
+    })
+    expect((await submit()).message).toMatch(/session has ended/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('an old session: emails a code, then sends it as the nonce', async () => {
+    auth.updateUser.mockResolvedValueOnce({
+      error: { code: 'reauthentication_needed', status: 400 },
+    })
+    const first = await submit()
+    expect(first).toMatchObject({ reauth: true, message: /6-digit code/ })
+    expect(auth.reauthenticate).toHaveBeenCalledTimes(1)
+
+    expect(await submit({ code: ' 123456 ' })).toEqual({
+      email: '',
+      done: true,
+    })
+    expect(auth.updateUser).toHaveBeenLastCalledWith({
+      password: PASSWORD,
+      nonce: '123456',
+    })
+  })
+
+  it('a wrong code stays on the code step with a field error', async () => {
+    auth.updateUser.mockResolvedValue({
+      error: { code: 'reauthentication_not_valid', status: 400 },
+    })
+    const state = await submit({ code: '000000' })
+    expect(state).toMatchObject({ reauth: true, fields: { code: /wrong/ } })
+    expect(auth.reauthenticate).not.toHaveBeenCalled()
+  })
+
+  it('checks the passwords before anything else', async () => {
+    expect((await submit({ confirm: 'different-1' })).fields?.password).toMatch(
+      /match/,
+    )
+    expect(auth.getClaims).not.toHaveBeenCalled()
+  })
+})

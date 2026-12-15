@@ -128,6 +128,12 @@ describe('updatePasswordOutcome', () => {
       fields: { password: expect.stringMatching(/stronger/) },
     })
   })
+  it('a wrong reauthentication code goes to the code field', () => {
+    expect(
+      updatePasswordOutcome(err('reauthentication_not_valid')),
+    ).toMatchObject({ fields: { code: expect.stringMatching(/code/) } })
+  })
+
   it('a lost session asks for a new link', () => {
     expect(
       updatePasswordOutcome(

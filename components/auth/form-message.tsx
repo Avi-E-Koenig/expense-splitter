@@ -24,8 +24,13 @@ export function FormMessage({
       ?.focus()
   }, [state, form])
   const ok = state.sent || state.done
+  // A request for a reauthentication code is a step, not an error.
+  const info = !ok && state.reauth && !state.fields
   return (
-    <p aria-live="polite" className={ok ? 'text-text-primary' : 'text-error'}>
+    <p
+      aria-live="polite"
+      className={ok || info ? 'text-text-primary' : 'text-error'}
+    >
       {ok ? success : state.message}
     </p>
   )

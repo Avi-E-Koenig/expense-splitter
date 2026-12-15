@@ -11,7 +11,7 @@ export type AuthErrorLike = {
   status?: number
 }
 
-export type FieldErrors = Partial<Record<'email' | 'password', string>>
+export type FieldErrors = Partial<Record<'email' | 'password' | 'code', string>>
 
 /** A form's error: one message, field messages, or both. */
 export type Failure = { message?: string; fields?: FieldErrors }
@@ -128,6 +128,13 @@ export function updatePasswordOutcome(
     }
   }
   switch (e.code) {
+    // secure_password_change: a wrong or expired reauthentication code.
+    case 'reauthentication_not_valid':
+      return {
+        fields: {
+          code: 'That code is wrong or has expired. Check the newest email.',
+        },
+      }
     case 'same_password':
       return {
         fields: { password: 'Choose a password different from your old one.' },

@@ -1,5 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { expect, test } from '@playwright/test'
+import pg from 'pg'
+import { assertLocalDbUrl } from '../../test/db/local-url'
 import { assertLocalHttpOrigin } from '../../test/local-stack'
 
 /**
@@ -247,4 +249,71 @@ export async function appEmailLink(to: string, type: string) {
   expect(url.origin).toBe(LOCAL_SITE_URL)
   expect(url.searchParams.get('type')).toBe(type)
   return url.pathname + url.search
+}
+
+/** Specs that touch the database directly also need DB_URL (local only). */
+export const needsDb = () =>
+  test.skip(!process.env.DB_URL, 'needs DB_URL for the local stack')
+
+/**
+ * Backdates the session behind these cookies by two days, past Auth's
+ * window for changing a password without reauthentication.
+ */
+export async function ageSession(cookies: Cookie[]) {
+  const stored = readSession(cookies)
+  if (!stored) throw new Error('no session cookie')
+  const claims = JSON.parse(
+    Buffer.from(
+      stored.session.access_token.split('.')[1],
+      'base64url',
+    ).toString(),
+  ) as { session_id: string }
+  const client = new pg.Client({
+    connectionString: assertLocalDbUrl(process.env.DB_URL),
+  })
+  await client.connect()
+  try {
+    const { rowCount } = await client.query(
+      "update auth.sessions set created_at = now() - interval '2 days' where id = $1",
+      [claims.session_id],
+    )
+    expect(rowCount).toBe(1)
+  } finally {
+    await client.end()
+  }
+}
+
+/** The 6-digit code in the newest email to `to` (reauthentication). */
+export async function emailCode(to: string, after: number) {
+  const mailpit = mailpitOrigin()
+  let code: string | undefined
+  await expect
+    .poll(
+      async () => {
+        const res = await localFetch(
+          `${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
+        )
+        const newest = (await res.json()).messages?.[0]
+        if (!newest || Date.parse(newest.Created) < after) return undefined
+        const message = await (
+          await localFetch(`${mailpit}/api/v1/message/${newest.ID}`)
+        ).json()
+        code = /\b(\d{6})\b/.exec(message.Text as string)?.[1]
+        return code
+      },
+      { timeout: 10_000 },
+    )
+    .toBeTruthy()
+  return code!
+}
+
+/** Whether a password signs this email in (at the API, with CAPTCHA). */
+export async function passwordWorks(email: string, password: string) {
+  const { client } = cookieJarClient()
+  const { error } = await client.auth.signInWithPassword({
+    email,
+    password,
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
+  })
+  return !error
 }
