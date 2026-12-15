@@ -26,7 +26,6 @@ permissions:
 
 env:
   CANONICAL_URL: https://split.avi-koenig.dev
-  VERCEL_CLI: vercel@69.2.0
 
 jobs:
   tests:
@@ -132,8 +131,8 @@ jobs:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
     steps:
-      # A fresh checkout with no npm install: the CLI uploads the working
-      # tree, and Vercel builds it with the Production environment's vars.
+      # A fresh checkout with no npm install in it: the CLI uploads the
+      # working tree, and Vercel builds it with the Production env's vars.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -141,6 +140,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # The pinned CLI from its own lockfile, installed outside the checkout
+      # (so it is never uploaded) and before any step holds VERCEL_TOKEN.
+      - name: Install the Vercel CLI
+        run: |
+          mkdir "$RUNNER_TEMP/vercel-cli"
+          cp tools/vercel-cli/package.json tools/vercel-cli/package-lock.json "$RUNNER_TEMP/vercel-cli/"
+          npm ci --prefix "$RUNNER_TEMP/vercel-cli" --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/vercel-cli/node_modules/.bin" >> "$GITHUB_PATH"
       # An older run (a re-run, or one that waited) must never deploy over
       # a newer release.
       - name: This commit is still main's head
@@ -148,7 +155,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Deploy
-        run: npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN"
+        run: vercel deploy --prod --yes --token "$VERCEL_TOKEN"
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Smoke production
