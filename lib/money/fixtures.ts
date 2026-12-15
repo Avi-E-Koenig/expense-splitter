@@ -1,8 +1,8 @@
 /**
  * The FM edge-case expenses from data/sample-groups.json, in minor units.
  *
- * `members` lists everyone in the split, with `order` = the member's index
- * in the group's `members` array. `fmSplits` is what the FM data states for
+ * `members` lists everyone in the split (ids from FM_MEMBER_IDS), with
+ * `order` = the member's index in the group's `members` array. `fmSplits` is what the FM data states for
  * each member. The spec says the seed data "doesn't guarantee one fixed rule"
  * for the leftover unit, so `fmSplits` is FM's answer, not automatically
  * ours: Avi decides which ones to assert against.
@@ -11,6 +11,31 @@
  * 24.5 → 2450n); a test in this folder can cross-check them against the JSON.
  */
 import type { MinorUnits } from './types'
+
+/**
+ * allocate requires canonical lowercase UUIDs, so each FM member id maps to
+ * a fixed UUID, numbered group by group in member order (so id order
+ * agrees with `order`). A test of the id tie-break should build its own
+ * parts rather than rely on these.
+ */
+export const FM_MEMBER_IDS = {
+  mem_alex: '00000000-0000-4000-8000-000000000001',
+  mem_jordan: '00000000-0000-4000-8000-000000000002',
+  mem_sam: '00000000-0000-4000-8000-000000000003',
+  mem_taylor: '00000000-0000-4000-8000-000000000004',
+  mem_riley: '00000000-0000-4000-8000-000000000005',
+  mem_casey: '00000000-0000-4000-8000-000000000006',
+  mem_drew: '00000000-0000-4000-8000-000000000007',
+  mem_mia: '00000000-0000-4000-8000-000000000008',
+  mem_noah: '00000000-0000-4000-8000-000000000009',
+  mem_priya: '00000000-0000-4000-8000-00000000000a',
+  mem_ethan: '00000000-0000-4000-8000-00000000000b',
+  mem_jake: '00000000-0000-4000-8000-00000000000c',
+  mem_lily: '00000000-0000-4000-8000-00000000000d',
+  mem_omar: '00000000-0000-4000-8000-00000000000e',
+  mem_rachel: '00000000-0000-4000-8000-00000000000f',
+  mem_dev: '00000000-0000-4000-8000-000000000010',
+} as const
 
 interface FixtureMember {
   readonly id: string
@@ -40,15 +65,20 @@ export const coffeeRun: FmExpenseFixture = {
   description: 'Morning coffee run',
   currency: 'USD',
   totalMinor: 2450n,
-  payerId: 'mem_noah',
+  payerId: FM_MEMBER_IDS.mem_noah,
   splitType: 'equal',
   members: [
-    { id: 'mem_mia', order: 0 },
-    { id: 'mem_noah', order: 1 },
-    { id: 'mem_priya', order: 2 },
-    { id: 'mem_ethan', order: 3 },
+    { id: FM_MEMBER_IDS.mem_mia, order: 0 },
+    { id: FM_MEMBER_IDS.mem_noah, order: 1 },
+    { id: FM_MEMBER_IDS.mem_priya, order: 2 },
+    { id: FM_MEMBER_IDS.mem_ethan, order: 3 },
   ],
-  fmSplits: { mem_mia: 613n, mem_noah: 613n, mem_priya: 612n, mem_ethan: 612n },
+  fmSplits: {
+    [FM_MEMBER_IDS.mem_mia]: 613n,
+    [FM_MEMBER_IDS.mem_noah]: 613n,
+    [FM_MEMBER_IDS.mem_priya]: 612n,
+    [FM_MEMBER_IDS.mem_ethan]: 612n,
+  },
 }
 
 /** $142.37 / 3 (Apartment 4B, exp_102). */
@@ -57,14 +87,18 @@ export const electricity: FmExpenseFixture = {
   description: 'January electricity',
   currency: 'USD',
   totalMinor: 14237n,
-  payerId: 'mem_casey',
+  payerId: FM_MEMBER_IDS.mem_casey,
   splitType: 'equal',
   members: [
-    { id: 'mem_riley', order: 0 },
-    { id: 'mem_casey', order: 1 },
-    { id: 'mem_drew', order: 2 },
+    { id: FM_MEMBER_IDS.mem_riley, order: 0 },
+    { id: FM_MEMBER_IDS.mem_casey, order: 1 },
+    { id: FM_MEMBER_IDS.mem_drew, order: 2 },
   ],
-  fmSplits: { mem_riley: 4746n, mem_casey: 4746n, mem_drew: 4745n },
+  fmSplits: {
+    [FM_MEMBER_IDS.mem_riley]: 4746n,
+    [FM_MEMBER_IDS.mem_casey]: 4746n,
+    [FM_MEMBER_IDS.mem_drew]: 4745n,
+  },
 }
 
 /** $34.99 / 5 (Camping Weekend, exp_405). */
@@ -73,21 +107,21 @@ export const coolerAndIce: FmExpenseFixture = {
   description: 'Cooler and ice',
   currency: 'USD',
   totalMinor: 3499n,
-  payerId: 'mem_rachel',
+  payerId: FM_MEMBER_IDS.mem_rachel,
   splitType: 'equal',
   members: [
-    { id: 'mem_jake', order: 0 },
-    { id: 'mem_lily', order: 1 },
-    { id: 'mem_omar', order: 2 },
-    { id: 'mem_rachel', order: 3 },
-    { id: 'mem_dev', order: 4 },
+    { id: FM_MEMBER_IDS.mem_jake, order: 0 },
+    { id: FM_MEMBER_IDS.mem_lily, order: 1 },
+    { id: FM_MEMBER_IDS.mem_omar, order: 2 },
+    { id: FM_MEMBER_IDS.mem_rachel, order: 3 },
+    { id: FM_MEMBER_IDS.mem_dev, order: 4 },
   ],
   fmSplits: {
-    mem_jake: 700n,
-    mem_lily: 700n,
-    mem_omar: 700n,
-    mem_rachel: 700n,
-    mem_dev: 699n,
+    [FM_MEMBER_IDS.mem_jake]: 700n,
+    [FM_MEMBER_IDS.mem_lily]: 700n,
+    [FM_MEMBER_IDS.mem_omar]: 700n,
+    [FM_MEMBER_IDS.mem_rachel]: 700n,
+    [FM_MEMBER_IDS.mem_dev]: 699n,
   },
 }
 
@@ -97,19 +131,19 @@ export const fushimiInari: FmExpenseFixture = {
   description: 'Fushimi Inari snacks & drinks',
   currency: 'JPY',
   totalMinor: 4850n,
-  payerId: 'mem_jordan',
+  payerId: FM_MEMBER_IDS.mem_jordan,
   splitType: 'equal',
   members: [
-    { id: 'mem_alex', order: 0 },
-    { id: 'mem_jordan', order: 1 },
-    { id: 'mem_sam', order: 2 },
-    { id: 'mem_taylor', order: 3 },
+    { id: FM_MEMBER_IDS.mem_alex, order: 0 },
+    { id: FM_MEMBER_IDS.mem_jordan, order: 1 },
+    { id: FM_MEMBER_IDS.mem_sam, order: 2 },
+    { id: FM_MEMBER_IDS.mem_taylor, order: 3 },
   ],
   fmSplits: {
-    mem_alex: 1213n,
-    mem_jordan: 1213n,
-    mem_sam: 1212n,
-    mem_taylor: 1212n,
+    [FM_MEMBER_IDS.mem_alex]: 1213n,
+    [FM_MEMBER_IDS.mem_jordan]: 1213n,
+    [FM_MEMBER_IDS.mem_sam]: 1212n,
+    [FM_MEMBER_IDS.mem_taylor]: 1212n,
   },
 }
 
@@ -119,21 +153,21 @@ export const gasDriverZero: FmExpenseFixture = {
   description: 'Gas for the drive',
   currency: 'USD',
   totalMinor: 6540n,
-  payerId: 'mem_jake',
+  payerId: FM_MEMBER_IDS.mem_jake,
   splitType: 'exact',
   members: [
-    { id: 'mem_jake', order: 0, amountMinor: 0n },
-    { id: 'mem_lily', order: 1, amountMinor: 1635n },
-    { id: 'mem_omar', order: 2, amountMinor: 1635n },
-    { id: 'mem_rachel', order: 3, amountMinor: 1635n },
-    { id: 'mem_dev', order: 4, amountMinor: 1635n },
+    { id: FM_MEMBER_IDS.mem_jake, order: 0, amountMinor: 0n },
+    { id: FM_MEMBER_IDS.mem_lily, order: 1, amountMinor: 1635n },
+    { id: FM_MEMBER_IDS.mem_omar, order: 2, amountMinor: 1635n },
+    { id: FM_MEMBER_IDS.mem_rachel, order: 3, amountMinor: 1635n },
+    { id: FM_MEMBER_IDS.mem_dev, order: 4, amountMinor: 1635n },
   ],
   fmSplits: {
-    mem_jake: 0n,
-    mem_lily: 1635n,
-    mem_omar: 1635n,
-    mem_rachel: 1635n,
-    mem_dev: 1635n,
+    [FM_MEMBER_IDS.mem_jake]: 0n,
+    [FM_MEMBER_IDS.mem_lily]: 1635n,
+    [FM_MEMBER_IDS.mem_omar]: 1635n,
+    [FM_MEMBER_IDS.mem_rachel]: 1635n,
+    [FM_MEMBER_IDS.mem_dev]: 1635n,
   },
 }
 
@@ -143,19 +177,19 @@ export const izakayaShares: FmExpenseFixture = {
   description: 'Izakaya dinner in Dotonbori',
   currency: 'JPY',
   totalMinor: 42600n,
-  payerId: 'mem_alex',
+  payerId: FM_MEMBER_IDS.mem_alex,
   splitType: 'shares',
   members: [
-    { id: 'mem_alex', order: 0, shares: 2n },
-    { id: 'mem_jordan', order: 1, shares: 2n },
-    { id: 'mem_sam', order: 2, shares: 1n },
-    { id: 'mem_taylor', order: 3, shares: 1n },
+    { id: FM_MEMBER_IDS.mem_alex, order: 0, shares: 2n },
+    { id: FM_MEMBER_IDS.mem_jordan, order: 1, shares: 2n },
+    { id: FM_MEMBER_IDS.mem_sam, order: 2, shares: 1n },
+    { id: FM_MEMBER_IDS.mem_taylor, order: 3, shares: 1n },
   ],
   fmSplits: {
-    mem_alex: 14200n,
-    mem_jordan: 14200n,
-    mem_sam: 7100n,
-    mem_taylor: 7100n,
+    [FM_MEMBER_IDS.mem_alex]: 14200n,
+    [FM_MEMBER_IDS.mem_jordan]: 14200n,
+    [FM_MEMBER_IDS.mem_sam]: 7100n,
+    [FM_MEMBER_IDS.mem_taylor]: 7100n,
   },
 }
 
@@ -165,19 +199,19 @@ export const sushiPercent: FmExpenseFixture = {
   description: 'Sushi lunch',
   currency: 'USD',
   totalMinor: 8920n,
-  payerId: 'mem_priya',
+  payerId: FM_MEMBER_IDS.mem_priya,
   splitType: 'percent',
   members: [
-    { id: 'mem_mia', order: 0, percent: '30' },
-    { id: 'mem_noah', order: 1, percent: '20' },
-    { id: 'mem_priya', order: 2, percent: '30' },
-    { id: 'mem_ethan', order: 3, percent: '20' },
+    { id: FM_MEMBER_IDS.mem_mia, order: 0, percent: '30' },
+    { id: FM_MEMBER_IDS.mem_noah, order: 1, percent: '20' },
+    { id: FM_MEMBER_IDS.mem_priya, order: 2, percent: '30' },
+    { id: FM_MEMBER_IDS.mem_ethan, order: 3, percent: '20' },
   ],
   fmSplits: {
-    mem_mia: 2676n,
-    mem_noah: 1784n,
-    mem_priya: 2676n,
-    mem_ethan: 1784n,
+    [FM_MEMBER_IDS.mem_mia]: 2676n,
+    [FM_MEMBER_IDS.mem_noah]: 1784n,
+    [FM_MEMBER_IDS.mem_priya]: 2676n,
+    [FM_MEMBER_IDS.mem_ethan]: 1784n,
   },
 }
 
