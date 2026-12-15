@@ -239,6 +239,15 @@ describe('categoryBreakdown', () => {
     expect(got.slices.map((s) => s.name)).toEqual(names)
   })
 
+  it('never rounds a tiny share to zero', () => {
+    const got = categoryBreakdown([
+      expense('2024-01-01', 10n ** 15n, 'Rent'),
+      expense('2024-01-01', 1n, 'Gum'),
+    ])
+    expect(got.slices[1].fraction).toBeGreaterThan(0)
+    expect(got.slices[1].fraction).toBeCloseTo(1e-15, 25)
+  })
+
   it('leaves zero totals at fraction 0 rather than NaN', () => {
     const got = categoryBreakdown([expense('2024-01-01', 0n)])
     expect(got.slices[0].fraction).toBe(0)

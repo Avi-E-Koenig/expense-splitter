@@ -66,9 +66,9 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
 
 const point = (cx: number, cy: number, r: number, angle: number) =>
   // 0 rad = 12 o'clock, clockwise, like a clock face.
-  `${round(cx + r * Math.sin(angle))} ${round(cy - r * Math.cos(angle))}`
-
-const round = (n: number) => Math.round(n * 100) / 100
+  // Full float precision: rounding to pixels would make the two ends of a
+  // near-full slice (999,999 : 1) the same point, and SVG then drops the arc.
+  `${cx + r * Math.sin(angle)} ${cy - r * Math.cos(angle)}`
 
 /**
  * The SVG path of a donut slice from angle a0 to a1 (radians, clockwise from
@@ -114,20 +114,21 @@ export interface SliceAngles {
 }
 
 /**
- * Donut slice angles from fractions of the whole, clockwise from 12
- * o'clock. When the fractions add up to about 1, the last slice ends at
- * exactly a full turn, so float rounding never leaves a hairline gap.
+ * Donut slice angles, clockwise from 12 o'clock, from the slices' exact
+ * totals. Each boundary is the running total's share of the whole, so
+ * slices are contiguous, the last one ends at exactly a full turn, and a
+ * tiny slice next to a huge one keeps its own non-zero sweep. All zero:
+ * every slice is empty.
  */
-export function sliceAngles(fractions: readonly number[]): SliceAngles[] {
-  const sum = fractions.reduce((a, f) => a + f, 0)
-  let angle = 0
-  return fractions.map((fraction, i) => {
-    const start = angle
-    angle += fraction * 2 * Math.PI
-    const end =
-      i === fractions.length - 1 && Math.abs(sum - 1) < 1e-3
-        ? 2 * Math.PI
-        : angle
+export function sliceAngles(totals: readonly bigint[]): SliceAngles[] {
+  const whole = totals.reduce((a, t) => a + t, 0n)
+  const turn = (part: bigint) =>
+    whole === 0n ? 0 : (2 * Math.PI * Number(part)) / Number(whole)
+  let running = 0n
+  return totals.map((total) => {
+    const start = turn(running)
+    running += total
+    const end = running === whole && whole !== 0n ? 2 * Math.PI : turn(running)
     return { start, end, mid: (start + end) / 2 }
   })
 }

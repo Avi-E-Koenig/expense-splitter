@@ -126,7 +126,7 @@ describe('arcPath', () => {
 
 describe('sliceAngles', () => {
   it('runs contiguously and closes the ring exactly', () => {
-    const angles = sliceAngles([0.1, 0.2, 0.3, 0.399999])
+    const angles = sliceAngles([10n, 20n, 30n, 39n])
     for (let i = 1; i < angles.length; i++) {
       expect(angles[i].start).toBe(angles[i - 1].end)
     }
@@ -135,6 +135,58 @@ describe('sliceAngles', () => {
   })
 
   it('leaves an all-zero breakdown empty', () => {
-    expect(sliceAngles([0, 0]).map((a) => a.end)).toEqual([0, 0])
+    expect(sliceAngles([0n, 0n]).map((a) => a.end)).toEqual([0, 0])
+  })
+
+  it('keeps a tiny slice next to a huge one, and both draw', () => {
+    for (const totals of [
+      [999_999n, 1n],
+      [1n, 999_999n],
+      [10n ** 15n, 1n, 1n],
+    ]) {
+      const angles = sliceAngles(totals)
+      for (const { start, end } of angles) {
+        expect(end).toBeGreaterThan(start)
+        const d = arcPath(110, 110, 100, 64, start, end)
+        expect(d).not.toBe('')
+        expect(d).not.toMatch(/NaN|Infinity/)
+      }
+    }
+  })
+
+  it('gives skewed splits their exact share of the turn', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.bigInt({ min: 0n, max: 10n ** 15n }), {
+          minLength: 1,
+          maxLength: 9,
+        }),
+        (totals) => {
+          const whole = totals.reduce((a, t) => a + t, 0n)
+          const angles = sliceAngles(totals)
+          totals.forEach((t, i) => {
+            const sweep = angles[i].end - angles[i].start
+            if (t === 0n) expect(sweep).toBe(0)
+            else expect(sweep).toBeGreaterThan(0)
+            if (whole > 0n) {
+              expect(sweep / (2 * Math.PI)).toBeCloseTo(
+                Number(t) / Number(whole),
+                9,
+              )
+            }
+          })
+        },
+      ),
+    )
+  })
+})
+
+describe('arcPath on a near-full slice', () => {
+  it('starts and ends the outer arc on different points', () => {
+    const [big] = sliceAngles([999_999n, 1n])
+    const d = arcPath(110, 110, 100, 64, big.start, big.end)
+    const start = d.match(/^M (\S+ \S+)/)![1]
+    const arcEnd = d.match(/A [^A]*? (\S+ \S+) L/)![1]
+    expect(arcEnd).not.toBe(start)
   })
 })

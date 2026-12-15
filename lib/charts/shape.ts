@@ -153,10 +153,14 @@ export interface CategoryBreakdown {
 /** Seven named slices plus "Other": the eight categorical colour slots. */
 export const CATEGORY_LIMIT = 7
 
-/** total / whole as a float, computed in bigint first so no digits are lost. */
+/**
+ * part / whole as a float, never rounded to zero: a 1-cent category among
+ * millions keeps a tiny but real share. Each bigint converts with ~16
+ * significant digits, plenty for geometry.
+ */
 function fractionOf(part: bigint, whole: bigint): number {
   if (whole === 0n) return 0
-  return Number((part * 1_000_000n) / whole) / 1_000_000
+  return Number(part) / Number(whole)
 }
 
 /**

@@ -40,7 +40,7 @@ export function CategoryDonut({
     ]
   }
 
-  const arcs = sliceAngles(slices.map((s) => s.fraction))
+  const arcs = sliceAngles(slices.map((s) => s.total))
 
   const top = slices[0]
   const summary = top
