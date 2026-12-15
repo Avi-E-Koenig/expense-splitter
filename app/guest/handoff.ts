@@ -1,4 +1,4 @@
-import { type CookieOptions, createServerClient } from '@supabase/ssr'
+import type { CookieOptions } from '@supabase/ssr'
 import {
   AuthInvalidJwtError,
   type SupabaseClient,
@@ -8,7 +8,7 @@ import {
   isAuthSessionMissingError,
 } from '@supabase/supabase-js'
 import { supabasePublicConfig } from '@/lib/deploy-env'
-import { serverCookieOptions } from '@/lib/supabase/cookie-options'
+import { createSessionClient } from '@/lib/supabase/session-client'
 import { isUuid } from '@/lib/uuid'
 
 // Server-side session helpers for /guest (its page and its action).
@@ -101,18 +101,14 @@ export async function currentSession(
  * page's session until the caller copies them over.
  */
 export function detachedClient() {
-  const { url, key } = supabasePublicConfig(process.env)
   const jar = new Map<string, PendingCookie>()
-  const supabase = createServerClient(url, key, {
-    // The same options as the app's own clients (Secure on Vercel), so
-    // the cookies set from here match the ones they replace.
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: {
-      getAll: () =>
-        [...jar.values()].map(({ name, value }) => ({ name, value })),
-      setAll(toSet) {
-        for (const c of toSet) jar.set(c.name, c)
-      },
+  // The app's shared server client (lib/supabase/session-client.ts): the
+  // same cookie options as the others (Secure on Vercel), and a refresh
+  // Auth can't answer (429, 408, 5xx) never queues session deletions.
+  const supabase = createSessionClient({
+    getAll: () => [...jar.values()].map(({ name, value }) => ({ name, value })),
+    setAll(toSet) {
+      for (const c of toSet) jar.set(c.name, c)
     },
   })
   return { supabase, cookies: () => [...jar.values()] }

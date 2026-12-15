@@ -8,6 +8,8 @@ import {
   type FieldErrors,
   checkEmail,
   checkNewPassword,
+  isRetryable,
+  isSessionGone,
   resetOutcome,
   signInOutcome,
   signUpOutcome,
@@ -179,7 +181,7 @@ export async function updatePassword(
   if (text(data, 'intent') === 'resend') {
     const result = await call(async (): Promise<FormState> => {
       const bound = await boundClient(data)
-      if ('ended' in bound) return bound
+      if ('state' in bound) return bound.state
       const { error } = await bound.supabase.auth.reauthenticate()
       if (error?.code === 'over_email_send_rate_limit') {
         return { email: '', message: CODE_TOO_SOON }
@@ -213,7 +215,7 @@ export async function updatePassword(
 
   const result = await call(async (): Promise<FormState> => {
     const bound = await boundClient(data)
-    if ('ended' in bound) return bound
+    if ('state' in bound) return bound.state
     const { supabase } = bound
     const { error } = await supabase.auth.updateUser({
       password,
@@ -236,29 +238,38 @@ export async function updatePassword(
  * the ones signed in (checked against the verified claims, then Auth).
  * Otherwise a state that ends the form.
  */
-async function boundClient(data: FormData) {
+async function boundClient(
+  data: FormData,
+): Promise<{ supabase: ActionClient } | { state: FormState }> {
   const supabase = await createActionClient()
-  const { data: verified } = await supabase.auth.getClaims()
+  const { data: verified, error: claimsError } = await supabase.auth.getClaims()
+  // Auth unreachable: keep the form for a retry; nothing is authorised.
+  if (claimsError && isRetryable(claimsError)) {
+    return { state: outcomeState(claimsError) }
+  }
   const claims = verified?.claims
   if (!claims || claims.is_anonymous) {
-    return { email: '', ended: true, message: SIGN_IN_FIRST } as const
+    return { state: { email: '', ended: true, message: SIGN_IN_FIRST } }
   }
   if (
     claims.sub !== text(data, 'user') ||
     claims.session_id !== text(data, 'session')
   ) {
-    return { email: '', ended: true, message: ACCOUNT_CHANGED } as const
+    return { state: { email: '', ended: true, message: ACCOUNT_CHANGED } }
   }
-  // Ask Auth, not the cookie: the session may have been revoked.
+  // Ask Auth, not the cookie: the session may have been revoked. Only a
+  // session that is gone (or another user answering) ends the form; an
+  // outage or a rate limit is worth retrying, so the code step stays.
   const { data: user, error } = await supabase.auth.getUser()
+  if (error && !isSessionGone(error)) return { state: outcomeState(error) }
   if (error || user.user?.id !== claims.sub) {
-    return {
-      ...outcomeState(error ?? { name: 'AuthSessionMissingError' }),
-      ended: true,
-    } as const
+    const gone = outcomeState(error ?? { name: 'AuthSessionMissingError' })
+    return { state: { ...gone, ended: true } }
   }
   return { supabase }
 }
+
+type ActionClient = Awaited<ReturnType<typeof createActionClient>>
 
 const SIGN_IN_FIRST = 'Sign in with your account to set a password.'
 const ACCOUNT_CHANGED =

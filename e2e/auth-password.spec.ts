@@ -109,6 +109,9 @@ test.describe('an old session needs a code (secure_password_change)', () => {
       password,
     )
     const code = page.getByLabel('Code from the email')
+    // Half the resend wait passes, then two failed submits: they must not
+    // restart it (it runs from the last email).
+    await page.clock.fastForward(30_000)
     await code.fill('000000')
     await save(page)
     await expect(page.getByText(/That code is wrong/)).toBeVisible()
@@ -123,7 +126,7 @@ test.describe('an old session needs a code (secure_password_change)', () => {
     // A new code, after the wait; only the newest works.
     const resend = page.getByRole('button', { name: 'Send a new code' })
     await expect(resend).toBeDisabled()
-    await page.clock.fastForward(61_000)
+    await page.clock.fastForward(31_000)
     // Auth's own limit is real time: one email a second locally
     // (auth.email.max_frequency); production uses smtp_max_frequency.
     await new Promise((r) => setTimeout(r, 1_100))
@@ -174,4 +177,48 @@ test('after a template rollback, Supabase’s own reset link still lands on /upd
   )
   await expect(page).toHaveURL(`${baseURL}/update-password`)
   await expect(page.getByRole('main').getByText(a.email)).toBeVisible()
+})
+
+test.describe('a failed request on the code step', () => {
+  test.beforeEach(needsDb)
+
+  test('a 503 instead of the action’s answer keeps the step; the retry saves', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const a = await signedInAccount('pw-503')
+    await ageSession(a.cookies)
+    await context.addCookies(a.cookies.map((c) => ({ ...c, url: baseURL! })))
+    await page.goto('/update-password')
+    const password = randomPassword()
+    await fillNewPassword(page, password)
+    const asked = Date.now()
+    await save(page)
+    await expect(page.getByText(/we emailed you a 6-digit code/)).toBeVisible()
+    const code = await emailCode(a.email, asked - 1000)
+    await page.getByLabel('Code from the email').fill(code)
+
+    // What the proxy answers while Auth can't be asked.
+    await page.route('**/update-password', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 503,
+            contentType: 'text/html',
+            body: '<p>We couldn’t check your sign-in just now.</p>',
+          })
+        : route.continue(),
+    )
+    await save(page)
+    await expect(page.getByText(/couldn’t reach the server/)).toBeVisible()
+    await expect(page.getByLabel('Code from the email')).toHaveValue(code)
+    await expect(page.getByLabel('New password', { exact: true })).toHaveValue(
+      password,
+    )
+
+    await page.unroute('**/update-password')
+    await save(page)
+    await expect(page.getByText('Your password is updated.')).toBeVisible()
+    expect(await passwordWorks(a.email, password)).toBe(true)
+  })
 })
