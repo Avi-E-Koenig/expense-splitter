@@ -1,0 +1,50 @@
+/**
+ * Where to send a user after sign-in, and which routes need one (#17).
+ * Pure functions, shared by the proxy, the auth callback and the forms.
+ */
+
+// A dummy origin: a value that resolves to any other origin is rejected.
+const BASE = 'https://next.invalid'
+const MAX_LENGTH = 2048
+// Backslashes (browsers read "/\host" as "//host"), control characters
+// and whitespace that URL parsing strips or rewrites.
+const UNSAFE = /[\\\u0000- \u007f]/
+
+/**
+ * Route prefixes that need a signed-in user. Empty until the group routes
+ * land (#7, #16): each adds its prefix here.
+ */
+export const PROTECTED_PREFIXES: readonly string[] = []
+
+/**
+ * A same-origin path to redirect to, or the fallback. Only a path that
+ * starts with one "/" passes; anything that could leave the site (a
+ * scheme, "//host", "/\host") or loop back into the auth routes does not.
+ */
+export function safeNext(raw: string | null | undefined, fallback = '/') {
+  if (typeof raw !== 'string' || raw.length > MAX_LENGTH) return fallback
+  if (!raw.startsWith('/') || raw.startsWith('//') || UNSAFE.test(raw)) {
+    return fallback
+  }
+  if (!URL.canParse(raw, BASE)) return fallback
+  const url = new URL(raw, BASE)
+  if (url.origin !== BASE || url.pathname.startsWith('/auth/')) {
+    return fallback
+  }
+  return url.pathname + url.search + url.hash
+}
+
+/** True for a prefix itself and anything below it, not "/groupsx". */
+export function isProtected(
+  path: string,
+  prefixes: readonly string[] = PROTECTED_PREFIXES,
+) {
+  return prefixes.some((p) => path === p || path.startsWith(`${p}/`))
+}
+
+/** /sign-in on the same origin, with the requested path as `next`. */
+export function signInUrl(requested: URL) {
+  const url = new URL('/sign-in', requested.origin)
+  url.searchParams.set('next', requested.pathname + requested.search)
+  return url
+}
