@@ -19,10 +19,18 @@ const MAX_LENGTH = 2048
 const UNSAFE = /[\\\u0000- \u007f]/
 
 /**
- * Route prefixes that need a signed-in user. Empty until the group routes
- * land (#7, #16): each adds its prefix here.
+ * Route prefixes that need a signed-in user. The group routes (#7, #16)
+ * add theirs here.
  */
-export const PROTECTED_PREFIXES: readonly string[] = []
+export const PROTECTED_PREFIXES: readonly string[] = ['/update-password']
+
+/**
+ * Where a sign-in with no `next` lands. "/" for now; the signed-in user's
+ * last-visited group once groups exist (follow-up issue).
+ */
+export async function landingPath(): Promise<string> {
+  return '/'
+}
 
 /**
  * A same-origin path to redirect to, or the fallback. Only a path that
