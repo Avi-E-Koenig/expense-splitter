@@ -115,3 +115,21 @@ test('add expense at 375px: Tab never reaches the covered Add button', async ({
   await page.getByRole('button', { name: 'Close the add expense form' }).click()
   await expect(mobile).toBeFocused()
 })
+
+// Opened from the mobile button, then the window grows past lg: that
+// button is gone (display:none), so focus falls back to the header's.
+test('add expense: closing after crossing lg focuses the header button', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 })
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
+  await page.locator('#add-expense-button-mobile').click()
+  await expect(page.getByLabel('Amount')).toBeFocused()
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByLabel('Amount').press('Escape')
+  await expect(page.locator('#add-expense-button')).toBeFocused()
+})

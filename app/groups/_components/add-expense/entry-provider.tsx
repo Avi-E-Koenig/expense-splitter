@@ -315,10 +315,13 @@ function EntryState({
   const focusAfterClose = useRef<string | null>(null)
   useEffect(() => {
     if (isOpen || !focusAfterClose.current) return
-    const target =
-      document.getElementById(focusAfterClose.current) ||
-      document.getElementById(ADD_BUTTON_ID)
+    const wanted = document.getElementById(focusAfterClose.current)
     focusAfterClose.current = null
+    // The invoker may not be focusable any more (the mobile Add button
+    // after a resize past lg is display:none): the header's then.
+    const target = canFocus(wanted)
+      ? wanted
+      : document.getElementById(ADD_BUTTON_ID)
     target?.focus()
   }, [isOpen])
 
@@ -611,3 +614,7 @@ function EntryState({
   )
 }
 
+/** Shown (laid out) and not inert: focus() would actually land there. */
+function canFocus(el: HTMLElement | null): el is HTMLElement {
+  return Boolean(el && el.getClientRects().length > 0 && !el.closest('[inert]'))
+}
