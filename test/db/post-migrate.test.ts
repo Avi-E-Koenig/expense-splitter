@@ -79,6 +79,11 @@ describe('post-migrate checks', () => {
       /authenticated has INSERT on settlements/,
     ],
     [
+      'a column-level write grant',
+      'grant update (description) on public.expenses to authenticated',
+      /column-level UPDATE on expenses/,
+    ],
+    [
       'a read grant to anon',
       'grant select on public.groups to anon',
       /anon can read groups/,
@@ -89,21 +94,33 @@ describe('post-migrate checks', () => {
       /column grants/,
     ],
     [
-      'a write policy',
+      'a policy loosened to USING (true)',
+      `drop policy expenses_select on public.expenses;
+       create policy expenses_select on public.expenses
+         for select to authenticated using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'an extra write policy',
       `create policy x on public.groups for insert to authenticated
        with check (true)`,
       /unexpected policies/,
     ],
     [
       'a policy for anon',
-      `create policy x on public.categories for select to anon
-       using (group_id is null)`,
+      'alter policy categories_select on public.categories to anon',
       /unexpected policies/,
     ],
     [
       'a missing policy',
       'drop policy settlements_select on public.settlements',
-      /5 SELECT policies/,
+      /unexpected policies/,
+    ],
+    [
+      'a policy on guest_seeds',
+      `create policy x on public.guest_seeds for select to authenticated
+       using (user_id = auth.uid())`,
+      /unexpected policies/,
     ],
     [
       'a security definer view',
@@ -116,22 +133,57 @@ describe('post-migrate checks', () => {
        create constraint trigger expense_splits_sum
          after insert or update or delete on public.expense_splits
          for each row execute function public.check_expense_split_sums()`,
-      /deferred split-sum/,
+      /triggers differ/,
+    ],
+    [
+      'a missing identity trigger',
+      'drop trigger expense_splits_identity on public.expense_splits',
+      /triggers differ/,
+    ],
+    [
+      'an identity trigger guarding fewer columns',
+      `drop trigger categories_identity on public.categories;
+       create trigger categories_identity before update on public.categories
+         for each row execute function public.forbid_identity_change('id')`,
+      /triggers differ/,
+    ],
+    [
+      'a disabled trigger',
+      'alter table public.categories disable trigger categories_reassign',
+      /triggers not enabled/,
     ],
     [
       'seed_guest for anon',
       'grant execute on function public.seed_guest() to anon',
-      /not locked down/,
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a trigger function callable by authenticated',
+      'grant execute on function public.forbid_identity_change() to authenticated',
+      /definer\/EXECUTE wrong/,
     ],
     [
       'seed_guest without a pinned search_path',
       'alter function public.seed_guest() reset search_path',
-      /not locked down/,
+      /search_path not pinned/,
     ],
     [
-      'seed internals reachable',
+      'seed schema reachable',
       'grant usage on schema seed to authenticated',
-      /seed or trigger internals/,
+      /can reach the seed schema/,
+    ],
+    [
+      'sample data readable',
+      'grant select on seed.sample_data to service_role',
+      /service_role can reach the seed schema/,
+    ],
+    [
+      'sample data owned by another role',
+      `create role post_migrate_test_owner;
+       grant post_migrate_test_owner to current_user;
+       grant create on schema seed to post_migrate_test_owner;
+       alter table seed.sample_data owner to post_migrate_test_owner`,
+      /sample_data not owned/,
     ],
     [
       'a group that does not net to zero',

@@ -98,6 +98,9 @@ end
 $$;
 
 -- #7: ledger tables, RLS, the balance view and the guest seed.
+-- Definitions are compared as Postgres prints them with an empty
+-- search_path (every name schema-qualified), so a policy loosened to
+-- USING (true), a trigger moved or narrowed, fails here.
 do $$
 declare
   tables constant text[] := array[
@@ -107,50 +110,68 @@ declare
   readable constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'groups', 'settlements'
   ];
+  policies constant text[] := array[
+    'categories|categories_select|r|{authenticated}|t|((group_id IS NULL) OR public.is_group_member(group_id))',
+    'expense_splits|expense_splits_select|r|{authenticated}|t|public.is_group_member(group_id)',
+    'expenses|expenses_select|r|{authenticated}|t|public.is_group_member(group_id)',
+    'groups|groups_select|r|{authenticated}|t|public.is_group_member(id)',
+    'members|members_select|r|{authenticated}|t|public.is_group_member(group_id)',
+    'settlements|settlements_select|r|{authenticated}|t|public.is_group_member(group_id)'
+  ];
+  triggers constant text[] := array[
+    'CREATE CONSTRAINT TRIGGER expense_splits_sum AFTER INSERT OR DELETE OR UPDATE ON public.expense_splits DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_expense_split_sums()',
+    'CREATE CONSTRAINT TRIGGER expenses_split_sum AFTER INSERT OR UPDATE OF amount_minor, group_amount_minor ON public.expenses DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_expense_split_sums()',
+    'CREATE TRIGGER categories_identity BEFORE UPDATE ON public.categories FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
+    'CREATE TRIGGER categories_reassign BEFORE DELETE ON public.categories FOR EACH ROW EXECUTE FUNCTION public.reassign_deleted_category()',
+    'CREATE TRIGGER expense_splits_identity BEFORE UPDATE ON public.expense_splits FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''expense_id'', ''group_id'', ''member_id'')',
+    'CREATE TRIGGER expenses_category_in_group BEFORE INSERT OR UPDATE OF category_id, group_id ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.expenses_category_in_group()',
+    'CREATE TRIGGER expenses_identity BEFORE UPDATE ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
+    'CREATE TRIGGER members_identity BEFORE UPDATE ON public.members FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
+    'CREATE TRIGGER settlements_identity BEFORE UPDATE ON public.settlements FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')'
+  ];
+  me oid := (select r.oid from pg_catalog.pg_roles r where r.rolname = current_user);
+  found text[];
   t text;
   role_name text;
   priv text;
   bad text;
   n integer;
 begin
+  -- Fully qualified output from pg_get_expr / pg_get_triggerdef. Local to
+  -- this read-only transaction; later blocks qualify their names anyway.
+  perform pg_catalog.set_config('search_path', '', true);
+
   -- Tables: present, owned by the migrating role, RLS on.
   select string_agg(x.t, ', ') into bad
     from unnest(tables) x(t)
     left join pg_catalog.pg_class c
       on c.relnamespace = 'public'::regnamespace and c.relname = x.t
          and c.relkind = 'r'
-   where c.oid is null or not c.relrowsecurity
-      or c.relowner is distinct from (select r.oid from pg_catalog.pg_roles r
-                                       where r.rolname = current_user);
+   where c.oid is null or not c.relrowsecurity or c.relowner <> me;
   if bad is not null then
     raise exception 'ledger: missing, not owned by %, or RLS off: %',
       current_user, bad;
   end if;
 
-  -- Policies: one SELECT policy on each readable table and members, for
-  -- authenticated only; none anywhere else (guest_seeds stays sealed).
-  select string_agg(format('%s.%s (%s)', c.relname, p.polname, p.polcmd), ', ')
-    into bad
+  -- Policies: exactly the expected ones (table, name, SELECT, role,
+  -- permissive, predicate); none on guest_seeds.
+  select array_agg(format('%s|%s|%s|%s|%s|%s', c.relname, p.polname, p.polcmd,
+                          (select array_agg(r::regrole::text order by r)
+                             from unnest(p.polroles) r),
+                          case when p.polpermissive then 't' else 'f' end,
+                          pg_catalog.pg_get_expr(p.polqual, p.polrelid))
+                   order by c.relname, p.polname)
+    into found
     from pg_catalog.pg_policy p
     join pg_catalog.pg_class c on c.oid = p.polrelid
-   where c.relname = any (tables) and c.relnamespace = 'public'::regnamespace
-     and (p.polcmd <> 'r' or c.relname = 'guest_seeds' or not p.polpermissive
-          or p.polroles <> array['authenticated'::regrole::oid]);
-  if bad is not null then
-    raise exception 'ledger: unexpected policies: %', bad;
-  end if;
-  select count(*) into n
-    from pg_catalog.pg_policy p
-    join pg_catalog.pg_class c on c.oid = p.polrelid
-   where c.relnamespace = 'public'::regnamespace
-     and c.relname = any (readable || 'members'::text);
-  if n <> 6 then
-    raise exception 'ledger: % SELECT policies, expected 6', n;
+   where c.relnamespace = 'public'::regnamespace and c.relname = any (tables);
+  if found is distinct from policies then
+    raise exception 'ledger: unexpected policies: %', found;
   end if;
 
-  -- Grants: no API role writes anything; anon reads nothing;
-  -- authenticated reads the readable tables, the view and members minus
-  -- email.
+  -- Grants: no API role writes anything, at table or column level; anon
+  -- (and public, service_role) read nothing; authenticated reads the
+  -- readable tables, the view and members minus email.
   foreach role_name in array array['public', 'anon', 'authenticated', 'service_role'] loop
     foreach t in array tables || 'group_balances'::text loop
       foreach priv in array array['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE',
@@ -159,9 +180,13 @@ begin
           raise exception 'ledger: % has % on %', role_name, priv, t;
         end if;
       end loop;
+      foreach priv in array array['INSERT', 'UPDATE', 'REFERENCES'] loop
+        if has_any_column_privilege(role_name, format('public.%I', t), priv) then
+          raise exception 'ledger: % has column-level % on %', role_name, priv, t;
+        end if;
+      end loop;
       if role_name <> 'authenticated'
-         and (has_table_privilege(role_name, format('public.%I', t), 'SELECT')
-              or has_any_column_privilege(role_name, format('public.%I', t), 'SELECT')) then
+         and has_any_column_privilege(role_name, format('public.%I', t), 'SELECT') then
         raise exception 'ledger: % can read %', role_name, t;
       end if;
     end loop;
@@ -180,49 +205,82 @@ begin
   -- The view runs as the caller, so the tables' RLS applies.
   if not exists (select 1 from pg_catalog.pg_class c
                   where c.oid = 'public.group_balances'::regclass
-                    and c.relkind = 'v'
+                    and c.relkind = 'v' and c.relowner = me
                     and 'security_invoker=true' = any (c.reloptions)) then
-    raise exception 'ledger: group_balances is not a security_invoker view';
+    raise exception 'ledger: group_balances is not a security_invoker view owned by %',
+      current_user;
   end if;
 
-  -- The split-sum triggers: present and deferred to commit.
-  select count(*) into n from pg_catalog.pg_trigger g
-   where g.tgname in ('expense_splits_sum', 'expenses_split_sum')
-     and g.tgconstraint <> 0 and g.tgdeferrable and g.tginitdeferred
-     and g.tgenabled = 'O';
-  if n <> 2 then
-    raise exception 'ledger: % of 2 deferred split-sum triggers', n;
+  -- Triggers: exactly these, attached where they belong, enabled.
+  select array_agg(pg_catalog.pg_get_triggerdef(g.oid)
+                   order by pg_catalog.pg_get_triggerdef(g.oid))
+    into found
+    from pg_catalog.pg_trigger g
+    join pg_catalog.pg_class c on c.oid = g.tgrelid
+   where c.relnamespace = 'public'::regnamespace and not g.tgisinternal;
+  if found is distinct from (select array_agg(x order by x) from unnest(triggers) x) then
+    raise exception 'ledger: triggers differ: %', found;
+  end if;
+  select string_agg(g.tgname, ', ') into bad
+    from pg_catalog.pg_trigger g
+    join pg_catalog.pg_class c on c.oid = g.tgrelid
+   where c.relnamespace = 'public'::regnamespace and not g.tgisinternal
+     and g.tgenabled <> 'O';
+  if bad is not null then
+    raise exception 'ledger: triggers not enabled: %', bad;
   end if;
 
-  -- Definer functions: pinned search_path, owned by the migrating role,
-  -- EXECUTE for authenticated only. Seed internals: nobody.
+  -- Functions: owned by the migrating role, search_path pinned. The two
+  -- definers and ledger_amount (the view calls it as the caller):
+  -- EXECUTE for authenticated only. Trigger and seed internals: nobody.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
     from pg_catalog.pg_proc p
-   where p.oid in ('public.is_group_member(uuid)'::regprocedure,
-                   'public.seed_guest()'::regprocedure)
-     and (not p.prosecdef
-          or p.proconfig is distinct from array['search_path=""']
-          or p.proowner is distinct from (select r.oid from pg_catalog.pg_roles r
-                                           where r.rolname = current_user)
-          or not has_function_privilege('authenticated', p.oid, 'execute')
+   where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
+     and (p.proowner <> me
+          or p.proconfig is distinct from array['search_path=""']);
+  if bad is not null then
+    raise exception 'ledger: function not owned by % or search_path not pinned: %',
+      current_user, bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+    from pg_catalog.pg_proc p
+   where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
+     and (p.prosecdef is distinct from (p.oid in (
+            'public.is_group_member(uuid)'::regprocedure,
+            'public.seed_guest()'::regprocedure))
+          or has_function_privilege('authenticated', p.oid, 'execute')
+             is distinct from (p.oid in (
+               'public.is_group_member(uuid)'::regprocedure,
+               'public.seed_guest()'::regprocedure,
+               'public.ledger_amount(numeric)'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
           or has_function_privilege('public', p.oid, 'execute')
           or has_function_privilege('service_role', p.oid, 'execute'));
   if bad is not null then
-    raise exception 'ledger: definer function not locked down: %', bad;
+    raise exception 'ledger: function definer/EXECUTE wrong: %', bad;
+  end if;
+
+  -- The seed schema and its data: owned by the migrating role, sealed.
+  if (select n.nspowner from pg_catalog.pg_namespace n where n.nspname = 'seed') <> me
+     or (select c.relowner from pg_catalog.pg_class c
+          where c.oid = 'seed.sample_data'::regclass) <> me then
+    raise exception 'ledger: seed schema or sample_data not owned by %', current_user;
   end if;
   foreach role_name in array array['public', 'anon', 'authenticated', 'service_role'] loop
     if has_schema_privilege(role_name, 'seed', 'usage')
-       or exists (select 1 from pg_catalog.pg_proc p
-                   where p.pronamespace = 'seed'::regnamespace
-                     and has_function_privilege(role_name, p.oid, 'execute'))
-       or exists (select 1 from pg_catalog.pg_proc p
-                   where p.oid in ('public.check_expense_split_sums()'::regprocedure,
-                                   'public.expenses_category_in_group()'::regprocedure)
-                     and has_function_privilege(role_name, p.oid, 'execute')) then
-      raise exception 'ledger: % can reach the seed or trigger internals', role_name;
+       or has_schema_privilege(role_name, 'seed', 'create')
+       or has_any_column_privilege(role_name, 'seed.sample_data', 'SELECT')
+       or has_any_column_privilege(role_name, 'seed.sample_data', 'INSERT')
+       or has_any_column_privilege(role_name, 'seed.sample_data', 'UPDATE')
+       or has_table_privilege(role_name, 'seed.sample_data', 'DELETE') then
+      raise exception 'ledger: % can reach the seed schema or its data', role_name;
     end if;
   end loop;
+
+  -- seed_guest reads auth.users FOR SHARE, which needs UPDATE there.
+  if not has_table_privilege(current_user, 'auth.users', 'UPDATE') then
+    raise exception 'ledger: % cannot lock auth.users rows', current_user;
+  end if;
 
   -- Smoke: the seed data and categories are there, and the whole ledger
   -- nets to zero per group.
@@ -242,7 +300,7 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 7 tables, RLS, view, seed_guest locked down, smoke OK';
+  raise notice 'ledger: 7 tables, 6 policies, 9 triggers, view, seed locked down, smoke OK';
 end
 $$;
 
