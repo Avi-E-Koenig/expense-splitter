@@ -116,6 +116,10 @@ describe('publicCredentialNames', () => {
     ['a JWT', { NEXT_PUBLIC_ANYTHING: FAKE_JWT }],
     ['a padded secret', { NEXT_PUBLIC_ANYTHING: ` ${FAKE_SECRET}` }],
     ['a secret-like name', { NEXT_PUBLIC_SUPABASE_SECRET_KEY: 'x' }],
+    ['a known credential name', { NEXT_PUBLIC_CURRENCY_API_KEY: 'x' }],
+    ['the Vercel token', { NEXT_PUBLIC_VERCEL_TOKEN: 'x' }],
+    ['any API key', { NEXT_PUBLIC_MAPS_API_KEY: 'x' }],
+    ['any token', { NEXT_PUBLIC_GITHUB_TOKEN: 'x' }],
   ])('names a NEXT_PUBLIC_* holding %s', (_, env) => {
     expect(publicCredentialNames(env)).toEqual(Object.keys(env))
   })
@@ -217,6 +221,18 @@ describe('supabasePublicConfig', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       }),
     ).toEqual({ url: STAGING_URL, key: KEY })
+  })
+
+  it('rejects an unknown Vercel environment', () => {
+    for (const env of [{ VERCEL: '1' }, { VERCEL_ENV: 'qa' }]) {
+      expect(() =>
+        supabasePublicConfig({
+          ...env,
+          NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        }),
+      ).toThrow(/Unknown Vercel environment/)
+    }
   })
 
   it('requires a publishable key', () => {

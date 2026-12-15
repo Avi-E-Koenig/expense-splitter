@@ -25,6 +25,12 @@ const FORBIDDEN_OUTSIDE_PRODUCTION = new Set([
 const CREDENTIAL_NAME =
   /SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|ACCESS_TOKEN|DATABASE_URL|POSTGRES_/
 
+/**
+ * Extra names that are never public. Server-side these stay allowed by
+ * name (Vercel's own VERCEL_OIDC_TOKEN is one), but in a browser variable
+ * an API key or token is always a leak. PUBLISHABLE_KEY and SITE_KEY pass.
+ */
+const PUBLIC_CREDENTIAL_NAME = /API_KEY|TOKEN/
 /** Values that must never ship in a NEXT_PUBLIC_* (browser) variable. */
 const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
 const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
@@ -98,16 +104,22 @@ export function credentialNames(env: Env): string[] {
 
 /**
  * Names (never values) of NEXT_PUBLIC_* variables that look like a
- * credential: a secret-like name, a Supabase secret key or any JWT (the
+ * credential: a known credential name behind the prefix, a secret-like
+ * name, an API key or token name, a Supabase secret key or any JWT (the
  * legacy anon and service_role keys are both JWTs; we use neither).
  */
 export function publicCredentialNames(env: Env): string[] {
   return Object.keys(env)
     .filter((name) => name.startsWith('NEXT_PUBLIC_') && Boolean(env[name]))
-    .filter(
-      (name) =>
-        CREDENTIAL_NAME.test(name) || SECRET_VALUE.test(env[name]!.trim()),
-    )
+    .filter((name) => {
+      const bare = name.slice('NEXT_PUBLIC_'.length)
+      return (
+        FORBIDDEN_OUTSIDE_PRODUCTION.has(bare) ||
+        CREDENTIAL_NAME.test(bare) ||
+        PUBLIC_CREDENTIAL_NAME.test(bare) ||
+        SECRET_VALUE.test(env[name]!.trim())
+      )
+    })
     .sort()
 }
 
@@ -137,12 +149,13 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
 
 // Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
+  const vercelEnv = vercelEnvOf(env)
+  if (vercelEnv === 'unknown') return 'Unknown Vercel environment'
   const ref = supabaseRefOf(env)
   if (!ref) return 'NEXT_PUBLIC_SUPABASE_URL missing or invalid'
   if (!PUBLISHABLE_KEY.test(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '')) {
     return 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key'
   }
-  const vercelEnv = vercelEnvOf(env)
   if (vercelEnv === 'production' && ref !== SUPABASE_REFS.production) {
     return 'Production must use the production Supabase project'
   }

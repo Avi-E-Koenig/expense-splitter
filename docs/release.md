@@ -51,11 +51,15 @@ The live app, and previews, can run for a while against a newer schema: migratio
 
 **Staging migration or smoke failed.** Nothing reached production. A failed staging migration can be partly applied, as described for production below: check staging's history and schema the same way, then fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
 
-**Production migration failed.** Nothing was deployed. Don't assume the whole batch rolled back: `db push` applies pending migrations one file at a time, so files before the failing one stay applied and recorded, and a statement that can't run in a transaction (such as `create index concurrently`) can leave the failing file half-applied. Before changing anything:
+**Production migration failed.** Nothing was deployed. Don't assume the whole batch rolled back: `db push` applies pending migrations in version order, one file at a time, so files before the failing one stay applied and recorded, and a statement that can't run in a transaction (such as `create index concurrently`) can leave the failing file half-applied. The failed file stays pending, and every later `db push` retries it first. **A new migration can't fix it:** it sits behind the failed one and never runs.
 
-1. List what the history records: `supabase migration list` against production (the same pooler connection `scripts/db-push.sh` uses).
+1. List what each history records: `supabase migration list --remote=<db-url>` for production and for staging (the same pooler URL and `PGPASSWORD` that `scripts/db-push.sh` uses).
 2. Check the schema itself for the failing file's objects (tables, columns, indexes, policies) to see whether any of it landed.
-3. Fix forward with a new migration in a new PR that works from that actual state (for example `if not exists`). Never hand-edit the production schema outside a migration, and never delete history rows to "retry".
+3. Reconcile, depending on what you found:
+   - **Not recorded anywhere, nothing landed:** fix the failing file itself in a new PR. Editing it is safe only because no history has it as applied: check both projects first.
+   - **Not recorded, partly landed:** make the failing file idempotent (`if not exists`, `create or replace`, guarded `alter`s) so the retry finishes the job, and release it.
+   - **Recorded as applied in staging but failed in production:** don't edit it (staging would silently diverge). Make the production schema match what the file does, then record it without running it: `supabase migration repair <version> --status applied --remote=<db-url>`. Then release again.
+4. Never edit a migration recorded as applied anywhere, and never `repair --status reverted` to "retry": that only deletes the history row, it doesn't undo the schema. Never hand-edit the production schema except to complete a reconciliation as above, recorded in the PR.
 
 The live app keeps running on whatever applied, which is safe as long as migrations stay backward-compatible.
 
