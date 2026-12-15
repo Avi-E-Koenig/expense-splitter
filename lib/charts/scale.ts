@@ -106,3 +106,28 @@ export function arcPath(
     'Z',
   ].join(' ')
 }
+
+export interface SliceAngles {
+  start: number
+  end: number
+  mid: number
+}
+
+/**
+ * Donut slice angles from fractions of the whole, clockwise from 12
+ * o'clock. When the fractions add up to about 1, the last slice ends at
+ * exactly a full turn, so float rounding never leaves a hairline gap.
+ */
+export function sliceAngles(fractions: readonly number[]): SliceAngles[] {
+  const sum = fractions.reduce((a, f) => a + f, 0)
+  let angle = 0
+  return fractions.map((fraction, i) => {
+    const start = angle
+    angle += fraction * 2 * Math.PI
+    const end =
+      i === fractions.length - 1 && Math.abs(sum - 1) < 1e-3
+        ? 2 * Math.PI
+        : angle
+    return { start, end, mid: (start + end) / 2 }
+  })
+}

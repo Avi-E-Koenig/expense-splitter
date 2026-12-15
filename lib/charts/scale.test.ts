@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Scale, tick and arc geometry for the hand-rolled SVG charts (#15).
 import fc from 'fast-check'
-import { arcPath, linearScale, niceTicks } from './scale'
+import { arcPath, linearScale, niceTicks, sliceAngles } from './scale'
 
 const finite = fc.double({
   min: -1e12,
@@ -121,5 +121,20 @@ describe('arcPath', () => {
 
   it('draws nothing for an empty slice', () => {
     expect(arcPath(50, 50, 40, 25, 1, 1)).toBe('')
+  })
+})
+
+describe('sliceAngles', () => {
+  it('runs contiguously and closes the ring exactly', () => {
+    const angles = sliceAngles([0.1, 0.2, 0.3, 0.399999])
+    for (let i = 1; i < angles.length; i++) {
+      expect(angles[i].start).toBe(angles[i - 1].end)
+    }
+    expect(angles[0].start).toBe(0)
+    expect(angles.at(-1)!.end).toBe(2 * Math.PI)
+  })
+
+  it('leaves an all-zero breakdown empty', () => {
+    expect(sliceAngles([0, 0]).map((a) => a.end)).toEqual([0, 0])
   })
 })
