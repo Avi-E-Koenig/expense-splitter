@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { test as setup } from '@playwright/test'
 import pg from 'pg'
@@ -31,10 +32,13 @@ setup('seed the dashboard guests', async () => {
     stranger,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
-  // Session cookies: readable by this user only. The mode option applies
-  // only when the file is created, so chmod an existing one too.
-  writeFileSync(DASHBOARD_GUESTS, JSON.stringify(guests), { mode: 0o600 })
-  chmodSync(DASHBOARD_GUESTS, 0o600)
+  // Session cookies: readable by this user only. Written to a new file
+  // created 0600 ('wx': never an existing one, whose mode could be
+  // looser), then renamed over the old one, so the cookies never sit in
+  // a file with other permissions.
+  const temp = `${DASHBOARD_GUESTS}.${randomUUID()}.tmp`
+  writeFileSync(temp, JSON.stringify(guests), { mode: 0o600, flag: 'wx' })
+  renameSync(temp, DASHBOARD_GUESTS)
 })
 
 const fill = (prefix: string, length: number) =>
