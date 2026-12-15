@@ -51,6 +51,21 @@ The receipt is separate from the expense row on purpose. The row changes when th
 - **Invariant:** under the cap, both nets move toward zero without crossing it, so every accepted settlement cuts the group's total |net| by exactly 2× its group amount (a property test in `test/db/record-settlement.test.ts`).
 - No settlement-count limit. Deleting a settlement (spec story 106), whichever ticket adds it, takes the lock and writes its own receipt.
 
+## Groups and members: #16
+
+`…200005_group_writes.sql` adds `create_group`, `update_group`, `delete_group`, `add_member`, `restore_member`, `rename_member` and `remove_member`. Each one follows the rules above. Management is the owner's: a plain member gets `NOT_OWNER`, a stranger gets `NOT_A_MEMBER`. Guests are users like anyone else.
+
+- **Limits, under a lock.** 20 owned groups per user: `create_group` and `seed_guest` both take the per-user lock `'owned_groups:' || uid`. `seed_guest` checks its whole batch of 5 up front (`GROUP_LIMIT`). 20 member **rows** per group, removed ones included, so history can't grow without bound (`MEMBER_LIMIT`). A restore adds no row, so it is allowed at 20.
+- **Receipts that outlive the group.** `create_group` and `delete_group` write to `actor_receipts`, keyed by `(actor, request_id)`. It has no foreign key to groups, RLS on, no policy and no grant. A delayed retry of a create whose group was later deleted replays the tombstone instead of making a new group. A retry of a delete replays its result, which proves the delete happened. The other writes use `ledger_receipts` as usual.
+- **Delete.** `delete_group` takes the `ledger_revision` the owner confirmed. A different revision is `STALE_REVISION`, with detail = the current one. Every net must be zero (`GROUP_NOT_SETTLED`). It deletes splits, expenses and settlements explicitly before the group: a bare cascade can check the member foreign keys before the splits' own cascade has run.
+- **Names** are compared trimmed and case-folded, and are unique per group across active **and** removed members:
+  - `add_member` with an active member's name is refused (`DUPLICATE_NAME`).
+  - With a removed **unlinked** member's name, it restores that member: the same id, name, colour and history.
+  - With a removed **linked** member's name, it is refused (`RESTORE_REQUIRES_ID`). Someone else with that name must not bring the account's access back. The owner uses `restore_member(id)`.
+  - `rename_member` refuses any name in use, so a later re-add by name is never ambiguous.
+- **Removal** needs a zero net, read after the lock (`BALANCE_NOT_ZERO`, with detail = the net). It is never the owner's own member (`OWNER_MEMBER`; ownership transfer is #28). A removed member keeps their name in history and their row in `group_balances`. A removed linked user loses access. Removed members are refused only as the payer or participants of new expenses: a settlement can still involve them (#9).
+- **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20).
+
 ## Replacing an RPC signature
 
 `save_expense` covers the group's own currency with an equal split for now. #10 (exact / percentage / shares) and #12 (FX rates, manual overrides) will change its arguments. A new signature is a new overload in Postgres, so the migration that adds it must `drop function` the old one in the same migration. The post-migrate check counts the overloads and fails if an old one is left behind.
