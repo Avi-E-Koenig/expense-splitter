@@ -29,7 +29,11 @@ function expiredSessionCookie() {
 function stubRefresh(status: number, body: object) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     expect(String(input)).toContain('/auth/v1/token?grant_type=refresh_token')
-    return Response.json(body, { status })
+    // As GoTrue answers: the API version header makes auth-js read `code`.
+    return Response.json(body, {
+      status,
+      headers: { 'x-supabase-api-version': '2024-01-01' },
+    })
   })
   vi.stubGlobal('fetch', fetch)
   return fetch
