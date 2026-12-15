@@ -1,3 +1,5 @@
+import { unansweredStatus } from './unanswered'
+
 /**
  * The auth forms' checks and messages (#17), as pure functions: what a
  * Supabase Auth error means for the visitor. Supabase's own message text
@@ -60,7 +62,7 @@ const isOutage = (e: AuthErrorLike) =>
  * about the session, so it must never authorise anyone, nor sign them out.
  */
 export function isRetryable(e: AuthErrorLike) {
-  return isOutage(e) || e.status === 429
+  return e.name === 'AuthRetryableFetchError' || unansweredStatus(e.status)
 }
 
 /**

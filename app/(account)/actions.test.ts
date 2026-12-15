@@ -125,6 +125,16 @@ describe('updatePassword', () => {
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
+  it('a 408 reading the claims keeps the code step', async () => {
+    auth.getClaims.mockResolvedValueOnce({
+      data: null,
+      error: { name: 'AuthApiError', status: 408 },
+    })
+    const state = await submit({ step: 'reauth', code: '123456' })
+    expect(state.reauth).toBe(true)
+    expect(state.ended).toBeUndefined()
+  })
+
   it('an invalid token reading the claims ends the form', async () => {
     auth.getClaims.mockResolvedValueOnce({
       data: null,
@@ -150,6 +160,7 @@ describe('updatePassword', () => {
       'a rate limit',
       { name: 'AuthApiError', status: 429, code: 'over_request_rate_limit' },
     ],
+    ['a request timeout', { name: 'AuthApiError', status: 408 }],
   ])(
     'on the code step, %s checking the session keeps the step',
     async (_, error) => {

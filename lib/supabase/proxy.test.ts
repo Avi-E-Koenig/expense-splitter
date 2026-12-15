@@ -102,6 +102,7 @@ describe('updateSession', () => {
     ['a network failure', { name: 'AuthRetryableFetchError', status: 0 }],
     ['an Auth server fault', { name: 'AuthApiError', status: 503 }],
     ['a rate limit', { name: 'AuthApiError', status: 429 }],
+    ['a request timeout', { name: 'AuthApiError', status: 408 }],
   ])(
     'on a protected route, %s is a retryable 503, not a sign-in redirect',
     async (_, error) => {
