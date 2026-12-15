@@ -47,6 +47,11 @@ env_file="${2:-$HOME/.config/expense-splitter/.env}"
 token_file="$HOME/.supabase/access-token"
 site="https://split.avi-koenig.dev"
 fail() { echo "configure-prod-auth: $*" >&2; exit 1; }
+# Private temp files (mktemp: mode 600), removed on any exit. Large or
+# sensitive values travel through these, never the environment (every
+# child process inherits it, and one entry over ~128 KiB breaks exec).
+tmp_files=()
+trap 'rm -f "${tmp_files[@]}"' EXIT
 
 [[ "$batch" =~ ^([ABCD]|D-rollback|D-rollback-templates)(-verify)?$|^D-inspect$ ]] ||
   fail "unknown batch: $batch (A, B, C, D, D-rollback-templates or D-rollback; any of them with -verify; or D-inspect)"
@@ -106,7 +111,8 @@ check_backup='
     console.error(`  ${why} ${k}`)
   }
   const extra = Object.keys(d).filter((k) => !keys.includes(k))
-  if (mode === "strict") for (const k of extra) console.error(`  UNEXPECTED ${k}`)
+  // A count only: key names from the file are never printed.
+  if (mode === "strict" && extra.length) console.error(`  ${extra.length} unexpected field(s)`)
   if (bad.length || (mode === "strict" && extra.length)) process.exit(1)
   if (pick) process.stdout.write(JSON.stringify(Object.fromEntries(pick.split(" ").map((k) => [k, d[k]]))))
 '
@@ -215,14 +221,15 @@ case "$batch" in
       plan="restore all nine batch D fields from $backup, password policy included"
       keys="$d_keys"
     fi
-    # One read: validated, then kept in memory. The PATCH and the verifying
-    # GET both use this payload, so a file changed later never counts.
-    payload="$(node -e "$check_backup" "$backup" strict "$nulls" "$keys")" ||
+    # One read: validated, then written to a private temp file. The PATCH
+    # and the verifying GET both use that file, so a backup changed later
+    # never counts.
+    payload_file="$(mktemp)"
+    tmp_files+=("$payload_file")
+    node -e "$check_backup" "$backup" strict "$nulls" "$keys" >"$payload_file" ||
       fail "$backup is not a batch D backup"
-    # Set here, so an inherited value of the same name never counts.
-    export RESTORE_PAYLOAD="$payload"
-    build='JSON.parse(process.env.RESTORE_PAYLOAD)'
-    expect="$payload"
+    build=""
+    expect_file="$payload_file"
     secrets=""
     ;;
 esac
@@ -241,7 +248,7 @@ mgmt() { # <method> [curl args...]
 if [[ "$batch" == D-inspect ]]; then
   echo "Read-only: which batch D fields production holds (no values shown)"
   pre="$(mktemp)"
-  trap 'rm -f "$pre"' EXIT
+  tmp_files+=("$pre")
   status="$(mgmt GET -o "$pre" -w '%{http_code}')"
   [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
   node -e '
@@ -265,9 +272,13 @@ if [[ "$batch" == D-inspect ]]; then
 fi
 
 echo "Preflight OK: every entry for batch $batch is present and valid."
-pre=""
-body=""
-trap 'rm -f "$pre" "$body"' EXIT
+# What the verifying GET must show: the rollback payload's own file, or
+# each batch's expected fields, written to one.
+if [[ -z "${expect_file:-}" ]]; then
+  expect_file="$(mktemp)"
+  tmp_files+=("$expect_file")
+  printf '%s' "$expect" >"$expect_file"
+fi
 if [[ -n "$verify_only" ]]; then
   echo "Read-only check of Supabase production $ref against batch $batch (no write)"
 else
@@ -282,6 +293,7 @@ else
   # non-secret fields only (templates, subjects, limits).
   if [[ -n "${require:-}" ]]; then
     pre="$(mktemp)"
+    tmp_files+=("$pre")
     status="$(mgmt GET -o "$pre" -w '%{http_code}')"
     [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
     REQUIRE="$require" node -e '
@@ -312,8 +324,12 @@ else
     echo "  Full undo, password policy too: BACKUP=$backup_file ALLOW_SECURITY_DOWNGRADE=1 CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback"
   fi
 
-  status="$(node -e "process.stdout.write(JSON.stringify($build))" |
-    mgmt PATCH --data-binary @- -o /dev/null -w '%{http_code}')"
+  if [[ -n "$build" ]]; then
+    status="$(node -e "process.stdout.write(JSON.stringify($build))" |
+      mgmt PATCH --data-binary @- -o /dev/null -w '%{http_code}')"
+  else
+    status="$(mgmt PATCH --data-binary @"$expect_file" -o /dev/null -w '%{http_code}')"
+  fi
   [[ "$status" == 200 ]] || fail "PATCH failed (HTTP $status); the response is hidden because it may echo secrets"
 fi
 
@@ -325,12 +341,13 @@ fi
 # functional tests (email delivery, OAuth round-trip, CAPTCHA rejection)
 # prove it instead.
 body="$(mktemp)"
+tmp_files+=("$body")
 status="$(mgmt GET -o "$body" -w '%{http_code}')"
 if [[ -z "$verify_only" ]]; then
   [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied. Check read-only (no write): $( [[ -n "${backup:-}" ]] && printf 'BACKUP=%s ' "$backup")scripts/configure-prod-auth.sh $batch-verify"
 fi
 [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
-VERIFY_ONLY="$verify_only" EXPECT="$expect" SECRETS="$secrets" node -e '
+VERIFY_ONLY="$verify_only" SECRETS="$secrets" node -e '
   const { createHash } = require("node:crypto")
   // Output is field names and match/mismatch only: no value is ever printed.
   let d
@@ -340,7 +357,8 @@ VERIFY_ONLY="$verify_only" EXPECT="$expect" SECRETS="$secrets" node -e '
     process.exit(1)
   }
   let bad = 0
-  for (const [k, v] of Object.entries(JSON.parse(process.env.EXPECT))) {
+  const expected = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"))
+  for (const [k, v] of Object.entries(expected)) {
     const ok = String(d[k]) === String(v) // smtp_port may come back as a number
     if (!ok) bad++
     console.log(`  ${ok ? "OK  " : "DIFF"} ${k}${ok ? "" : " (differs from the expected value)"}`)
@@ -361,4 +379,4 @@ VERIFY_ONLY="$verify_only" EXPECT="$expect" SECRETS="$secrets" node -e '
   }
   if (bad) { console.error(`configure-prod-auth: ${bad} setting(s) did not persist`); process.exit(1) }
   console.log(process.env.VERIFY_ONLY ? "Production matches the batch." : "Batch applied and verified.")
-' "$body"
+' "$body" "$expect_file"

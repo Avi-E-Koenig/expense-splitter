@@ -58,7 +58,9 @@ for (let i = 0; i < args.length; i++) {
   } else if (/^https?:/.test(a)) url = a
 }
 method ??= data === undefined ? 'GET' : 'POST'
-const stdin = data === '@-' ? fs.readFileSync(0, 'utf8') : ''
+// The request body: stdin (@-) or a named file (@path), as curl reads it.
+const stdin = data === '@-' ? fs.readFileSync(0, 'utf8')
+  : data?.startsWith('@') ? fs.readFileSync(data.slice(1), 'utf8') : ''
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ method, url, args, stdin }) + '\\n')
 // A route may list several responses: the nth call gets the nth (the last
 // repeats), counted from the log, which already holds this call.
@@ -669,6 +671,48 @@ describe('configure-prod-auth.sh', () => {
       expect(status).toBe(1)
       expect(out).toContain('is not a batch D backup')
       expect(calls).toEqual([])
+    })
+
+    it('names no unexpected field of a backup, only counts them', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, {
+        ...previous,
+        'evil\u001b[31mkey': 1,
+        another: 2,
+      })
+      const { status, out } = run(
+        'D-rollback-templates',
+        {},
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('2 unexpected field(s)')
+      expect(out).not.toContain('evil')
+      expect(out).not.toContain('another')
+    })
+
+    it('a rollback sends its payload from a private file, not the environment', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const { status, calls } = run(
+        'D-rollback-templates',
+        {
+          [`PATCH ${API}`]: { status: 200 },
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...applied, ...pick(previous, TEMPLATE_KEYS) },
+          },
+        },
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(0)
+      const body = calls[0].args[calls[0].args.indexOf('--data-binary') + 1]
+      expect(body).toMatch(/^@\//)
+      expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
+      // Removed on exit.
+      expect(existsSync(body.slice(1))).toBe(false)
     })
   })
 
