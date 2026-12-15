@@ -25,6 +25,10 @@ const FORBIDDEN_OUTSIDE_PRODUCTION = new Set([
 const CREDENTIAL_NAME =
   /SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|ACCESS_TOKEN|DATABASE_URL|POSTGRES_/
 
+/** Values that must never ship in a NEXT_PUBLIC_* (browser) variable. */
+const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
+const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
+
 const HOSTED_SUPABASE_HOST = /^([a-z0-9]{20})\.supabase\.co$/
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 
@@ -93,13 +97,28 @@ export function credentialNames(env: Env): string[] {
 }
 
 /**
+ * Names (never values) of NEXT_PUBLIC_* variables that look like a
+ * credential: a secret-like name, a Supabase secret key or any JWT (the
+ * legacy anon and service_role keys are both JWTs; we use neither).
+ */
+export function publicCredentialNames(env: Env): string[] {
+  return Object.keys(env)
+    .filter((name) => name.startsWith('NEXT_PUBLIC_') && Boolean(env[name]))
+    .filter(
+      (name) =>
+        CREDENTIAL_NAME.test(name) || SECRET_VALUE.test(env[name]!.trim()),
+    )
+    .sort()
+}
+
+/**
  * Privileged code (secret key, cron, guest seeding) runs only in Vercel
  * production whose Supabase config validates, or against a local Supabase
  * stack. Anything else fails closed.
  */
 export function canUsePrivileged(env: Env): boolean {
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'production') return supabaseConfigProblem(env) === null
+  if (vercelEnv === 'production') return publicConfigProblems(env).length === 0
   return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
 }
 
@@ -108,7 +127,7 @@ export function canUsePrivileged(env: Env): boolean {
  * falling back: a preview without staging values must not reach production.
  */
 export function supabasePublicConfig(env: Env): { url: string; key: string } {
-  const problem = supabaseConfigProblem(env)
+  const [problem] = publicConfigProblems(env)
   if (problem) throw new Error(problem)
   return {
     url: env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -116,22 +135,37 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
   }
 }
 
+// Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
   const ref = supabaseRefOf(env)
-  if (!ref || !env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
-    return 'Supabase URL or publishable key missing or invalid'
+  if (!ref) return 'NEXT_PUBLIC_SUPABASE_URL missing or invalid'
+  if (!PUBLISHABLE_KEY.test(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '')) {
+    return 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key'
   }
   const vercelEnv = vercelEnvOf(env)
   if (vercelEnv === 'production' && ref !== SUPABASE_REFS.production) {
-    return `Production must use the production Supabase project, not ${ref}`
+    return 'Production must use the production Supabase project'
   }
   if (vercelEnv !== 'production' && ref === SUPABASE_REFS.production) {
     return `A ${vercelEnv} deployment must not use the production Supabase project`
   }
   if (vercelEnv === 'preview' && ref !== SUPABASE_REFS.staging) {
-    return `Previews must use the staging Supabase project, not ${ref}`
+    return 'Previews must use the staging Supabase project'
   }
   return null
+}
+
+function publicLeakProblems(env: Env): string[] {
+  const leaked = publicCredentialNames(env)
+  return leaked.length
+    ? [`Credentials in public variables: ${leaked.join(', ')}`]
+    : []
+}
+
+/** Everything wrong with the public Supabase config, leaks first. */
+function publicConfigProblems(env: Env): string[] {
+  const problem = supabaseConfigProblem(env)
+  return [...publicLeakProblems(env), ...(problem ? [problem] : [])]
 }
 
 /**
@@ -139,12 +173,13 @@ function supabaseConfigProblem(env: Env): string | null {
  * or a credential where none belongs fails instead of deploying.
  */
 export function deployEnvProblems(env: Env): string[] {
+  // Anything in NEXT_PUBLIC_* is inlined into the browser bundle, so a
+  // credential there fails every build, local ones included.
+  const leak = publicLeakProblems(env)
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'unknown') return ['Unknown Vercel environment']
-  if (vercelEnv !== 'production' && vercelEnv !== 'preview') return []
-  const problems: string[] = []
-  const configProblem = supabaseConfigProblem(env)
-  if (configProblem) problems.push(configProblem)
+  if (vercelEnv === 'unknown') return ['Unknown Vercel environment', ...leak]
+  if (vercelEnv !== 'production' && vercelEnv !== 'preview') return leak
+  const problems = publicConfigProblems(env)
   if (vercelEnv === 'preview') {
     const names = credentialNames(env)
     if (names.length) {

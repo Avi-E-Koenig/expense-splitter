@@ -13,6 +13,7 @@ const {
   credentialNames,
   deployEnvProblems,
   health,
+  publicCredentialNames,
   supabasePublicConfig,
   supabaseRefOf,
   vercelEnvOf,
@@ -102,6 +103,63 @@ describe('vercelEnvOf', () => {
   })
 })
 
+describe('publicCredentialNames', () => {
+  // Fake values shaped like real credentials; none is a real key.
+  const FAKE_SECRET = 'sb_secret_fake0000000000000000000'
+  const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.fake'
+
+  it.each([
+    [
+      'a Supabase secret key',
+      { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET },
+    ],
+    ['a JWT', { NEXT_PUBLIC_ANYTHING: FAKE_JWT }],
+    ['a padded secret', { NEXT_PUBLIC_ANYTHING: ` ${FAKE_SECRET}` }],
+    ['a secret-like name', { NEXT_PUBLIC_SUPABASE_SECRET_KEY: 'x' }],
+  ])('names a NEXT_PUBLIC_* holding %s', (_, env) => {
+    expect(publicCredentialNames(env)).toEqual(Object.keys(env))
+  })
+
+  it('leaves the real public keys alone', () => {
+    expect(
+      publicCredentialNames({
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: '0x4AAAAAAAfakefakefake',
+        SUPABASE_SECRET_KEY: FAKE_SECRET,
+      }),
+    ).toEqual([])
+  })
+
+  it('fails every build that inlines one, local included, never echoing it', () => {
+    for (const VERCEL_ENV of ['production', 'preview', undefined]) {
+      const problems = deployEnvProblems({
+        VERCEL_ENV,
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET,
+      })
+      expect(problems[0]).toBe(
+        'Credentials in public variables: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+      )
+      expect(problems.join('\n')).not.toContain(FAKE_SECRET)
+    }
+  })
+
+  it('makes supabasePublicConfig throw without the value', () => {
+    let message = ''
+    try {
+      supabasePublicConfig({
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: FAKE_SECRET,
+      })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY/)
+    expect(message).not.toContain(FAKE_SECRET)
+  })
+})
+
 describe('canUsePrivileged', () => {
   it('allows Vercel production with its own project, and a local stack', () => {
     expect(
@@ -159,6 +217,18 @@ describe('supabasePublicConfig', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       }),
     ).toEqual({ url: STAGING_URL, key: KEY })
+  })
+
+  it('requires a publishable key', () => {
+    for (const key of ['', 'anon', 'sb_publishable_']) {
+      expect(() =>
+        supabasePublicConfig({
+          VERCEL_ENV: 'preview',
+          NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key,
+        }),
+      ).toThrow(/not a publishable key/)
+    }
   })
 
   it('throws instead of falling back when values are missing', () => {
