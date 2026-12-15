@@ -16,6 +16,10 @@ const chip =
  * label; errors are tied to their control (aria-describedby) and focus
  * moves to the first one after a failed submit (Details opens first when
  * that field is inside it).
+ *
+ * While a save is in flight the draft is frozen (text read-only, choices
+ * disabled): a success resets it, which would silently drop edits typed
+ * meanwhile. Close (in the sheet, outside the form) stays live.
  */
 export function ExpenseForm() {
   const e = useEntry()
@@ -27,6 +31,7 @@ export function ExpenseForm() {
       ? { 'aria-invalid': true, 'aria-describedby': `${fid(f)}-error` }
       : {}
   const formRef = useRef<HTMLFormElement>(null)
+  const submitRef = useRef<HTMLButtonElement>(null)
 
   // Focus a field when asked (after Details has rendered open).
   useEffect(() => {
@@ -64,6 +69,7 @@ export function ExpenseForm() {
             autoComplete="off"
             className={`${input} text-lg`}
             value={draft.amount}
+            readOnly={e.saving}
             onChange={(ev) => e.setField('amount', ev.target.value)}
             {...err('amount')}
           />
@@ -86,6 +92,7 @@ export function ExpenseForm() {
           maxLength={200}
           className={input}
           value={draft.description}
+          readOnly={e.saving}
           onChange={(ev) => e.setField('description', ev.target.value)}
           {...err('description')}
         />
@@ -146,6 +153,7 @@ export function ExpenseForm() {
                     name={fid('payerId')}
                     className="sr-only"
                     checked={draft.payerId === m.id}
+                    disabled={e.saving}
                     onChange={() => e.setField('payerId', m.id)}
                     data-field={i === 0 ? 'payerId' : undefined}
                   />
@@ -181,6 +189,7 @@ export function ExpenseForm() {
                     type="checkbox"
                     className="sr-only"
                     checked={draft.participantIds.includes(m.id)}
+                    disabled={e.saving}
                     onChange={(ev) =>
                       e.setField(
                         'participantIds',
@@ -215,6 +224,7 @@ export function ExpenseForm() {
               max={ctx.today}
               className={input}
               value={draft.occurredOn}
+              readOnly={e.saving}
               onChange={(ev) => e.setField('occurredOn', ev.target.value)}
               {...err('occurredOn')}
             />
@@ -236,6 +246,7 @@ export function ExpenseForm() {
               data-field="categoryId"
               className={input}
               value={draft.categoryId}
+              disabled={e.saving}
               onChange={(ev) => e.setField('categoryId', ev.target.value)}
               {...err('categoryId')}
             >
@@ -261,6 +272,7 @@ export function ExpenseForm() {
               rows={2}
               className={`${input} py-2`}
               value={draft.notes}
+              readOnly={e.saving}
               onChange={(ev) => e.setField('notes', ev.target.value)}
               {...err('notes')}
             />
@@ -271,10 +283,13 @@ export function ExpenseForm() {
 
       <FormStatus />
 
+      {/* aria-disabled, not disabled: a disabled button drops focus to
+          the body mid-save. A second press is ignored by submit(). */}
       <button
+        ref={submitRef}
         type="submit"
-        disabled={e.saving}
-        className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 dark:text-bg-primary"
+        aria-disabled={e.saving || undefined}
+        className="min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-60 dark:text-bg-primary"
       >
         {e.saving ? 'Saving…' : e.unconfirmed ? 'Try again' : 'Save expense'}
       </button>

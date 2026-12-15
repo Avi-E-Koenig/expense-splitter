@@ -267,6 +267,9 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
 
   const setField = useCallback(
     <K extends keyof Draft>(field: K, value: Draft[K]) => {
+      // Frozen while saving (the controls say so too): a success resets
+      // the draft and would drop the edit.
+      if (inFlight.current) return
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)

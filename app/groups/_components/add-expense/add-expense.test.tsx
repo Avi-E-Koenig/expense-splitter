@@ -198,6 +198,13 @@ describe('add expense', () => {
     expect(
       screen.getByText('Saving…', { selector: 'span' }),
     ).toBeInTheDocument()
+    // Frozen while saving: nothing typed now can be lost by the reset.
+    expect(amount()).toHaveAttribute('readonly')
+    await user.type(description(), ' out')
+    expect(description()).toHaveValue('Dinner')
+    expect(
+      screen.getByRole('button', { name: 'Close the add expense form' }),
+    ).toBeEnabled()
 
     await act(async () => resolve(saved()))
     expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
