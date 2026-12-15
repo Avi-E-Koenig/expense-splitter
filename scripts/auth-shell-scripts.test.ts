@@ -401,6 +401,49 @@ describe('configure-prod-auth.sh', () => {
       expect(backups(home)).toEqual([])
     })
 
+    it('ignores an inherited BACKUP_FILE: it checks the GET it just made', () => {
+      // A valid backup named by a stray environment variable must not stand
+      // in for production's response, which here lacks a field.
+      const { home } = sandbox({})
+      const stray = writeBackup(home, previous)
+      const current: Record<string, unknown> = { ...settled, ...previous }
+      delete current.password_min_length
+      const { status, out, calls } = run(
+        'D',
+        { [`GET ${API}`]: { status: 200, body: current } },
+        { CONFIRM: PROD, BACKUP_FILE: stray },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('MISSING OR INVALID password_min_length')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('a rollback reads BACKUP, never an inherited BACKUP_FILE', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const stray = join(home, 'stray.json')
+      writeFileSync(
+        stray,
+        JSON.stringify({ ...previous, mailer_subjects_recovery: 'STRAY' }),
+      )
+      chmodSync(stray, 0o600)
+      const { status, calls } = run(
+        'D-rollback-templates',
+        {
+          [`PATCH ${API}`]: { status: 200 },
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...applied, ...pick(previous, TEMPLATE_KEYS) },
+          },
+        },
+        { CONFIRM: PROD, BACKUP: backup, BACKUP_FILE: stray },
+        home,
+      )
+      expect(status).toBe(0)
+      expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
+    })
+
     it('after a failed final GET, points to the read-only D-verify', () => {
       const { status, out } = run('D', {
         [`GET ${API}`]: [

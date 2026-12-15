@@ -69,14 +69,15 @@ value() {
 template_keys="mailer_subjects_confirmation mailer_templates_confirmation_content mailer_subjects_recovery mailer_templates_recovery_content mailer_subjects_email_change mailer_templates_email_change_content"
 d_keys="$template_keys rate_limit_email_sent password_min_length security_update_password_require_reauthentication"
 export D_KEYS="$d_keys"
-# Reads a JSON object (from BACKUP_FILE, or argv[1]) and exits 1 unless it
-# holds every D field with a valid type and nothing else.
+# Reads the JSON object in the file named by argv[1] (never an environment
+# variable, which a caller could have set) and exits 1 unless it holds every
+# D field with a valid type; with argv[2] "strict" (a backup), nothing else.
 check_backup='
   const types = { rate_limit_email_sent: "integer", password_min_length: "integer",
     security_update_password_require_reauthentication: "boolean" }
   const keys = process.env.D_KEYS.split(" ")
   let d
-  try { d = JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE ?? process.argv[1], "utf8")) } catch {}
+  try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
   if (!d || typeof d !== "object" || Array.isArray(d)) process.exit(1)
   const valid = (k) => {
     if (!Object.hasOwn(d, k)) return false
@@ -86,7 +87,7 @@ check_backup='
   const bad = keys.filter((k) => !valid(k))
   for (const k of bad) console.error(`  MISSING OR INVALID ${k}`)
   const extra = Object.keys(d).filter((k) => !keys.includes(k))
-  process.exit(bad.length || (process.env.BACKUP_FILE && extra.length) ? 1 : 0)
+  process.exit(bad.length || (process.argv[2] === "strict" && extra.length) ? 1 : 0)
 '
 
 # Preflight: every entry the batch needs, checked before any write.
@@ -184,7 +185,7 @@ case "$batch" in
       [[ "${ALLOW_SECURITY_DOWNGRADE:-}" == 1 ]] ||
         fail "D-rollback also lowers the password minimum and turns off reauthentication; set ALLOW_SECURITY_DOWNGRADE=1 to mean it, or use D-rollback-templates for email problems"
     fi
-    BACKUP_FILE="$backup" node -e "$check_backup" || fail "$backup is not a batch D backup"
+    node -e "$check_backup" "$backup" strict || fail "$backup is not a batch D backup"
     if [[ "$batch" == D-rollback-templates ]]; then
       plan="restore the six email subject and template fields from $backup (password policy unchanged)"
       keys="$template_keys"
@@ -192,9 +193,10 @@ case "$batch" in
       plan="restore all nine batch D fields from $backup, password policy included"
       keys="$d_keys"
     fi
-    export BACKUP_FILE="$backup" KEYS="$keys"
+    # Set here, so an inherited value of the same name never counts.
+    export RESTORE_FROM="$backup" KEYS="$keys"
     build='(() => {
-      const d = JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE, "utf8"))
+      const d = JSON.parse(require("node:fs").readFileSync(process.env.RESTORE_FROM, "utf8"))
       return Object.fromEntries(process.env.KEYS.split(" ").map((k) => [k, d[k]]))
     })()'
     expect="$(node -e "process.stdout.write(JSON.stringify($build))")"
