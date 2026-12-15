@@ -6,12 +6,12 @@ Production auth infrastructure, proven without any app UI. Project: Supabase pro
 
 `scripts/configure-prod-auth.sh <batch>` (Management API, maintainer-run, `CONFIRM=<ref>`), each batch GET-verified after the PATCH. Secrets come back as opaque digests (reported `HASHED`), so the functional checks below prove them.
 
-| Batch | Settings                                                                                                                                                                                                              | Result   |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| A     | Site URL `https://split.avi-koenig.dev`; redirect allow-list `https://split.avi-koenig.dev/auth/callback` only; Forward Email SMTP (`smtp.forwardemail.net:465`, sender `noreply@avi-koenig.dev`, "Expense Splitter") | Verified |
-| B     | Google provider on (client "Expense Splitter web")                                                                                                                                                                    | Verified |
-| C     | CAPTCHA on (Turnstile); anonymous sign-in on; manual identity linking on                                                                                                                                              | Verified |
-| D     | Email templates from `supabase/templates/` (confirmation, recovery, email change: token_hash links to `/auth/callback`); email rate limit 30/hour (#17)                                                               | Pending  |
+| Batch | Settings                                                                                                                                                                                                                                                                                                    | Result   |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| A     | Site URL `https://split.avi-koenig.dev`; redirect allow-list `https://split.avi-koenig.dev/auth/callback` only; Forward Email SMTP (`smtp.forwardemail.net:465`, sender `noreply@avi-koenig.dev`, "Expense Splitter")                                                                                       | Verified |
+| B     | Google provider on (client "Expense Splitter web")                                                                                                                                                                                                                                                          | Verified |
+| C     | CAPTCHA on (Turnstile); anonymous sign-in on; manual identity linking on                                                                                                                                                                                                                                    | Verified |
+| D     | Email templates from `supabase/templates/` (confirmation, recovery, email change: token_hash links to `/auth/callback`); email rate limit 30/hour; password minimum 8; reauthentication for a password change from an old session (#17). Checks A/C first, backs up what it changes (`D-rollback` restores) | Pending  |
 
 ## Checks
 

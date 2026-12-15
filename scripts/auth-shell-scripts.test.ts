@@ -11,6 +11,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -58,7 +60,14 @@ for (let i = 0; i < args.length; i++) {
 method ??= data === undefined ? 'GET' : 'POST'
 const stdin = data === '@-' ? fs.readFileSync(0, 'utf8') : ''
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ method, url, args, stdin }) + '\\n')
-const route = JSON.parse(process.env.STUB_ROUTES || '{}')[method + ' ' + url]
+// A route may list several responses: the nth call gets the nth (the last
+// repeats), counted from the log, which already holds this call.
+let route = JSON.parse(process.env.STUB_ROUTES || '{}')[method + ' ' + url]
+if (Array.isArray(route)) {
+  const seen = fs.readFileSync(process.env.STUB_LOG, 'utf8').trim().split('\\n')
+    .map((l) => JSON.parse(l)).filter((c) => c.method === method && c.url === url).length
+  route = route[Math.min(seen, route.length) - 1]
+}
 if (!route) {
   process.stderr.write('stub curl: unexpected ' + method + ' ' + url + '\\n')
   process.exit(99)
@@ -70,7 +79,8 @@ else process.stdout.write(body)
 if (wout) process.stdout.write(String(route.status))
 `
 
-type Route = { status: number; body?: unknown }
+type Response = { status: number; body?: unknown }
+type Route = Response | Response[]
 type Call = { method: string; url: string; args: string[]; stdin: string }
 
 // A throwaway HOME with a fake CLI token, a chmod-600 env file and the stub.
@@ -239,7 +249,7 @@ describe('configure-prod-auth.sh', () => {
     expect(verify).not.toContain('Expense Splitter')
   })
 
-  it('applies batch D: the repo templates, their subjects and the rate', () => {
+  describe('batch D', () => {
     const template = (n: string) =>
       readFileSync(`supabase/templates/${n}.html`, 'utf8')
     const applied = {
@@ -250,20 +260,123 @@ describe('configure-prod-auth.sh', () => {
       mailer_subjects_email_change: 'Confirm your new email address',
       mailer_templates_email_change_content: template('email_change'),
       rate_limit_email_sent: 30,
+      password_min_length: 8,
+      security_update_password_require_reauthentication: true,
     }
-    // Batch D needs no env entries.
-    const { status, out, calls } = configure(
-      'D',
-      {
+    // What A and C left in production, which D checks first.
+    const settled = {
+      site_url: 'https://split.avi-koenig.dev',
+      mailer_autoconfirm: false,
+      mailer_secure_email_change_enabled: true,
+      security_captcha_enabled: true,
+      security_captcha_provider: 'turnstile',
+      security_captcha_secret: 'b'.repeat(64),
+    }
+    const previous = {
+      ...Object.fromEntries(Object.keys(applied).map((k) => [k, null])),
+      rate_limit_email_sent: 2,
+      password_min_length: 6,
+      security_update_password_require_reauthentication: false,
+    }
+    const run = (routes: Record<string, Route>, env = { CONFIRM: PROD }) => {
+      // Batch D needs no env entries.
+      const { home, envFile } = sandbox({})
+      return {
+        home,
+        ...runScript(
+          'scripts/configure-prod-auth.sh',
+          ['D', envFile],
+          home,
+          env,
+          routes,
+        ),
+      }
+    }
+
+    it('checks A and C, backs up, then applies and verifies', () => {
+      const { status, out, calls, home } = run({
+        [`GET ${API}`]: [
+          { status: 200, body: { ...settled, ...previous } },
+          { status: 200, body: { ...settled, ...applied } },
+        ],
         [`PATCH ${API}`]: { status: 200 },
-        [`GET ${API}`]: { status: 200, body: applied },
-      },
-      { entries: {} },
-    )
-    expect(status).toBe(0)
-    expect(JSON.parse(calls[0].stdin)).toEqual(applied)
-    expect(out).toContain('OK   mailer_templates_recovery_content')
-    expect(out).toContain('Batch applied and verified.')
+      })
+      expect(status).toBe(0)
+      expect(calls.map((c) => c.method)).toEqual(['GET', 'PATCH', 'GET'])
+      expect(JSON.parse(calls[1].stdin)).toEqual(applied)
+      expect(out).toContain('OK   mailer_autoconfirm (precondition)')
+      expect(out).toContain('OK   mailer_templates_recovery_content')
+      expect(out).toContain('Batch applied and verified.')
+
+      const saved = /Previous values saved to (\S+)/.exec(out)?.[1]
+      expect(saved?.startsWith(home)).toBe(true)
+      expect(statSync(saved!).mode & 0o777).toBe(0o600)
+      // Only D's own fields: no secret, no precondition.
+      expect(JSON.parse(readFileSync(saved!, 'utf8'))).toEqual(previous)
+      expect(out).toContain(`BACKUP=${saved} CONFIRM=${PROD}`)
+    })
+
+    it.each([
+      ['email confirmation off', { mailer_autoconfirm: true }],
+      ['CAPTCHA off', { security_captcha_enabled: false }],
+      [
+        'single email-change confirmation',
+        { mailer_secure_email_change_enabled: false },
+      ],
+      ['another site URL', { site_url: 'https://evil.example' }],
+    ])('stops before any change with %s', (_, change) => {
+      const { status, out, calls, home } = run({
+        [`GET ${API}`]: { status: 200, body: { ...settled, ...change } },
+      })
+      expect(status).toBe(1)
+      expect(out).toContain(
+        'production is not as batch D expects; nothing changed',
+      )
+      expect(out).not.toContain('evil.example')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(readdirSync(home).some((f) => f.startsWith('auth-backup'))).toBe(
+        false,
+      )
+    })
+
+    it('D-rollback restores a backup', () => {
+      const { home, envFile } = sandbox({})
+      const backup = join(home, 'auth-backup-D-x.json')
+      writeFileSync(backup, JSON.stringify(previous))
+      chmodSync(backup, 0o600)
+      const { status, out, calls } = runScript(
+        'scripts/configure-prod-auth.sh',
+        ['D-rollback', envFile],
+        home,
+        { CONFIRM: PROD, BACKUP: backup },
+        {
+          [`PATCH ${API}`]: { status: 200 },
+          [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } },
+        },
+      )
+      expect(status).toBe(0)
+      expect(JSON.parse(calls[0].stdin)).toEqual(previous)
+      expect(out).toContain('Batch applied and verified.')
+    })
+
+    it.each([
+      ['another field', { ...previous, site_url: 'https://evil.example' }],
+      ['a missing field', { rate_limit_email_sent: 2 }],
+    ])('D-rollback refuses a backup with %s', (_, content) => {
+      const { home, envFile } = sandbox({})
+      const backup = join(home, 'auth-backup-D-x.json')
+      writeFileSync(backup, JSON.stringify(content))
+      chmodSync(backup, 0o600)
+      const { status, out, calls } = runScript(
+        'scripts/configure-prod-auth.sh',
+        ['D-rollback', envFile],
+        home,
+        { CONFIRM: PROD, BACKUP: backup },
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('is not a batch D backup')
+      expect(calls).toEqual([])
+    })
   })
 
   it.each([
