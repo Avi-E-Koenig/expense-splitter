@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { robotsFor } from './robots'
 
-it('lets crawlers into production, except private and session-creating routes', () => {
+it('lets crawlers into production, except private and test-only routes', () => {
   expect(robotsFor({ VERCEL: '1', VERCEL_ENV: 'production' })).toEqual({
     rules: {
       userAgent: '*',
       allow: '/',
-      disallow: ['/api/', '/auth/', '/groups/', '/guest', '/e2e-fixtures/'],
+      // Not /guest: crawlers must be able to read its noindex.
+      disallow: ['/api/', '/auth/', '/groups/', '/e2e-fixtures/'],
     },
     sitemap: 'https://split.avi-koenig.dev/sitemap.xml',
   })
