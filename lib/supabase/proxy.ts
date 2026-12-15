@@ -1,14 +1,27 @@
-import { createServerClient } from '@supabase/ssr'
 import { type NextRequest, NextResponse } from 'next/server'
-import { supabasePublicConfig } from '@/lib/deploy-env'
 import {
   PROTECTED_PREFIXES,
   isProtected,
   signInUrl,
   siteOrigin,
 } from '@/lib/auth/redirect'
-import { serverCookieOptions } from './cookie-options'
+import { isRetryable } from '@/lib/auth/forms'
 import { sessionCookies } from './cookies'
+import { createSessionClient } from './session-client'
+
+// A protected page while Auth can't be asked: a short, uncached 503.
+const tryAgain = () =>
+  new NextResponse(
+    '<!doctype html><html lang="en"><meta charset="utf-8"><title>Try again</title><p>We couldn’t check your sign-in just now. Reload the page in a moment.</p></html>',
+    {
+      status: 503,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'retry-after': '5',
+        'cache-control': 'private, no-store',
+      },
+    },
+  )
 
 // @supabase/ssr stores the session in cookies named sb-<ref>-auth-token
 // (split into .0, .1, … when large).
@@ -37,20 +50,21 @@ export async function updateSession(
     return needsUser ? toSignIn() : NextResponse.next({ request })
   }
 
-  const { url, key } = supabasePublicConfig(process.env)
   const cookies = sessionCookies(request)
-  const supabase = createServerClient(url, key, {
-    cookieOptions: serverCookieOptions(process.env),
-    cookies: cookies.methods,
-  })
+  const supabase = createSessionClient(cookies.methods)
 
   // getClaims() verifies the JWT (and refreshes it when expired);
   // getSession() would trust the cookie as-is. Nothing may run between
   // creating the client and this call.
-  const { data } = await supabase.auth.getClaims()
-  // Either response carries the cookie changes (a refreshed or cleared
+  const { data, error } = await supabase.auth.getClaims()
+  // Every response carries the cookie changes (a refreshed or cleared
   // session) and the no-store headers that come with them.
-  if (!data?.claims && needsUser) return cookies.apply(toSignIn())
+  if (!data?.claims && needsUser) {
+    // Auth unreachable, failing or rate-limiting says nothing about the
+    // session: neither let the page run nor send the visitor to sign in.
+    if (error && isRetryable(error)) return cookies.apply(tryAgain())
+    return cookies.apply(toSignIn())
+  }
   // Built after getClaims(), so the page sees the refreshed cookies.
   return cookies.apply(NextResponse.next({ request }))
 }
