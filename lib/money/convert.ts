@@ -14,10 +14,15 @@
  * before converting, so no intermediate result is ever rounded.
  */
 import { minorUnits, type CurrencyCode } from './currencies'
-import { MAX_ABS_AMOUNT_MINOR, parseDecimal } from './decimal'
+import { checkRange, parseDecimal } from './decimal'
 import { MoneyInputError } from './errors'
 
-/** An exact fraction num / den, always reduced, with den > 0n. */
+/**
+ * An exact fraction num / den, always reduced, with den > 0n. As a rate,
+ * num > 0n too: amounts may be signed, rates may not. Every public function
+ * below re-checks a rate it is given (RATE_NOT_POSITIVE), so a hand-built
+ * { num: -1n, den: 1n } cannot slip past parseRate.
+ */
 export interface Rational {
   readonly num: bigint
   readonly den: bigint
@@ -48,7 +53,8 @@ function rational(num: bigint, den: bigint): Rational {
  * Parse a rate string: "0.0067" → 67/10000. Must be > 0, a plain decimal
  * (no sign, exponent or spaces), within the bounds above.
  */
-export function parseRate(input: string): Rational {
+export function parseRate(input: unknown): Rational {
+  if (typeof input !== 'string') throw new MoneyInputError('NOT_A_STRING')
   if (input.length > MAX_RATE_LENGTH) throw new MoneyInputError('TOO_LONG')
   const { coefficient, scale } = parseDecimal(input, {
     maxScale: MAX_RATE_DECIMALS,
@@ -61,13 +67,29 @@ export function parseRate(input: string): Rational {
   return rational(coefficient, 10n ** BigInt(scale))
 }
 
+/** Throws RATE_NOT_POSITIVE unless rate is bigint num > 0n over den > 0n. */
+function checkRate(rate: Rational): Rational {
+  if (
+    typeof rate?.num !== 'bigint' ||
+    typeof rate?.den !== 'bigint' ||
+    rate.num <= 0n ||
+    rate.den <= 0n
+  ) {
+    throw new MoneyInputError('RATE_NOT_POSITIVE')
+  }
+  return rate
+}
+
 /** Compose two rates exactly: (A→B) × (B→C) = A→C. */
 export function multiplyRates(a: Rational, b: Rational): Rational {
+  checkRate(a)
+  checkRate(b)
   return rational(a.num * b.num, a.den * b.den)
 }
 
 /** The reverse rate, exactly: A→B becomes B→A. */
 export function invertRate(rate: Rational): Rational {
+  checkRate(rate)
   return rational(rate.den, rate.num)
 }
 
@@ -81,6 +103,7 @@ export function minorUnitFactor(
   from: CurrencyCode,
   to: CurrencyCode,
 ): Rational {
+  checkRate(rate)
   const diff = minorUnits(to) - minorUnits(from)
   return diff >= 0
     ? rational(rate.num * 10n ** BigInt(diff), rate.den)
@@ -106,17 +129,12 @@ export function roundHalfEven(num: bigint, den: bigint): bigint {
   return negative ? -quotient : quotient
 }
 
-function checkAmount(amountMinor: bigint): bigint {
-  if (abs(amountMinor) > MAX_ABS_AMOUNT_MINOR) {
-    throw new MoneyInputError('AMOUNT_OUT_OF_RANGE')
-  }
-  return amountMinor
-}
-
 /**
  * Convert an amount in FROM minor units to TO minor units: the one place a
- * converted amount is rounded (half-even). Both the input and the result
- * must stay within ±MAX_ABS_AMOUNT_MINOR (AMOUNT_OUT_OF_RANGE).
+ * converted amount is rounded (half-even). One transaction is converted at a
+ * time, so both the input and the result must stay within the transaction
+ * limit, ±MAX_ABS_AMOUNT_MINOR (AMOUNT_OUT_OF_RANGE). The intermediate
+ * product amount × num may be far larger; bigint keeps it exact.
  */
 export function convertMinor(
   amountMinor: bigint,
@@ -124,7 +142,10 @@ export function convertMinor(
   from: CurrencyCode,
   to: CurrencyCode,
 ): bigint {
-  checkAmount(amountMinor)
+  checkRange(amountMinor, 'transaction')
   const factor = minorUnitFactor(rate, from, to)
-  return checkAmount(roundHalfEven(amountMinor * factor.num, factor.den))
+  return checkRange(
+    roundHalfEven(amountMinor * factor.num, factor.den),
+    'transaction',
+  )
 }

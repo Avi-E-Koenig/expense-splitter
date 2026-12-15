@@ -8,7 +8,11 @@ import {
   roundHalfEven,
   type Rational,
 } from './convert'
-import { SUPPORTED_CURRENCIES } from './currencies'
+import {
+  MINOR_UNITS,
+  SUPPORTED_CURRENCIES,
+  type CurrencyCode,
+} from './currencies'
 import { MAX_ABS_AMOUNT_MINOR, decimalToString } from './decimal'
 import { MoneyInputError, type MoneyInputErrorCode } from './errors'
 
@@ -154,11 +158,47 @@ describe('convertMinor', () => {
     expect(convertMinor(-3n, parseRate('0.005'), 'JPY', 'USD')).toBe(-2n)
   })
 
-  it('stays exact past Number.MAX_SAFE_INTEGER', () => {
-    // 999,999,999,999,999 ¢ × 1 is far beyond 2^53.
+  it('converts the largest transaction amount exactly', () => {
+    // 999,999,999,999,999 is still below 2^53; see the next test for above.
     expect(
       convertMinor(MAX_ABS_AMOUNT_MINOR, parseRate('1'), 'USD', 'EUR'),
     ).toBe(MAX_ABS_AMOUNT_MINOR)
+  })
+
+  it('keeps intermediates above 2^53 exact', () => {
+    // 999999999999999 × 123 ≈ 1.23e17 > 2^53 before dividing by 10^12:
+    // exactly 122999.999999999877 → 123000.
+    expect(
+      convertMinor(
+        MAX_ABS_AMOUNT_MINOR,
+        parseRate('0.000000000123'),
+        'USD',
+        'USD',
+      ),
+    ).toBe(123000n)
+    // 999,999,999,999.999 KWD at 480.5 = ¥480,499,999,999,999.5195:
+    // a near-tie only exact arithmetic gets right (product ≈ 4.8e18).
+    expect(
+      convertMinor(MAX_ABS_AMOUNT_MINOR, parseRate('480.5'), 'KWD', 'JPY'),
+    ).toBe(480500000000000n)
+    expect(
+      convertMinor(-MAX_ABS_AMOUNT_MINOR, parseRate('480.5'), 'KWD', 'JPY'),
+    ).toBe(-480500000000000n)
+  })
+
+  it('composing before converting differs from rounding each step (rebase)', () => {
+    // $0.01 at 0.5 then at 3: rounding each step gives 0.5 → 0 (half-even)
+    // → 0; composing first gives 1 × 1.5 = 1.5 → 2.
+    const half = parseRate('0.5')
+    const three = parseRate('3')
+    const stepwise = convertMinor(
+      convertMinor(1n, half, 'USD', 'USD'),
+      three,
+      'USD',
+      'USD',
+    )
+    expect(stepwise).toBe(0n)
+    expect(convertMinor(1n, multiplyRates(half, three), 'USD', 'USD')).toBe(2n)
   })
 
   it('rejects amounts and results outside the bounds', () => {
@@ -248,6 +288,111 @@ describe('convertMinor', () => {
           expect(2n * f.num * abs(z - x) <= f.num + f.den).toBe(true)
         },
       ),
+    )
+  })
+})
+
+describe('rates must be positive in every public function', () => {
+  const bad = [
+    { num: -1n, den: 1n },
+    { num: 0n, den: 1n },
+    { num: 1n, den: 0n },
+    { num: 1n, den: -2n },
+    { num: 1, den: 1 } as unknown as Rational,
+  ]
+  const good = parseRate('1.5')
+
+  it.each(bad)('rejects %p', (rate) => {
+    for (const call of [
+      () => convertMinor(100n, rate, 'USD', 'EUR'),
+      () => minorUnitFactor(rate, 'USD', 'EUR'),
+      () => multiplyRates(rate, good),
+      () => multiplyRates(good, rate),
+      () => invertRate(rate),
+    ]) {
+      expect(codeOf(call)).toBe('RATE_NOT_POSITIVE')
+    }
+  })
+
+  it.each([[1.08], [null], [undefined], [{}]])(
+    'parseRate rejects the non-string %p',
+    (input) => {
+      expect(codeOf(() => parseRate(input))).toBe('NOT_A_STRING')
+    },
+  )
+})
+
+/**
+ * Independent oracle: works from the rate string's digits and the ISO table
+ * directly (no minorUnitFactor, no gcd reduction) and rounds with floor
+ * division instead of roundHalfEven's truncation.
+ */
+function oracle(
+  x: bigint,
+  rateText: string,
+  from: CurrencyCode,
+  to: CurrencyCode,
+): bigint {
+  const [whole, fraction = ''] = rateText.split('.')
+  const n = x * BigInt(whole + fraction) * 10n ** BigInt(MINOR_UNITS[to])
+  const d = 10n ** BigInt(fraction.length + MINOR_UNITS[from])
+  let q = n / d
+  if (n % d !== 0n && n < 0n) q -= 1n // floor
+  const r = n - q * d // 0 <= r < d
+  if (2n * r > d || (2n * r === d && q % 2n !== 0n)) q += 1n
+  return q
+}
+
+function expectMatchesOracle(
+  x: bigint,
+  text: string,
+  from: CurrencyCode,
+  to: CurrencyCode,
+) {
+  const expected = oracle(x, text, from, to)
+  if (abs(expected) > MAX_ABS_AMOUNT_MINOR) {
+    expect(codeOf(() => convertMinor(x, parseRate(text), from, to))).toBe(
+      'AMOUNT_OUT_OF_RANGE',
+    )
+  } else {
+    expect(convertMinor(x, parseRate(text), from, to)).toBe(expected)
+  }
+}
+
+describe('convertMinor against an independent oracle', () => {
+  const amounts = [0n, 1n, -1n, 3n, 5n, 1005n, -24_50n, 123_456_789n]
+  const rates = [
+    '0.005',
+    '0.0067',
+    '0.5',
+    '1',
+    '1.08',
+    '480.5',
+    '0.000000000123',
+  ]
+  const pairs = SUPPORTED_CURRENCIES.flatMap((from) =>
+    SUPPORTED_CURRENCIES.map((to) => [from, to] as const),
+  )
+
+  it('covers all 169 currency pairs deterministically', () => {
+    expect(pairs).toHaveLength(169)
+    for (const [from, to] of pairs) {
+      for (const x of amounts) {
+        for (const text of rates) expectMatchesOracle(x, text, from, to)
+      }
+    }
+  })
+
+  it('agrees on random amounts, rates and pairs (property)', () => {
+    fc.assert(
+      fc.property(
+        amount,
+        fc.oneof(rateText, tinyRateText),
+        currency,
+        currency,
+        (x, text, from, to) => expectMatchesOracle(x, text, from, to),
+      ),
+      { numRuns: 1000 },
     )
   })
 })
