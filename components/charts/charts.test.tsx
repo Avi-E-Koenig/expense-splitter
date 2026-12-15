@@ -194,6 +194,26 @@ describe('CategoryDonut', () => {
     expect(container.querySelector('[aria-hidden="true"].absolute')).toBeNull()
   })
 
+  it('gives a positive slice too small to draw the legend fallback', () => {
+    const { container } = render(
+      <CategoryDonut
+        breakdown={categoryBreakdown([
+          expense('2024-03-01', 10n ** 16n, 'Rent'),
+          expense('2024-03-02', 1n, 'Gum'),
+        ])}
+        currency="USD"
+      />,
+    )
+    const ring = screen.getByRole('group', { name: 'Categories' })
+    expect(within(ring).getAllByRole('img')).toHaveLength(1)
+    expect(container.querySelectorAll('svg path[d=""]')).toHaveLength(0)
+    const gum = screen.getByRole('img', {
+      name: /^Gum, \$0\.01 · <0\.1% · 1 expense$/,
+    })
+    expect(ring).not.toContainElement(gum)
+    expect(gum).toHaveAttribute('tabindex')
+  })
+
   it('keeps a category’s colour when a filter hides the others', () => {
     const order = ['Food', 'Transport']
     expect(categoryColor('Transport', order)).toBe('var(--series-2)')

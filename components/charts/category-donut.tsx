@@ -41,6 +41,9 @@ export function CategoryDonut({
   }
 
   const arcs = sliceAngles(slices.map((s) => s.total))
+  // A slice too small to draw: zero, or a positive amount whose sweep
+  // rounds away in floats (1 cent next to 10¹⁶). Its legend row takes focus.
+  const drawn = arcs.map(({ start, end }) => end > start)
 
   const top = slices[0]
   const summary = top
@@ -76,8 +79,7 @@ export function CategoryDonut({
             className="block overflow-visible"
           >
             {slices.map((s, i) => {
-              // A zero slice has no geometry; its legend row takes focus.
-              if (s.total === 0n) return null
+              if (!drawn[i]) return null
               const { start, end } = arcs[i]
               return (
                 <g
@@ -125,7 +127,7 @@ export function CategoryDonut({
               {money(total, currency)}
             </text>
           </svg>
-          {shown !== null && slices[shown]?.total > 0n && (
+          {shown !== null && drawn[shown] && (
             <Tooltip
               {...tooltipProps}
               x={C + OUTER * Math.sin(arcs[shown].mid)}
@@ -136,11 +138,11 @@ export function CategoryDonut({
           )}
         </div>
         {/* The legend repeats each drawn slice's name for sighted readers
-            (hidden from assistive tech, which reads the slices). A zero
-            slice has nothing to draw, so its row is the focusable mark. */}
+            (hidden from assistive tech, which reads the slices). A slice
+            too small to draw has its row as the focusable mark instead. */}
         <div className="min-w-48 flex-1 space-y-1.5 text-sm">
           {slices.map((s, i) => {
-            const zero = s.total === 0n
+            const zero = !drawn[i]
             return (
               <div
                 key={s.key}
