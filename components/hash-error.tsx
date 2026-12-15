@@ -3,9 +3,11 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
-const MESSAGES: Record<string, string> = {
-  otp_expired: 'That email link has expired or was already used.',
-}
+// A Map, not an object: a code like "constructor" or "__proto__" must
+// not reach Object.prototype.
+const MESSAGES = new Map([
+  ['otp_expired', 'That email link has expired or was already used.'],
+])
 const FALLBACK = 'That sign-in link didn’t work.'
 
 /**
@@ -27,7 +29,7 @@ export function HashError() {
     )
     // Read once on load, from outside React: an effect is the place.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMessage(MESSAGES[hash.get('error_code') ?? ''] ?? FALLBACK)
+    setMessage(MESSAGES.get(hash.get('error_code') ?? '') ?? FALLBACK)
   }, [])
 
   return (
