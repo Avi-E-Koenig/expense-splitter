@@ -24,7 +24,8 @@
 -- making a new group, and a retry of a delete proves it happened (a
 -- missing group alone can't).
 --
--- Members. Names are compared trimmed and case-folded (lower). The limit
+-- Members. Names are compared trimmed (trim_ws: JS trim's whitespace
+-- set, not just spaces) and case-folded (lower). The limit
 -- is 20 member ROWS per group, removed ones included, so history can't
 -- grow without bound; a restore adds no row and is allowed at 20. Names
 -- are unique per group across active AND removed members (rename refuses
@@ -144,6 +145,35 @@ begin
 end
 $$;
 
+-- Write an actor receipt. create_group (user lock) and delete_group
+-- (group lock) share the key space but not a lock, so two calls with one
+-- (actor, request id) can both miss the receipt; the second insert then
+-- waits for the first and hits the primary key. That is a key reused for
+-- another request: IDEMPOTENCY_CONFLICT, not a raw 23505 with the
+-- constraint's name.
+create function public.write_actor_receipt(
+  who uuid, request uuid, op text, hash text, result jsonb)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+declare
+  v_constraint text;
+begin
+  insert into public.actor_receipts
+    (actor, request_id, operation, request_hash, result)
+  values (who, request, op, hash, result);
+exception when unique_violation then
+  get stacked diagnostics v_constraint = constraint_name;
+  if v_constraint = 'actor_receipts_pkey' then
+    raise exception 'IDEMPOTENCY_CONFLICT' using errcode = '23505';
+  end if;
+  raise;
+end
+$$;
+
 -- After the lock: the caller is an active member (NOT_A_MEMBER) and, when
 -- owner_only, the owner (NOT_OWNER).
 create function public.authorize_group(
@@ -171,6 +201,25 @@ begin
 end
 $$;
 
+-- Strip leading and trailing whitespace: exactly the characters
+-- JavaScript's String.prototype.trim removes (tab, newlines, vertical tab,
+-- form feed, space, NBSP, the Unicode space separators, U+2028/2029,
+-- U+FEFF), so the app's zod/trim and the database agree on what a name is.
+-- btrim strips plain spaces only: a tab-only name would pass, and a
+-- tab-padded name would miss the duplicate and restore checks.
+create function public.trim_ws(t text)
+returns text
+language sql
+immutable
+parallel safe
+security invoker
+set search_path = ''
+as $$
+  select regexp_replace(t,
+    '^[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$',
+    '', 'g')
+$$;
+
 -- A trimmed name of 1 .. max_len characters, or NAME_INVALID.
 create function public.clean_name(name text, max_len integer)
 returns text
@@ -180,7 +229,7 @@ security invoker
 set search_path = ''
 as $$
 declare
-  t text := btrim(name);
+  t text := public.trim_ws(name);
 begin
   if char_length(t) not between 1 and max_len then
     raise exception 'NAME_INVALID' using errcode = '22023';
@@ -237,9 +286,11 @@ $$;
 
 revoke all on function
   public.lock_owned_groups(uuid),
+  public.trim_ws(text),
   public.request_hash(jsonb),
   public.group_receipt(uuid, uuid, text, text),
   public.actor_receipt(uuid, uuid, text, text),
+  public.write_actor_receipt(uuid, uuid, text, text, jsonb),
   public.authorize_group(uuid, uuid, boolean),
   public.clean_name(text, integer),
   public.clean_avatar(text),
@@ -282,7 +333,7 @@ begin
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
   v_name := public.clean_name(p_name, 100);
-  v_description := nullif(btrim(p_description), '');
+  v_description := nullif(public.trim_ws(p_description), '');
   if char_length(v_description) > 500 then
     raise exception 'DESCRIPTION_INVALID' using errcode = '22023';
   end if;
@@ -316,9 +367,7 @@ begin
   result := jsonb_build_object(
     'group_id', gid, 'member_id', mid, 'replayed', false,
     'ledger_revision', '0');
-  insert into public.actor_receipts
-    (actor, request_id, operation, request_hash, result)
-  values (uid, p_request_id, 'create_group', hash, result);
+  perform public.write_actor_receipt(uid, p_request_id, 'create_group', hash, result);
   return result;
 end
 $$;
@@ -356,7 +405,7 @@ begin
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
   v_name := public.clean_name(p_name, 100);
-  v_description := nullif(btrim(p_description), '');
+  v_description := nullif(public.trim_ws(p_description), '');
   if char_length(v_description) > 500 then
     raise exception 'DESCRIPTION_INVALID' using errcode = '22023';
   end if;
@@ -467,9 +516,7 @@ begin
   result := jsonb_build_object(
     'group_id', p_group_id, 'deleted', true, 'replayed', false,
     'ledger_revision', revision::text);
-  insert into public.actor_receipts
-    (actor, request_id, operation, request_hash, result)
-  values (uid, p_request_id, 'delete_group', hash, result);
+  perform public.write_actor_receipt(uid, p_request_id, 'delete_group', hash, result);
   return result;
 end
 $$;

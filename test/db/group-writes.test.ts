@@ -23,7 +23,7 @@ import {
   saveExpense,
   snapshot,
   userTransaction,
-  waitsOnAdvisoryLock,
+  waitsOnLock,
 } from './ledger'
 import { pool } from './pool'
 
@@ -93,6 +93,7 @@ async function lockRace(
   a: [string, unknown[]],
   b: [string, unknown[]],
   refusal: string,
+  locktype = 'advisory',
 ) {
   const ta = await userTransaction(user)
   let aOpen = true
@@ -102,7 +103,7 @@ async function lockRace(
     await ta.query(a[0], a[1])
     const second = tb.query(b[0], b[1])
     second.catch(() => {})
-    expect(await waitsOnAdvisoryLock(tb.pid)).toBe(true)
+    expect(await waitsOnLock(tb.pid, locktype)).toBe(true)
     aOpen = false
     await ta.done('commit')
     await expect(second).rejects.toThrow(refusal)
@@ -214,6 +215,13 @@ describe('group and member writes', () => {
 
     it.each<[string, Record<string, unknown>, string]>([
       ['a blank name', { p_name: '  ' }, 'NAME_INVALID'],
+      ['a tab-only name', { p_name: '\t' }, 'NAME_INVALID'],
+      [
+        'a whitespace-only name (newline, NBSP, ideographic space)',
+        { p_name: '\n\u00a0\u3000\ufeff' },
+        'NAME_INVALID',
+      ],
+      ['a tab-only owner name', { p_owner_name: '\t\r\n' }, 'NAME_INVALID'],
       ['a 101-char name', { p_name: 'x'.repeat(101) }, 'NAME_INVALID'],
       [
         'a 501-char description',
@@ -491,8 +499,23 @@ describe('group and member writes', () => {
       )
     })
 
-    it('DUPLICATE_NAME for an active name, ignoring case and spaces', async () => {
+    it('DUPLICATE_NAME for an active name, ignoring case and whitespace', async () => {
       expectError(await add('  bEA '), '22023', 'DUPLICATE_NAME')
+      expectError(await add('\tBea\n'), '22023', 'DUPLICATE_NAME')
+      expectError(await add('\u00a0Bea\u3000'), '22023', 'DUPLICATE_NAME')
+    })
+
+    it('stores names trimmed of any whitespace, as JS trim() does', async () => {
+      const res = await add('\t\u00a0Hal\u2003\n')
+      expect(res.status).toBe(200)
+      expect(
+        (await memberRow((res.body as MemberResult).member_id))!.display_name,
+      ).toBe('Hal')
+      // Inner whitespace is kept.
+      const inner = await add('Ann\tMarie')
+      expect(
+        (await memberRow((inner.body as MemberResult).member_id))!.display_name,
+      ).toBe('Ann\tMarie')
     })
 
     it('NOT_OWNER for a plain member; NOT_A_MEMBER for a stranger', async () => {
@@ -521,7 +544,8 @@ describe('group and member writes', () => {
       const colour = (await memberRow(id))!.avatar_color
       expect((await remove(id)).status).toBe(200)
       expect((await memberRow(id))!.removed_at).not.toBeNull()
-      const res = await add(' cal ', { p_avatar_color: '#000000' })
+      // Padded with a tab and a newline: still Cal.
+      const res = await add('\tcal\n', { p_avatar_color: '#000000' })
       expect(res.status).toBe(200)
       expect(res.body).toMatchObject({ member_id: id, restored: true })
       // The same person: same id, name and colour, history intact.
@@ -811,6 +835,27 @@ describe('group and member writes', () => {
         '42501',
         'NOT_A_MEMBER',
       )
+    })
+
+    it('a create and a delete racing on one key: IDEMPOTENCY_CONFLICT, nothing deleted', async () => {
+      // Different locks (user vs group): both miss the receipt; the
+      // delete's receipt insert waits on the create's uncommitted row.
+      const key = randomUUID()
+      const rev = await revision(g.group_id)
+      await lockRace(
+        owner,
+        [CREATE_SQL, [key]],
+        [`select public.delete_group($1, $2, $3)`, [g.group_id, key, rev]],
+        'IDEMPOTENCY_CONFLICT',
+        'transactionid',
+      )
+      const { rows } = await pool.query(
+        `select (select count(*)::int from public.groups where id = $1) as g,
+                (select operation from public.actor_receipts
+                  where actor = $2 and request_id = $3) as op`,
+        [g.group_id, owner.id, key],
+      )
+      expect(rows[0]).toEqual({ g: 1, op: 'create_group' })
     })
 
     it("a delayed create retry can't bring a deleted group back", async () => {
