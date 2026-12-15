@@ -5,7 +5,9 @@ import { health } from '@/lib/deploy-env'
 // would otherwise prerender this response with the build machine's env.
 export async function GET() {
   await connection()
-  return Response.json(health(process.env), {
+  const { status, body } = health(process.env)
+  return Response.json(body, {
+    status,
     headers: { 'Cache-Control': 'no-store' },
   })
 }

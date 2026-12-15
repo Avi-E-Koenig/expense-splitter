@@ -315,28 +315,73 @@ describe('deployEnvProblems', () => {
 })
 
 describe('health', () => {
-  it('reports availability only in production', () => {
+  it('reports only ok in production', () => {
     expect(
       health({
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
-    ).toEqual({ ok: true })
+    ).toEqual({ status: 200, body: { ok: true } })
   })
 
-  it('adds diagnostics elsewhere, never a value', () => {
+  it('is 503 in production with an invalid config, still minimal', () => {
+    expect(
+      health({
+        VERCEL_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      }),
+    ).toEqual({ status: 503, body: { ok: false } })
+  })
+
+  it('adds diagnostics in a valid preview', () => {
+    expect(
+      health({
+        VERCEL_ENV: 'preview',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }),
+    ).toEqual({
+      status: 200,
+      body: {
+        ok: true,
+        vercelEnv: 'preview',
+        supabaseRef: 'stagstagstagstagstag',
+        privileged: false,
+      },
+    })
+  })
+
+  it('is 503 for a preview holding a credential, never showing it', () => {
     const result = health({
       VERCEL_ENV: 'preview',
       NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       CRON_SECRET: 'value-that-must-not-leak',
     })
     expect(result).toEqual({
-      ok: true,
-      vercelEnv: 'preview',
-      supabaseRef: 'stagstagstagstagstag',
-      privileged: true,
+      status: 503,
+      body: {
+        ok: false,
+        vercelEnv: 'preview',
+        supabaseRef: 'stagstagstagstagstag',
+        privileged: true,
+      },
     })
     expect(JSON.stringify(result)).not.toContain('value-that-must-not-leak')
+  })
+
+  it('is 503 on Vercel with an unknown environment', () => {
+    expect(health({ VERCEL: '1' }).status).toBe(503)
+  })
+
+  it('is 200 for local development with local credentials', () => {
+    expect(
+      health({
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+        SUPABASE_SECRET_KEY: 'x',
+      }).status,
+    ).toBe(200)
   })
 })

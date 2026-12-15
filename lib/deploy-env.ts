@@ -189,26 +189,33 @@ export function deployEnvProblems(env: Env): string[] {
   return problems
 }
 
-export type Health =
-  | { ok: true }
+export type HealthBody =
+  | { ok: boolean }
   | {
-      ok: true
+      ok: boolean
       vercelEnv: VercelEnv
       supabaseRef: string | null
       privileged: boolean
     }
 
 /**
- * /api/health body. Production reports availability only; other
- * environments add diagnostics for the smoke tests. Never a value.
+ * /api/health: 200 when this deployment's config passes the same checks as
+ * the build guard, 503 otherwise, so a smoke test or monitor catches a
+ * deployment whose env changed after its build. Production reports only
+ * ok; other environments add diagnostics. Never a value.
  */
-export function health(env: Env): Health {
+export function health(env: Env): { status: 200 | 503; body: HealthBody } {
+  const ok = deployEnvProblems(env).length === 0
+  const status = ok ? 200 : 503
   const vercelEnv = vercelEnvOf(env)
-  if (vercelEnv === 'production') return { ok: true }
+  if (vercelEnv === 'production') return { status, body: { ok } }
   return {
-    ok: true,
-    vercelEnv,
-    supabaseRef: supabaseRefOf(env),
-    privileged: credentialNames(env).length > 0,
+    status,
+    body: {
+      ok,
+      vercelEnv,
+      supabaseRef: supabaseRefOf(env),
+      privileged: credentialNames(env).length > 0,
+    },
   }
 }
