@@ -548,28 +548,31 @@ describe('record_settlement', () => {
      * (pg_locks), A commits, B then sees A's write and is refused with
      * `refusal`. Afterwards: exactly one settlement, one revision bump, one
      * receipt, and none for B's request. Both transactions end whatever
-     * fails.
+     * fails, A first (see the finally).
      */
     async function race(a: SettleArgs, b: SettleArgs, refusal: string) {
       expect(b.p_request_id).not.toBe(a.p_request_id)
       const before = await ledgerState(g.groupId)
       const ta = await userTransaction(dave)
       let aOpen = true
+      let tb: Awaited<ReturnType<typeof userTransaction>> | undefined
       try {
-        const tb = await userTransaction(dave)
-        try {
-          await ta.settle(a)
-          const second = tb.settle(b)
-          second.catch(() => {}) // awaited below; never unhandled
-          expect(await waitsOnAdvisoryLock(tb.pid)).toBe(true)
-          aOpen = false
-          await ta.done('commit')
-          await expect(second).rejects.toThrow(refusal)
-        } finally {
-          await tb.done('rollback')
-        }
+        tb = await userTransaction(dave)
+        await ta.settle(a)
+        const second = tb.settle(b)
+        second.catch(() => {}) // awaited below; never unhandled
+        expect(await waitsOnAdvisoryLock(tb.pid)).toBe(true)
+        aOpen = false
+        await ta.done('commit')
+        await expect(second).rejects.toThrow(refusal)
       } finally {
-        if (aOpen) await ta.done('rollback')
+        // A first: B's rollback queues behind its settle, which may be
+        // blocked on a lock A holds. Ending A lets B finish, then end.
+        try {
+          if (aOpen) await ta.done('rollback')
+        } finally {
+          await tb?.done('rollback')
+        }
       }
       expect(await ledgerState(g.groupId)).toEqual({
         ...before,
