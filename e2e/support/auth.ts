@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { expect, test } from '@playwright/test'
+import { assertLocalHttpOrigin } from '../../test/local-stack'
 
 /**
  * Helpers for auth specs that need a local Supabase stack (E2E_SUPABASE=1,
@@ -8,6 +9,18 @@ import { expect, test } from '@playwright/test'
  * specs skip.
  */
 export const hasStack = process.env.E2E_SUPABASE === '1'
+
+// Checked on use, before any request: a misconfigured run must never
+// reach a hosted project.
+const supabaseOrigin = () =>
+  assertLocalHttpOrigin(
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    'NEXT_PUBLIC_SUPABASE_URL',
+  )
+const mailpitOrigin = () =>
+  assertLocalHttpOrigin(process.env.MAILPIT_URL, 'MAILPIT_URL')
+// Never follow a redirect off the local stack.
+const localFetch = (url: string) => fetch(url, { redirect: 'error' })
 export const needsStack = () =>
   test.skip(!hasStack, 'needs a local Supabase stack (E2E_SUPABASE=1)')
 
@@ -30,9 +43,12 @@ type Cookie = { name: string; value: string }
 export function cookieJarClient() {
   const jar = new Map<string, string>()
   const client = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    supabaseOrigin(),
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
+      global: {
+        fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
+      },
       cookies: {
         getAll: () => [...jar].map(([name, value]) => ({ name, value })),
         setAll: (cookies) => {
@@ -49,14 +65,18 @@ export function cookieJarClient() {
   return { client, cookies }
 }
 
-/** The first link in the newest email to `to` whose href contains `part`. */
-export async function emailLink(to: string, part: string) {
-  const mailpit = process.env.MAILPIT_URL!
+/**
+ * The first link in the newest email to `to` whose href contains `part`.
+ * The link must point at the local stack's Supabase or at `appOrigin`
+ * (the server under test), or the test fails before navigating.
+ */
+export async function emailLink(to: string, part: string, appOrigin?: string) {
+  const mailpit = mailpitOrigin()
   let id: string | undefined
   await expect
     .poll(
       async () => {
-        const res = await fetch(
+        const res = await localFetch(
           `${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
         )
         id = (await res.json()).messages?.[0]?.ID
@@ -65,11 +85,16 @@ export async function emailLink(to: string, part: string) {
       { timeout: 10_000 },
     )
     .toBeTruthy()
-  const message = await (await fetch(`${mailpit}/api/v1/message/${id}`)).json()
+  const message = await (
+    await localFetch(`${mailpit}/api/v1/message/${id}`)
+  ).json()
   const hrefs = [...(message.HTML as string).matchAll(/href="([^"]+)"/g)].map(
     (m) => m[1].replaceAll('&amp;', '&'),
   )
   const link = hrefs.find((h) => h.includes(part))
   expect(link, `a link containing ${part}`).toBeTruthy()
-  return new URL(link!)
+  const url = new URL(link!)
+  const allowed = [supabaseOrigin(), appOrigin].filter(Boolean)
+  expect(allowed, 'email link origin').toContain(url.origin)
+  return url
 }

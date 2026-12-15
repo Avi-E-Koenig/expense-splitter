@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import {
   DUMMY_CAPTCHA_TOKEN,
@@ -91,19 +92,38 @@ test.describe('/auth/callback with Supabase', () => {
     await expect(page).toHaveURL(/\/sign-in\?error=link$/)
   })
 
-  test('another device: a token_hash link signs in without the verifier', async ({
+  test('another device: a token_hash link signs in only after the confirm button', async ({
     page,
     context,
     baseURL,
   }) => {
     const { link } = await signUp(baseURL!)
     const tokenHash = link.searchParams.get('token')!
-    await page.goto(`/auth/callback?token_hash=${tokenHash}&type=signup`)
+    const callback = `/auth/callback?token_hash=${tokenHash}&type=signup&next=%2F`
+
+    // Opening the link (a mail scanner, a forwarded link) signs no one in.
+    await page.goto(callback)
+    await expect(page).toHaveURL(/\/auth\/confirm\?/)
+    expect(sessionCookie(await context.cookies())).toBeFalsy()
+    await expect(
+      page.getByRole('heading', { name: 'Confirm your email' }),
+    ).toBeVisible()
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze()
+    expect(violations).toEqual([])
+
+    await page.getByRole('button', { name: 'Confirm and sign in' }).click()
     await expect(page).toHaveURL(`${baseURL}/`)
     expect(sessionCookie(await context.cookies())).toBeTruthy()
 
-    await context.clearCookies()
-    await page.goto(`/auth/callback?token_hash=${tokenHash}&type=signup`)
+    // Signed in now: a second link shows a choice, and the used token fails.
+    await page.goto(callback)
+    await expect(page.getByText(/You’re signed in as/)).toBeVisible()
+    await expect(
+      page.getByRole('link', { name: 'Stay signed in' }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Confirm and sign in' }).click()
     await expect(page).toHaveURL(/\/sign-in\?error=link$/)
   })
 })
