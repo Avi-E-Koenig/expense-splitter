@@ -45,7 +45,7 @@ export function categoryIcon(name: string): LucideIcon {
 
 // createElement, not <Icon />: the icon is picked from a fixed table, but
 // a component variable assigned in render reads as a new component type.
-function CategoryIcon({ name }: { name: string }) {
+export function CategoryIcon({ name }: { name: string }) {
   return createElement(categoryIcon(name), {
     'aria-hidden': true,
     className: 'size-4',
@@ -247,10 +247,13 @@ export function ActivityList({
   group,
   members,
   activity,
+  emptyMessage = 'No expenses or settlements yet.',
 }: {
   group: Group
   members: Member[]
   activity: ActivityItem[]
+  /** What an empty list says; the filters pass their own. */
+  emptyMessage?: string
 }) {
   const byId: Members = new Map(members.map((m) => [m.id, m]))
   const expenses = activity.filter((i) => i.kind === 'expense').length
@@ -267,7 +270,7 @@ export function ActivityList({
       </div>
       {activity.length === 0 ? (
         <p className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-text-secondary">
-          No expenses or settlements yet.
+          {emptyMessage}
         </p>
       ) : (
         <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface">
