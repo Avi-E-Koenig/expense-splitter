@@ -40,5 +40,8 @@ db_url="postgresql://postgres.${expected}@${SUPABASE_DB_POOLER_HOST}:5432/postgr
 
 echo "db-push: migrating $target ($expected)"
 npx supabase db push --db-url "$db_url" --dry-run
-npx supabase db push --db-url "$db_url"
+# Supabase CLI 3.x asks before any hosted change and, with no terminal to
+# ask on (CI), refuses and changes nothing. --yes answers for this push
+# only; the dry run above has already listed what it will apply.
+npx supabase db push --db-url "$db_url" --yes
 echo "db-push: $target is up to date"
