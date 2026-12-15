@@ -221,3 +221,48 @@ it('gives the providers’ log retention periods and links their schedules', () 
     ]),
   )
 })
+
+// Avi's answers (#63 round 3): hosting regions, transfers, guest retention.
+it('states where data is hosted, matching vercel.json', async () => {
+  const { regions } = (await import('../../vercel.json')).default as {
+    regions: string[]
+  }
+  expect(regions).toEqual(['dub1'])
+  render(<Privacy />)
+  const where = section(/where your data is/i)
+  expect(where).toHaveTextContent(/ireland/i)
+  expect(where).toHaveTextContent(/dublin/i)
+  expect(where).toHaveTextContent(/global/i)
+})
+
+it('names each processor that may transfer data outside the EU, with a linked source', () => {
+  render(<Privacy />)
+  const transfers = section(/transfers outside the eu/i)
+  for (const name of [
+    /vercel/i,
+    /supabase/i,
+    /forward email/i,
+    /cloudflare/i,
+    /google/i,
+  ])
+    expect(transfers).toHaveTextContent(name)
+  const hrefs = [...transfers.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toEqual(
+    expect.arrayContaining([
+      'https://vercel.com/legal/privacy-notice',
+      'https://supabase.com/legal/dpa',
+      'https://forwardemail.net/en/dpa',
+      'https://www.cloudflare.com/cloudflare-customer-dpa/',
+      'https://business.safety.google/processorterms/',
+    ]),
+  )
+})
+
+it('keeps guest data until a verified deletion request or shutdown', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  expect(keep).toHaveTextContent(/shut down/i)
+  expect(keep).not.toHaveTextContent(/plan to set a retention period/i)
+})

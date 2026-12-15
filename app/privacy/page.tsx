@@ -287,7 +287,6 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify: hosting regions are deliberately not stated yet. */}
       <Section id="processors" title="Who processes your data">
         <p>These services run Expense Splitter:</p>
         <ul>
@@ -312,6 +311,77 @@ export default function Privacy() {
           Automatic exchange rates from ExchangeRate-API are planned. We&apos;ll
           only request rates from it and send it nothing about you.
         </p>
+      </Section>
+
+      {/* Regions: Supabase project eu-west-1; vercel.json "regions": ["dub1"]
+          (Hobby allows one region). Keep both in step with this text. */}
+      <Section id="regions" title="Where your data is">
+        <ul>
+          <li>
+            <strong>Database and sign-in:</strong> Supabase, in the EU
+            (Ireland).
+          </li>
+          <li>
+            <strong>Server code:</strong> Vercel, in the EU (Dublin, Ireland).
+          </li>
+          <li>
+            <strong>Pages and static files</strong> are served through
+            Vercel&apos;s global network, so your request may first reach a
+            server near you, inside or outside the EU.
+          </li>
+        </ul>
+      </Section>
+
+      {/* Safeguards quoted from each provider's own terms (checked
+          2026-12-15). Vercel's DPA covers Pro and Enterprise only, so on
+          Hobby its Privacy Notice applies. Don't name a safeguard a
+          provider's document doesn't. */}
+      <Section id="transfers" title="Transfers outside the EU">
+        <p>
+          Some of these providers, or their own subprocessors, may process data
+          outside the EU, mainly in the United States:
+        </p>
+        <ul>
+          <li>
+            <strong>Vercel:</strong> its{' '}
+            <External href="https://vercel.com/legal/privacy-notice">
+              Privacy Notice
+            </External>{' '}
+            says it complies with the EU-U.S. Data Privacy Framework and uses
+            standard contractual clauses or other appropriate legal mechanisms.
+          </li>
+          <li>
+            <strong>Supabase:</strong> standard contractual clauses, under its{' '}
+            <External href="https://supabase.com/legal/dpa">
+              Data Processing Addendum
+            </External>
+            .
+          </li>
+          <li>
+            <strong>Forward Email:</strong> the EEA standard contractual
+            clauses, under its{' '}
+            <External href="https://forwardemail.net/en/dpa">
+              Data Processing Agreement
+            </External>
+            .
+          </li>
+          <li>
+            <strong>Cloudflare:</strong> the EU standard contractual clauses and
+            the Data Privacy Framework, under its{' '}
+            <External href="https://www.cloudflare.com/cloudflare-customer-dpa/">
+              customer DPA
+            </External>
+            .
+          </li>
+          <li>
+            <strong>Google</strong> (sign-in only): may process data in any
+            country where it or its subprocessors have facilities, under its{' '}
+            <External href="https://business.safety.google/processorterms/">
+              processor terms
+            </External>
+            .
+          </li>
+        </ul>
       </Section>
 
       <Section id="contact" title="Contact">
