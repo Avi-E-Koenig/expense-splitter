@@ -9,6 +9,7 @@
  * makes each call idempotent (a replay returns the stored result before
  * any version or existence check).
  */
+import { isSaveArgs, isUuid } from '@/lib/expenses/args'
 import {
   outcomeOfError,
   UNRECOGNISED_REFUSAL,
@@ -193,4 +194,62 @@ export function snapshotVersion(row: Record<string, unknown>): number | null {
   if (!isVersion(row.version))
     throw new Error('Unexpected dashboard row: version')
   return row.version
+}
+
+/**
+ * The snapshot's `capabilities.ledger_edit` (agreed with L1): the edit and
+ * delete RPCs exist. Absent (an older database) means false, so the
+ * controls never appear before their RPCs. Not inferred from expense
+ * versions: a group with no expenses still has settlements to delete.
+ */
+export function snapshotLedgerEdit(snapshot: Record<string, unknown>): boolean {
+  const caps = snapshot.capabilities
+  if (caps === undefined || caps === null) return false
+  if (typeof caps !== 'object' || Array.isArray(caps)) {
+    throw new Error('Unexpected snapshot: capabilities')
+  }
+  const v = (caps as Record<string, unknown>).ledger_edit
+  if (v === undefined) return false
+  if (typeof v !== 'boolean') {
+    throw new Error('Unexpected snapshot: capabilities.ledger_edit')
+  }
+  return v
+}
+
+// ---------------------------------------------------------------------------
+// Argument shapes: Server Actions check what the network sent, and the
+// unconfirmed-request store checks what it reads back.
+
+function hasKeys(v: unknown, n: number): v is Record<string, unknown> {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.keys(v).length === n
+  )
+}
+
+export function isUpdateArgs(v: unknown): v is UpdateExpenseArgs {
+  if (!isSaveArgs(v, 2)) return false
+  const a = v as unknown as Record<string, unknown>
+  return isUuid(a.p_expense_id) && isVersion(a.p_expected_version)
+}
+
+export function isDeleteExpenseArgs(v: unknown): v is DeleteExpenseArgs {
+  return (
+    hasKeys(v, 4) &&
+    isUuid(v.p_group_id) &&
+    isUuid(v.p_expense_id) &&
+    isUuid(v.p_request_id) &&
+    isVersion(v.p_expected_version)
+  )
+}
+
+export function isDeleteSettlementArgs(v: unknown): v is DeleteSettlementArgs {
+  return (
+    hasKeys(v, 3) &&
+    isUuid(v.p_group_id) &&
+    isUuid(v.p_settlement_id) &&
+    isUuid(v.p_request_id)
+  )
 }

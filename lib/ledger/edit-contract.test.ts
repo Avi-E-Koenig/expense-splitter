@@ -1,6 +1,10 @@
 // @vitest-environment node
 import {
   editOutcomeOfError,
+  isDeleteExpenseArgs,
+  isDeleteSettlementArgs,
+  isUpdateArgs,
+  snapshotLedgerEdit,
   isDeletedExpense,
   isDeletedSettlement,
   isUpdatedExpense,
@@ -125,5 +129,65 @@ describe('snapshotVersion', () => {
   it('throws on a malformed version', () => {
     expect(() => snapshotVersion({ version: '2' })).toThrow()
     expect(() => snapshotVersion({ version: 0 })).toThrow()
+  })
+})
+
+describe('snapshotLedgerEdit', () => {
+  it.each([
+    [{}, false],
+    [{ capabilities: null }, false],
+    [{ capabilities: {} }, false],
+    [{ capabilities: { ledger_edit: false } }, false],
+    [{ capabilities: { ledger_edit: true } }, true],
+  ])('%j → %s', (snapshot, want) => {
+    expect(snapshotLedgerEdit(snapshot)).toBe(want)
+  })
+  it.each([
+    { capabilities: [] },
+    { capabilities: 'yes' },
+    { capabilities: { ledger_edit: 'true' } },
+  ])('refuses a malformed %j', (snapshot) => {
+    expect(() => snapshotLedgerEdit(snapshot)).toThrow(/capabilities/)
+  })
+})
+
+describe('argument shapes', () => {
+  const U = (n: number) =>
+    `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const del = {
+    p_group_id: U(1),
+    p_expense_id: U(2),
+    p_expected_version: 3,
+    p_request_id: U(4),
+  }
+  it('accepts a delete and refuses extra keys or a bad version', () => {
+    expect(isDeleteExpenseArgs(del)).toBe(true)
+    expect(isDeleteExpenseArgs({ ...del, x: 1 })).toBe(false)
+    expect(isDeleteExpenseArgs({ ...del, p_expected_version: -1 })).toBe(false)
+    expect(isDeleteExpenseArgs({ ...del, p_expense_id: 'x' })).toBe(false)
+  })
+  it('accepts a settlement delete', () => {
+    const s = { p_group_id: U(1), p_settlement_id: U(2), p_request_id: U(3) }
+    expect(isDeleteSettlementArgs(s)).toBe(true)
+    expect(isDeleteSettlementArgs({ ...s, p_expected_version: 1 })).toBe(false)
+  })
+  it('accepts an update: save_expense fields + id + version', () => {
+    const save = {
+      p_group_id: U(1),
+      p_request_id: U(4),
+      p_amount_minor: '100',
+      p_currency: 'USD',
+      p_payer_member_id: U(5),
+      p_participant_ids: [U(5)],
+      p_occurred_on: '2024-03-10',
+      p_category_id: U(6),
+      p_description: 'x',
+      p_notes: null,
+    }
+    expect(
+      isUpdateArgs({ ...save, p_expense_id: U(2), p_expected_version: 1 }),
+    ).toBe(true)
+    expect(isUpdateArgs({ ...save, p_expense_id: U(2) })).toBe(false)
+    expect(isUpdateArgs(save)).toBe(false)
   })
 })

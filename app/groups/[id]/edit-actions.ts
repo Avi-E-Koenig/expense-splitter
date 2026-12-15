@@ -1,14 +1,15 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { isSaveArgs, isUuid } from '@/lib/expenses/args'
 import { outcomeOfError } from '@/lib/expenses/outcome'
 import {
   editOutcomeOfError,
   isDeletedExpense,
   isDeletedSettlement,
+  isDeleteExpenseArgs,
+  isDeleteSettlementArgs,
+  isUpdateArgs,
   isUpdatedExpense,
-  isVersion,
   RPC,
   type DeletedExpense,
   type DeletedSettlement,
@@ -65,13 +66,7 @@ export async function updateExpenseAction(
   expectedUserId: string,
   args: UpdateExpenseArgs,
 ): Promise<UpdateOutcome> {
-  if (
-    !isSaveArgs(args, 2) ||
-    !isUuid(args.p_expense_id) ||
-    !isVersion(args.p_expected_version)
-  ) {
-    return BAD_REQUEST
-  }
+  if (!isUpdateArgs(args)) return BAD_REQUEST
   try {
     const user = await asUser(expectedUserId)
     if ('refusal' in user) return user.refusal as UpdateOutcome
@@ -94,17 +89,7 @@ export async function deleteExpenseAction(
   expectedUserId: string,
   args: DeleteExpenseArgs,
 ): Promise<DeleteOutcome<DeletedExpense>> {
-  if (
-    !args ||
-    typeof args !== 'object' ||
-    Object.keys(args).length !== 4 ||
-    !isUuid(args.p_group_id) ||
-    !isUuid(args.p_expense_id) ||
-    !isUuid(args.p_request_id) ||
-    !isVersion(args.p_expected_version)
-  ) {
-    return BAD_REQUEST
-  }
+  if (!isDeleteExpenseArgs(args)) return BAD_REQUEST
   try {
     const user = await asUser(expectedUserId)
     if ('refusal' in user) return user.refusal as DeleteOutcome<DeletedExpense>
@@ -127,16 +112,7 @@ export async function deleteSettlementAction(
   expectedUserId: string,
   args: DeleteSettlementArgs,
 ): Promise<DeleteOutcome<DeletedSettlement>> {
-  if (
-    !args ||
-    typeof args !== 'object' ||
-    Object.keys(args).length !== 3 ||
-    !isUuid(args.p_group_id) ||
-    !isUuid(args.p_settlement_id) ||
-    !isUuid(args.p_request_id)
-  ) {
-    return BAD_REQUEST
-  }
+  if (!isDeleteSettlementArgs(args)) return BAD_REQUEST
   try {
     const user = await asUser(expectedUserId)
     if ('refusal' in user) {
