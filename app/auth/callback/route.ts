@@ -1,63 +1,55 @@
-import type { EmailOtpType } from '@supabase/supabase-js'
 import { type NextRequest, NextResponse } from 'next/server'
-import { safeNext } from '@/lib/auth/redirect'
-import { createClient } from '@/lib/supabase/server'
-
-const EMAIL_TYPES: ReadonlySet<string> = new Set<EmailOtpType>([
-  'signup',
-  'email',
-  'magiclink',
-  'email_change',
-  'invite',
-  'recovery',
-])
+import { parseLinkQuery } from '@/lib/auth/email-link'
+import { siteOrigin } from '@/lib/auth/redirect'
+import { createRouteClient } from '@/lib/supabase/server'
 
 /**
- * Where Supabase sends the user back (the only URL on the prod allow-list):
- * - ?code=…               OAuth and same-browser PKCE email links
- * - ?token_hash=…&type=…  email links that work on any device (#17)
- * - ?error=…              Supabase reports a failure (e.g. expired link)
- * Sets the session cookies, then redirects to `next` (same-origin only).
- * Errors never echo Supabase's text: one generic "link" error for the page.
+ * Where Supabase sends the user back (the only URL on the prod allow-list).
+ * - ?code=…               OAuth and same-browser PKCE links: exchanged here.
+ *                          Only the browser holding the code verifier can.
+ * - ?token_hash=…&type=…  email links that work on any device: NOT used on
+ *                          GET (a mail scanner or a forged link would sign
+ *                          someone in). Forwarded to /auth/confirm, where a
+ *                          button POSTs it.
+ * - anything else          /sign-in?error=link, never echoing Supabase.
  */
 export async function GET(request: NextRequest) {
-  const params = request.nextUrl.searchParams
-  const code = params.get('code')
-  const tokenHash = params.get('token_hash')
-  const type = params.get('type')
-  const next = safeNext(params.get('next'))
-  const to = (path: string) =>
-    // 303: the follow-up request is always a GET. no-store: the response
-    // carries session cookies.
-    NextResponse.redirect(new URL(path, request.nextUrl.origin), {
+  const origin = siteOrigin(request.nextUrl, process.env)
+  const redirect = (path: string) =>
+    // 303: the next request is a GET. no-store: it may carry session
+    // cookies. no-referrer: the URL held a code or token.
+    NextResponse.redirect(new URL(path, origin), {
       status: 303,
-      headers: { 'Cache-Control': 'no-store' },
+      headers: {
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      },
     })
+
+  const link = parseLinkQuery(request.nextUrl.searchParams)
   const failed = () => {
     const query = new URLSearchParams({ error: 'link' })
-    if (next !== '/') query.set('next', next)
-    return to(`/sign-in?${query}`)
+    if (link.kind !== 'invalid' && link.next !== '/')
+      query.set('next', link.next)
+    return redirect(`/sign-in?${query}`)
   }
 
-  let ok = false
-  if (!params.has('error') && code) {
-    const supabase = await createClient()
-    ok = !(await supabase.auth.exchangeCodeForSession(code)).error
-  } else if (
-    !params.has('error') &&
-    tokenHash &&
-    type &&
-    EMAIL_TYPES.has(type)
-  ) {
-    const supabase = await createClient()
-    ok = !(
-      await supabase.auth.verifyOtp({
-        token_hash: tokenHash,
-        type: type as EmailOtpType,
-      })
-    ).error
+  if (link.kind === 'token') {
+    const query = new URLSearchParams({
+      token_hash: link.tokenHash,
+      type: link.type,
+    })
+    if (link.next !== '/') query.set('next', link.next)
+    return redirect(`/auth/confirm?${query}`)
   }
-  if (!ok) return failed()
-  // A password-reset link always lands on the page that sets the new one.
-  return to(type === 'recovery' ? '/update-password' : next)
+  if (link.kind === 'invalid') return failed()
+
+  try {
+    const { supabase, apply } = createRouteClient(request)
+    const { error } = await supabase.auth.exchangeCodeForSession(link.code)
+    return error ? failed() : apply(redirect(link.next))
+  } catch {
+    // Misconfiguration or a network failure: the same generic error.
+    return failed()
+  }
 }

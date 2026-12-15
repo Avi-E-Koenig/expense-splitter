@@ -10,8 +10,8 @@ export function proxy(request: NextRequest) {
 export const config = {
   // Skip build assets, images, static files, the health check (it must
   // answer even when Supabase config is broken) and the auth callback
-  // (it sets the session itself).
+  // and the confirm page (they set the session themselves).
   matcher: [
-    '/((?!_next/static|_next/image|api/health|auth/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|woff2?)$).*)',
+    '/((?!_next/static|_next/image|api/health|auth/callback|auth/confirm|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|woff2?)$).*)',
   ],
 }
