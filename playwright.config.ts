@@ -21,17 +21,26 @@ export default defineConfig({
     : 'list',
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // Creates the dashboard specs' guests before any test runs, so no spec
+    // signs users up while #7's guest spec counts them (dashboard.setup.ts).
+    { name: 'dashboard-setup', testMatch: /dashboard\.setup\.ts/ },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['dashboard-setup'],
+    },
     // axe runs in Chromium only; theme behaviour is checked in every engine.
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
       testIgnore: /a11y\.spec/,
+      dependencies: ['dashboard-setup'],
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
       testIgnore: /a11y\.spec/,
+      dependencies: ['dashboard-setup'],
     },
   ],
   webServer: process.env.BASE_URL
