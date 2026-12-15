@@ -7,4 +7,4 @@
 export const GUEST_DEMO_LIVE = true
 
 /** /sign-up and /sign-in: email accounts (#17). es-w17 flips this. */
-export const SIGN_UP_LIVE = false
+export const SIGN_UP_LIVE = true

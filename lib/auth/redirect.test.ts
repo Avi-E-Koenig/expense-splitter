@@ -2,6 +2,7 @@ import fc from 'fast-check'
 import {
   PRODUCTION_ORIGIN,
   isProtected,
+  landingPath,
   safeNext,
   signInUrl,
   siteOrigin,
@@ -108,9 +109,11 @@ describe('isProtected', () => {
     expect(isProtected(path, prefixes)).toBe(expected)
   })
 
-  it('protects the group routes by default', () => {
+  it('protects the group routes and /update-password by default', () => {
     expect(isProtected('/groups/abc')).toBe(true)
+    expect(isProtected('/update-password')).toBe(true)
     expect(isProtected('/guest')).toBe(false)
+    expect(isProtected('/sign-in')).toBe(false)
     expect(isProtected('/')).toBe(false)
   })
 })
@@ -150,5 +153,11 @@ describe('siteOrigin', () => {
     const url = signInUrl(requested, PRODUCTION_ORIGIN)
     expect(url.origin).toBe(PRODUCTION_ORIGIN)
     expect(url.searchParams.get('next')).toBe('/groups')
+  })
+})
+
+describe('landingPath', () => {
+  it('is "/" until groups exist', async () => {
+    expect(await landingPath()).toBe('/')
   })
 })

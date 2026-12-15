@@ -22,7 +22,18 @@ const UNSAFE = /[\\\u0000- \u007f]/
  * Route prefixes that need a signed-in user (an account or a guest). A
  * new signed-in-only route adds its prefix here.
  */
-export const PROTECTED_PREFIXES: readonly string[] = ['/groups']
+export const PROTECTED_PREFIXES: readonly string[] = [
+  '/groups',
+  '/update-password',
+]
+
+/**
+ * Where a sign-in with no `next` lands. "/" for now; the signed-in user's
+ * last-visited group once groups exist (follow-up issue).
+ */
+export async function landingPath(): Promise<string> {
+  return '/'
+}
 
 /**
  * A same-origin path to redirect to, or the fallback. Only a path that

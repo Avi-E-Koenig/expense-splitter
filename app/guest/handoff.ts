@@ -6,6 +6,7 @@ import {
   isAuthSessionMissingError,
 } from '@supabase/supabase-js'
 import { supabasePublicConfig } from '@/lib/deploy-env'
+import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { isUuid } from '@/lib/uuid'
 
 // Server-side helpers for the guest action. Imported only by actions.ts.
@@ -26,6 +27,9 @@ export function detachedClient() {
   const { url, key } = supabasePublicConfig(process.env)
   const jar = new Map<string, PendingCookie>()
   const supabase = createServerClient(url, key, {
+    // The same options as the app's own clients (Secure on Vercel), so
+    // the cookies set from here match the ones they replace.
+    cookieOptions: serverCookieOptions(process.env),
     cookies: {
       getAll: () =>
         [...jar.values()].map(({ name, value }) => ({ name, value })),

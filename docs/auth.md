@@ -44,6 +44,8 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 
 ## Email links: `/auth/callback` and `/auth/confirm`
 
+Our email templates (`supabase/templates/`, used by the local stack and set in production by `scripts/configure-prod-auth.sh D`) link straight to `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=<signup|recovery|email_change>`, so a link works on any device. They carry no `next`: a sign-up or email change lands on `/`, a reset on `/update-password`. Locally the site URL is `http://127.0.0.1:3000`; e2e opens the link's path on its own server (`appEmailLink`). Don't let Prettier format the templates: wrapping can split a `{{ action }}`.
+
 `/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
 - `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
@@ -52,6 +54,33 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 - Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
 
 A verified link goes to `next` (made safe), and a password reset always to `/update-password`. A caller's `type` counts only when `verifyOtp` checks it with the token. Production redirects use the canonical origin `https://split.avi-koenig.dev`, not the request's Host.
+
+## Account pages
+
+`/sign-up`, `/sign-in`, `/forgot-password`, `/update-password` (route group `app/(account)/`), and sign-out as a POST from the header. Server actions in `app/(account)/actions.ts`; messages in `lib/auth/forms.ts`.
+
+- **Enumeration-resistant UI** (not enumeration-proof). Sign-in: one "The email or password is wrong." Reset: always "If an account exists…". Sign-up: local Auth answers a repeat sign-up with `user_already_exists` (confirmed address) or `over_email_send_rate_limit` (unconfirmed, inside `max_frequency`), so both read as "Check your inbox", like a new address. What the UI hides, the public Auth API still reveals: anyone can call `/auth/v1/signup` with the publishable key and read `user_already_exists`, and response timing differs. Hosted Auth may obfuscate repeat sign-ups differently: check after batch D (below).
+- CAPTCHA forms (sign-up, sign-in, reset: Auth requires a token for all three) use `useCaptchaAction` (`components/auth/`).
+- New passwords: 8 characters minimum, counted in code points as Auth counts them (`minimum_password_length` 8 locally, `password_min_length` 8 in batch D), 72 UTF-8 bytes maximum (bcrypt ignores the rest).
+- `/update-password` is bound to the account it showed: hidden `user` and `session` fields, which the action compares with the verified claims before anything changes (a guest is refused). `secure_password_change` is on (batch D: `security_update_password_require_reauthentication`): a session older than Auth's window (24 hours) gets `reauthentication_needed`, so the action calls `reauthenticate()` (Auth emails a 6-digit code) and the form asks for it and sends it as `nonce`. A fresh recovery session needs no code. The code step stays through recoverable errors; "Send a new code" emails another (Auth rate-limits it per user, and the button waits 60 s). Typed passwords are cleared after a save and when the account shown is gone.
+- Sign-up and the reset request also pass `emailRedirectTo` / `redirectTo` (the callback, on the canonical origin in production). Our templates ignore it; Supabase's default templates use it, so rolling back batch D (`D-rollback`) keeps both flows working. A PKCE code from a reset (supabase-js marks it `recovery`) lands on `/update-password`.
+- Rate limits: the actions call Auth from the server, so every visitor shares the server's IP bucket for Auth's per-IP limits (sign-in, sign-up, verify, token refresh). Fine at this scale; per-IP limiting of our own would need the client IP (`x-forwarded-for`) and a store.
+- A sign-in without `next` lands on `landingPath()` (`/` until groups exist).
+- `currentClaims()` (`lib/auth/session.ts`) skips Supabase when there is no `sb-` cookie.
+- Session cookies are `Secure` on every Vercel deployment (`lib/supabase/cookie-options.ts`), with @supabase/ssr's Path `/`, SameSite Lax and 400-day lifetime. Keep `user_metadata` small: it rides in the JWT, and around 16 KB of cookies exceeds Node's request header limit.
+- Supabase reports some failed links in the URL fragment (`/#error=…&error_code=otp_expired`); `HashError` in the root layout shows a message and drops the fragment.
+
+## Hosted acceptance (#17)
+
+#17 is done only when these pass on production, after Avi runs batch D (`scripts/configure-prod-auth.sh D`, then the read-only `D-verify`). Real email addresses; delete each test user afterwards with `scripts/smoke-auth-user.mjs delete <email>` and GET-verify it is gone.
+
+- [ ] Sign-up: the confirmation email arrives (SMTP delivery from `noreply@avi-koenig.dev`), its link goes through `/auth/callback` → `/auth/confirm`, and confirming signs the account in. Before confirming, a password sign-in is refused (email confirmation is on).
+- [ ] Duplicate sign-up: record what hosted Auth answers (obfuscated or `user_already_exists`) here; the UI shows "Check your inbox" either way.
+- [ ] Recovery: the reset email arrives, its link lands on `/update-password`, the new password signs in, the old one doesn't.
+- [ ] Old-session password change: on a session older than 24 hours, saving a new password emails a reauthentication code; the code saves it; "Send a new code" works after the wait.
+- [ ] Password policy: a 7-character password is refused by Auth itself (the API, not only the form).
+- [ ] Redirect allow-list: a `redirect_to` outside `https://split.avi-koenig.dev/auth/callback` is not followed.
+- [ ] Headers: HSTS present; session cookies `Secure`.
 
 ## Tests
 

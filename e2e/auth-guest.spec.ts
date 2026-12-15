@@ -270,3 +270,35 @@ test('an account session is never replaced', async ({
   await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
   expect(await identityOf(context)).toMatchObject({ email: account.email })
 })
+
+// WCAG 1.4.10 reflow (320 CSS px) and 1.4.4 text resize (200%), in both
+// themes, for the visitor and the guest states: nothing scrolls sideways
+// and axe passes (contrast per theme).
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`320 px wide with 200% text, ${colorScheme}: no sideways scroll`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.emulateMedia({ colorScheme })
+    const check = async (state: string, button: string) => {
+      await page.goto('/guest')
+      await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
+      // Measure with the CAPTCHA widget in: its token enables the button.
+      await readyButton(page, button)
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement
+        const wide = [...document.querySelectorAll('body *')]
+          .filter(
+            (el) => el.getBoundingClientRect().right > root.clientWidth + 1,
+          )
+          .map((el) => el.tagName + (el.id ? `#${el.id}` : ''))
+        return { scroll: root.scrollWidth - root.clientWidth, wide }
+      })
+      expect(overflow, state).toEqual({ scroll: 0, wide: [] })
+      await expectAxeClean(page)
+    }
+    await check('visitor', 'Start the demo')
+    await submit(page, 'Start the demo')
+    await check('guest', 'Start a fresh demo')
+  })
+}

@@ -43,7 +43,7 @@ async function Guest() {
         </p>
         <Link
           href="/"
-          className="mt-6 inline-flex min-h-11 items-center rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover"
+          className="mt-6 inline-flex min-h-11 items-center rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover dark:text-bg-primary"
         >
           Back to the app
         </Link>

@@ -14,7 +14,7 @@ import {
 } from './state'
 
 const PRIMARY =
-  'inline-flex min-h-11 items-center rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60'
+  'inline-flex min-h-11 items-center rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 dark:text-bg-primary'
 const SECONDARY =
   'inline-flex min-h-11 items-center rounded-md border border-border px-5 font-semibold hover:bg-bg-tertiary disabled:cursor-not-allowed disabled:opacity-60'
 

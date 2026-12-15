@@ -7,6 +7,7 @@ import {
   signInUrl,
   siteOrigin,
 } from '@/lib/auth/redirect'
+import { serverCookieOptions } from './cookie-options'
 import { sessionCookies } from './cookies'
 
 // @supabase/ssr stores the session in cookies named sb-<ref>-auth-token
@@ -38,7 +39,10 @@ export async function updateSession(
 
   const { url, key } = supabasePublicConfig(process.env)
   const cookies = sessionCookies(request)
-  const supabase = createServerClient(url, key, { cookies: cookies.methods })
+  const supabase = createServerClient(url, key, {
+    cookieOptions: serverCookieOptions(process.env),
+    cookies: cookies.methods,
+  })
 
   // getClaims() verifies the JWT (and refreshes it when expired);
   // getSession() would trust the cookie as-is. Nothing may run between

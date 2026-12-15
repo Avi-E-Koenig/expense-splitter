@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import type { NextRequest } from 'next/server'
 import { supabasePublicConfig } from '@/lib/deploy-env'
+import { serverCookieOptions } from './cookie-options'
 import { sessionCookies } from './cookies'
 
 // All three act as the signed-in user (publishable key, RLS applies).
@@ -16,6 +17,7 @@ export async function createReadOnlyClient() {
   const { url, key } = supabasePublicConfig(process.env)
   const cookieStore = await cookies()
   return createServerClient(url, key, {
+    cookieOptions: serverCookieOptions(process.env),
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll: () => {},
@@ -33,6 +35,7 @@ export async function createActionClient() {
   const { url, key } = supabasePublicConfig(process.env)
   const cookieStore = await cookies()
   return createServerClient(url, key, {
+    cookieOptions: serverCookieOptions(process.env),
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll(toSet) {
@@ -51,6 +54,9 @@ export async function createActionClient() {
 export function createRouteClient(request: NextRequest) {
   const { url, key } = supabasePublicConfig(process.env)
   const session = sessionCookies(request)
-  const supabase = createServerClient(url, key, { cookies: session.methods })
+  const supabase = createServerClient(url, key, {
+    cookieOptions: serverCookieOptions(process.env),
+    cookies: session.methods,
+  })
   return { supabase, apply: session.apply }
 }
