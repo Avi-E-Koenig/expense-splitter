@@ -1,0 +1,11 @@
+# FM-supplied files stay byte-identical to the starter
+starter/
+data/
+.env.example
+
+# Generated
+.next/
+next-env.d.ts
+package-lock.json
+supabase/.temp/
+e2e/.output/

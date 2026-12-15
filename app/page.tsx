@@ -4,5 +4,5 @@ export default function Home() {
       <h1>Expense Splitter</h1>
       <p>Split expenses. Settle up. Stay friends.</p>
     </main>
-  );
+  )
 }
