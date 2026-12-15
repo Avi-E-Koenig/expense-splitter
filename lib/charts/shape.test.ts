@@ -121,6 +121,14 @@ describe('chartExpenses', () => {
 })
 
 describe('spendingOverTime', () => {
+  it('has no buckets when no expense matches, even with both dates set', () => {
+    // Zero-filled buckets would draw (and export) a flat line while the
+    // other charts say nothing matches.
+    expect(
+      spendingOverTime([], { from: '2024-03-01', to: '2024-03-31' }),
+    ).toEqual({ granularity: 'day', buckets: [] })
+  })
+
   it('uses days for up to a month, with empty days as zero', () => {
     const got = spendingOverTime([
       expense('2024-03-01', 100n),

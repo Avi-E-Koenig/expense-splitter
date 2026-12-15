@@ -154,6 +154,9 @@ export function spendingOverTime(
   expenses: readonly ChartExpense[],
   range: Pick<ChartFilters, 'from' | 'to'> = {},
 ): SpendingSeries {
+  // Nothing matched: no series, so the chart shows its empty message
+  // instead of a zero line across an explicit range.
+  if (expenses.length === 0) return { granularity: 'day', buckets: [] }
   const days = expenses.map((e) => e.occurredOn).sort()
   const from = range.from ?? days[0]
   const to = range.to ?? days.at(-1)
