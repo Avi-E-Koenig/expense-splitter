@@ -224,7 +224,8 @@ function newestFirst(
   )
 }
 
-function compare<T extends string | number>(a: T, b: T): number {
+/** A three-way comparison: -1, 0 or 1 (0 for equal values). */
+export function compare<T extends string | number>(a: T, b: T): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 

@@ -12,6 +12,7 @@ import { fetchAll, type Page } from './paginate'
 import {
   balancesByMember,
   buildActivity,
+  compare,
   LedgerError,
   parseBalanceRow,
   parseExpenseRow,
@@ -151,7 +152,7 @@ export async function readDashboard(
   if (group.length === 0) return null
   const parsedMembers = members
     .map((m) => parseMemberRow(m, userId))
-    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
+    .sort((a, b) => compare(a.sortOrder, b.sortOrder) || compare(a.id, b.id))
 
   let checked: Map<string, Balance> | null
   try {
