@@ -86,6 +86,22 @@ describe('chartExpenses', () => {
     expect(chartExpenses(items, { memberIds: ['b'] })).toHaveLength(3)
   })
 
+  it('narrows a member to payer or participant with memberRole', () => {
+    // 'b' paid the last two and shares all three.
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'payer' }),
+    ).toHaveLength(2)
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'participant' }),
+    ).toHaveLength(3)
+    expect(
+      chartExpenses(items, { memberIds: ['a'], memberRole: 'payer' }),
+    ).toHaveLength(1)
+    expect(
+      chartExpenses(items, { memberIds: ['b'], memberRole: 'any' }),
+    ).toHaveLength(3)
+  })
+
   it('combines filters', () => {
     const got = chartExpenses(items, {
       from: '2024-01-01',
