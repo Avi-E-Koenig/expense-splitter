@@ -5,17 +5,20 @@
 //
 // Usage: node scripts/smoke-auth-user.mjs <command> <arg> [env-file]
 //   signup <email>   public sign-up with the publishable key and a random
-//                    throwaway password, marked user_metadata.smoke = true:
-//                    Auth sends the verification email (the link is never
-//                    followed). Fails while CAPTCHA is on, as it should.
+//                    throwaway password: Auth sends the verification email
+//                    (the link is never followed). Fails while CAPTCHA is
+//                    on, as it should. The new user is then marked
+//                    app_metadata.smoke = true through the admin API.
 //   find <email>     whether a user with that address exists (id only)
 //   google -         users with a Google identity (id, created_at only)
 //   delete <uuid>    delete one smoke user, then GET-verify it is gone (404).
 //                    Needs CONFIRM=<production ref>, and the user must be a
-//                    designated smoke account: user_metadata.smoke = true
-//                    (set by `signup`), or an address listed in
-//                    SMOKE_EMAILS (comma-separated, given at run time, e.g.
-//                    the maintainer's Google account after an OAuth test).
+//                    designated smoke account: app_metadata.smoke = true
+//                    (admin-set by `signup`; users cannot edit app_metadata),
+//                    or listed at run time in SMOKE_EMAILS or SMOKE_IDS
+//                    (comma-separated; e.g. the maintainer's Google account
+//                    after an OAuth test). user_metadata is user-editable,
+//                    so it never authorizes a delete.
 // Default env file: ~/.config/expense-splitter/.env (chmod 600).
 import { randomBytes } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
@@ -40,11 +43,12 @@ export class SmokeError extends Error {}
  *   log: (line: string) => void,
  *   confirm?: string,
  *   smokeEmails?: string[],
+ *   smokeIds?: string[],
  * }} deps
  */
 export async function run(
   [command, arg],
-  { env, ref, fetch, log, confirm, smokeEmails = [] },
+  { env, ref, fetch, log, confirm, smokeEmails = [], smokeIds = [] },
 ) {
   const fail = (msg) => {
     throw new SmokeError(msg)
@@ -109,7 +113,6 @@ export async function run(
       body: JSON.stringify({
         email: arg,
         password: randomBytes(24).toString('base64url'),
-        data: { smoke: true },
       }),
     })
     const body = await json(res)
@@ -120,9 +123,19 @@ export async function run(
       )
     }
     const id = body?.id ?? body?.user?.id
-    log(
-      `sign-up OK: user ${UUID.test(id) ? id : '(unknown id)'}, confirmation sent to ${arg}`,
-    )
+    if (!UUID.test(id)) fail('sign-up: no user id in the response')
+    log(`sign-up OK: user ${id}, confirmation sent to ${arg}`)
+    // The admin-only marker that lets `delete` remove this user later.
+    const mark = await call(`/auth/v1/admin/users/${id}`, {
+      method: 'PUT',
+      headers: { ...admin(), 'content-type': 'application/json' },
+      body: JSON.stringify({ app_metadata: { smoke: true } }),
+    })
+    if (!mark.ok)
+      fail(
+        `smoke marker: HTTP ${mark.status}; delete ${id} with SMOKE_IDS=${id}`,
+      )
+    log(`marked ${id} as a smoke account (app_metadata.smoke)`)
   } else if (command === 'find') {
     const user = (await allUsers()).find(
       (u) => u.email?.toLowerCase() === arg.toLowerCase(),
@@ -146,12 +159,12 @@ export async function run(
     const user = await json(res)
     if (user?.id !== arg)
       fail('user lookup: malformed response; nothing deleted')
-    const allowed = smokeEmails
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean)
+    const list = (xs) => xs.map((x) => x.trim().toLowerCase()).filter(Boolean)
     const designated =
-      user.user_metadata?.smoke === true ||
-      (user.email && allowed.includes(user.email.toLowerCase()))
+      user.app_metadata?.smoke === true ||
+      list(smokeIds).includes(arg) ||
+      (typeof user.email === 'string' &&
+        list(smokeEmails).includes(user.email.toLowerCase()))
     if (!designated)
       fail(`user ${arg} is not a designated smoke account; nothing deleted`)
     const del = await call(`/auth/v1/admin/users/${arg}`, {
@@ -182,6 +195,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       log: console.log,
       confirm: process.env.CONFIRM,
       smokeEmails: (process.env.SMOKE_EMAILS ?? '').split(','),
+      smokeIds: (process.env.SMOKE_IDS ?? '').split(','),
     })
   } catch (e) {
     console.error(

@@ -37,7 +37,11 @@ api() { # <method> <path> [json body]: prints "<http status> <error_code>"
   # Only the error code leaves the body: a success would hold a session.
   printf '%s %s\n' "$status" "$(node -e '
     try { const b = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
-      process.stdout.write(String(b.error_code ?? b.code ?? "")) } catch {}' "$tmp/body")"
+      const code = b.error_code ?? b.code
+      // Only codes this script expects are printed; anything else is "other".
+      const known = ["captcha_failed", "anonymous_provider_disabled", "signup_disabled",
+        "over_request_rate_limit", "validation_failed", "email_address_invalid", "weak_password"]
+      process.stdout.write(known.includes(code) ? code : "other") } catch { process.stdout.write("malformed") }' "$tmp/body")"
 }
 
 errors=()
@@ -61,10 +65,10 @@ while IFS= read -r line; do [[ -n "$line" ]] && errors+=("$line"); done <<<"$set
 # else (a 200 especially) means CAPTCHA is not guarding that entry point.
 read -r status code < <(api POST /auth/v1/signup '{}')
 [[ "$status" == 400 && "$code" == captcha_failed ]] ||
-  errors+=("anonymous sign-in without a token gave HTTP $status ${code:-no code}, expected 400 captcha_failed")
+  errors+=("anonymous sign-in without a token gave HTTP $status $code, expected 400 captcha_failed")
 read -r status code < <(api POST /auth/v1/signup '{"email":"captcha-probe@invalid.example","password":"not-used-0-Aa"}')
 [[ "$status" == 400 && "$code" == captcha_failed ]] ||
-  errors+=("email sign-up without a token gave HTTP $status ${code:-no code}, expected 400 captcha_failed")
+  errors+=("email sign-up without a token gave HTTP $status $code, expected 400 captcha_failed")
 
 if ((${#errors[@]})); then
   printf 'prod auth: FAIL: %s\n' "${errors[@]}" >&2
