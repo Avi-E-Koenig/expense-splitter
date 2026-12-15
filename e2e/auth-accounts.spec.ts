@@ -120,8 +120,11 @@ test.describe('without a stack', () => {
     await expect(page).toHaveURL(/\/sign-in$/)
     const icon = await request.get('/icon.svg')
     expect(icon.status()).toBe(200)
+    // The SVG mark is linked (favicon.ico, #64, is linked alongside it).
     expect(
-      await page.locator('link[rel="icon"]').first().getAttribute('href'),
+      await page
+        .locator('link[rel="icon"][type="image/svg+xml"]')
+        .getAttribute('href'),
     ).toMatch(/^\/icon\.svg/)
   })
 })

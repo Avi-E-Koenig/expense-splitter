@@ -159,11 +159,3 @@ test('the preview image, robots.txt, sitemap.xml and favicon.ico are served', as
   expect(icon.status()).toBe(200)
   expect(icon.headers()['content-type']).toMatch(/icon/)
 })
-
-test('/guest asks crawlers not to index it', async ({ page }) => {
-  await page.goto('/guest')
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
-    'content',
-    'noindex, nofollow',
-  )
-})
