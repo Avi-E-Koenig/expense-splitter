@@ -1,7 +1,6 @@
 # FM-supplied files stay byte-identical to the starter
 starter/
 data/
-.env.example
 
 # Generated
 .next/
