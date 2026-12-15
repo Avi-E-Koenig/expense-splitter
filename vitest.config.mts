@@ -2,18 +2,38 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
-// Unit + component tests (jsdom). Playwright specs live in e2e/.
+// Playwright specs live in e2e/. Two projects:
+// - dom:   UI + browser-API tests (jsdom, with test/setup.ts).
+// - money: the pure money domain (lib/money/**) in plain Node, so no browser
+//          globals or DOM setup can leak into it.
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./', import.meta.url)) },
   },
   test: {
-    environment: 'jsdom',
     globals: true,
-    setupFiles: ['./test/setup.ts'],
-    include: ['**/*.test.{ts,tsx}'],
     exclude: ['node_modules/**', '.next/**', 'e2e/**'],
     restoreMocks: true,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'dom',
+          environment: 'jsdom',
+          setupFiles: ['./test/setup.ts'],
+          include: ['**/*.test.{ts,tsx}'],
+          exclude: ['node_modules/**', '.next/**', 'e2e/**', 'lib/money/**'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'money',
+          environment: 'node',
+          include: ['lib/money/**/*.test.ts'],
+        },
+      },
+    ],
   },
 })
