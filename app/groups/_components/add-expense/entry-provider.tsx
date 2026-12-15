@@ -97,6 +97,8 @@ interface EntryApi {
   detailsOpen: boolean
   setDetailsOpen: (open: boolean) => void
   /** The field to focus next (set after a failed submit). */
+  splitOpen: boolean
+  setSplitOpen: (open: boolean) => void
   focusRequest: { field: DraftField; seq: number } | null
   preview: ReturnType<typeof draftPreview>
   pending: PendingRow[]
@@ -161,10 +163,22 @@ function EntryState({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formMessage, setFormMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState<SaveExpenseArgs | null>(null)
+  const [unconfirmed, setUnconfirmedState] = useState<SaveExpenseArgs | null>(
+    null,
+  )
+  // Read by the group fix-up in the same pass as a restore: a ref, set at
+  // once, not the state (which lands a render later).
+  const unconfirmedRef = useRef<SaveExpenseArgs | null>(null)
+  const setUnconfirmed = useCallback((args: SaveExpenseArgs | null) => {
+    unconfirmedRef.current = args
+    setUnconfirmedState(args)
+  }, [])
   const [confirmingNew, setConfirmingNew] = useState(false)
   const [stale, setStale] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  // The split method panel ("Split equally ▾"): opened with Details when a
+  // split error needs focus.
+  const [splitOpen, setSplitOpen] = useState(false)
   const [focusRequest, setFocusRequest] =
     useState<EntryApi['focusRequest']>(null)
   const [pending, setPending] = useState<PendingRow[]>([])
@@ -199,6 +213,7 @@ function EntryState({
        from storage, which the server render can't see */
     if (stored) {
       setDraft(draftFromRequest(stored.args, ctx))
+      if (stored.args.p_split_type) setSplitOpen(true)
       dateDefaulted.current = false
       setUnconfirmed(stored.args)
       edited.current = false
@@ -265,11 +280,13 @@ function EntryState({
   }, [pending, isDone, known])
 
   // The group changed under the draft (after a refresh): keep what is still
-  // valid, drop what isn't.
+  // valid, drop what isn't. Not while the draft is an untouched unconfirmed
+  // request: it must show what Try again sends (a removed member is marked,
+  // not dropped), until the user resolves it or edits.
   useEffect(() => {
     const active = new Set(ctx.members.filter((m) => m.active).map((m) => m.id))
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- derived fix-up when the server's member list changes
     setDraft((d) => {
+      if (unconfirmedRef.current && !edited.current) return d
       const participantIds = d.participantIds.filter((id) => active.has(id))
       const payerId = active.has(d.payerId) ? d.payerId : ctx.meId
       const categoryId = ctx.categories.some((c) => c.id === d.categoryId)
@@ -372,6 +389,7 @@ function EntryState({
   const focusField = useCallback((field: DraftField) => {
     // A field inside the collapsed Details must be visible before focus.
     if (DETAIL_FIELDS.has(field)) setDetailsOpen(true)
+    if (field === 'split') setSplitOpen(true)
     setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
   }, [])
 
@@ -468,7 +486,7 @@ function EntryState({
       setStale(false)
       setDetailsOpen(false)
     },
-    [ctx, focusField],
+    [ctx, focusField, setUnconfirmed],
   )
 
   const send = useCallback(
@@ -514,7 +532,7 @@ function EntryState({
         close()
       }
     },
-    [ctx, settle, close],
+    [ctx, settle, close, setUnconfirmed],
   )
 
   const build = useCallback(
@@ -586,7 +604,7 @@ function EntryState({
     setPending((rows) => rows.filter((r) => r.state !== 'unknown'))
     setNotice(null)
     setFormMessage(null)
-  }, [ctx.userId, ctx.groupId, unconfirmed])
+  }, [ctx.userId, ctx.groupId, unconfirmed, setUnconfirmed])
 
   const refreshGroup = useCallback(() => {
     setStale(false)
@@ -616,6 +634,8 @@ function EntryState({
     refreshGroup,
     detailsOpen,
     setDetailsOpen,
+    splitOpen,
+    setSplitOpen,
     focusRequest,
     preview: draftPreview(draft, ctx),
     pending: visiblePending,

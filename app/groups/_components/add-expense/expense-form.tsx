@@ -48,6 +48,14 @@ export function ExpenseForm() {
   }, [e.focusRequest])
 
   const active = ctx.members.filter((m) => m.active)
+  // A restored unconfirmed save can name members removed since: they stay
+  // listed (and chosen), marked, so the form shows what Try again sends.
+  const shown = ctx.members.filter(
+    (m) =>
+      m.active || m.id === draft.payerId || draft.participantIds.includes(m.id),
+  )
+  const label = (m: { name: string; active: boolean }) =>
+    m.active ? m.name : `${m.name} (no longer in the group)`
   const name = (id: string) => ctx.members.find((m) => m.id === id)?.name ?? ''
   const selected = draft.participantIds.length
 
@@ -154,7 +162,7 @@ export function ExpenseForm() {
           >
             <legend className="text-sm font-semibold">Paid by</legend>
             <div className="mt-2 flex flex-wrap gap-2">
-              {active.map((m, i) => (
+              {shown.map((m, i) => (
                 <label key={m.id} className={chip}>
                   <input
                     type="radio"
@@ -165,7 +173,7 @@ export function ExpenseForm() {
                     onChange={() => e.setField('payerId', m.id)}
                     data-field={i === 0 ? 'payerId' : undefined}
                   />
-                  {m.name}
+                  {label(m)}
                 </label>
               ))}
             </div>
@@ -193,7 +201,7 @@ export function ExpenseForm() {
               {selected} of {active.length} selected
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              {active.map((m, i) => (
+              {shown.map((m, i) => (
                 <label key={m.id} className={chip}>
                   <input
                     type="checkbox"
@@ -210,7 +218,7 @@ export function ExpenseForm() {
                     }
                     data-field={i === 0 ? 'participantIds' : undefined}
                   />
-                  {m.name}
+                  {label(m)}
                 </label>
               ))}
             </div>
