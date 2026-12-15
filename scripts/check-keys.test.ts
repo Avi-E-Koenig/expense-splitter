@@ -30,7 +30,6 @@ const baseEnv = () => ({
   SMTP_USER: 'noreply@avi-koenig.dev',
   NEXT_PUBLIC_SUPABASE_URL: `https://${targets.production}.supabase.co`,
   STAGING_NEXT_PUBLIC_SUPABASE_URL: `https://${targets.staging}.supabase.co`,
-  CURRENCY_API_BASE_URL: CURRENCY_BASE,
   SUPABASE_DB_POOLER_HOST: 'aws-0-eu-west-1.pooler.supabase.com',
 })
 
@@ -102,11 +101,10 @@ describe('check-keys', () => {
     expect(failed).toBe(2)
   })
 
-  it('refuses a wrong SMTP host, exchange-rate origin or pooler host before sending', async () => {
+  it('refuses a wrong SMTP host or pooler host before sending', async () => {
     const env = {
       ...baseEnv(),
       SMTP_HOST: 'smtp.evil.example',
-      CURRENCY_API_BASE_URL: 'https://evil.example/v6',
       SUPABASE_DB_POOLER_HOST: 'db.evil.example',
     }
     const { out, fetch, smtpLogin, dbLogin } = await check(env)
@@ -116,9 +114,19 @@ describe('check-keys', () => {
     expect(out).toMatch(
       /FAIL {2}SMTP login.*SMTP_HOST is not smtp\.forwardemail\.net/,
     )
-    expect(out).toMatch(/FAIL {2}Exchange rates.*CURRENCY_API_BASE_URL is not/)
     expect(out).toMatch(/SKIP {2}Production DB/)
     expect(out).toMatch(/SKIP {2}Staging DB/)
+  })
+
+  it('ignores a CURRENCY_API_BASE_URL in the env file: the origin is code', async () => {
+    const env = {
+      ...baseEnv(),
+      CURRENCY_API_BASE_URL: 'https://evil.example/v6',
+    }
+    const { failed, fetch } = await check(env)
+    expect(failed).toBe(0)
+    expect(sentTo(fetch)).not.toContain('evil.example')
+    expect(sentTo(fetch)).toContain(new URL(CURRENCY_BASE).host)
   })
 
   it('reports a rejected redirect without the error text', async () => {

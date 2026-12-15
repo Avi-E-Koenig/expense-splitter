@@ -18,7 +18,6 @@ Rules:
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (no guest entry) | #3, #7 |
 | `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                | #7     |
 | `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
-| `CURRENCY_API_BASE_URL`                | Server | ExchangeRate-API base URL                                           | Placeholder                 | Set                | Not set                  | #11    |
 | `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
 
 ## Supabase dashboard (hosted project, set by Avi)
