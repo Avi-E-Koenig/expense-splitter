@@ -98,6 +98,42 @@ describe('updateSession', () => {
     expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 
+  it.each([
+    ['a network failure', { name: 'AuthRetryableFetchError', status: 0 }],
+    ['an Auth server fault', { name: 'AuthApiError', status: 503 }],
+    ['a rate limit', { name: 'AuthApiError', status: 429 }],
+  ])(
+    'on a protected route, %s is a retryable 503, not a sign-in redirect',
+    async (_, error) => {
+      getClaims.mockResolvedValue({ data: null, error })
+      const res = await updateSession(
+        request('/groups', 'sb-x-auth-token=valid'),
+        PROTECTED,
+      )
+      // Not authorised (no page), not signed out (no redirect).
+      expect(res.status).toBe(503)
+      expect(res.headers.get('location')).toBeNull()
+      expect(res.headers.get('retry-after')).toBe('5')
+      expect(res.headers.get('cache-control')).toMatch(/no-store/)
+      expect(await res.text()).toMatch(/couldn’t check your sign-in/i)
+    },
+  )
+
+  it.each([
+    ['an invalid token', { name: 'AuthInvalidJwtError', status: 400 }],
+    [
+      'a revoked refresh token',
+      { name: 'AuthApiError', status: 400, code: 'refresh_token_not_found' },
+    ],
+  ])('on a protected route, %s still goes to sign-in', async (_, error) => {
+    getClaims.mockResolvedValue({ data: null, error })
+    const res = await updateSession(
+      request('/groups', 'sb-x-auth-token=stale'),
+      PROTECTED,
+    )
+    expect(res.status).toBe(307)
+  })
+
   it('does not redirect a public route when the session is invalid', async () => {
     getClaims.mockResolvedValue({ data: null, error: new Error('invalid') })
     const res = await updateSession(

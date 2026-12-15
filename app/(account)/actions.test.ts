@@ -112,6 +112,29 @@ describe('updatePassword', () => {
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
+  it('an outage reading the claims keeps the code step; nothing changes', async () => {
+    auth.getClaims.mockResolvedValueOnce({
+      data: null,
+      error: { name: 'AuthRetryableFetchError', status: 0 },
+    })
+    const state = await submit({ step: 'reauth', code: '123456' })
+    expect(state.reauth).toBe(true)
+    expect(state.ended).toBeUndefined()
+    expect(state.message).toBeTruthy()
+    expect(auth.getUser).not.toHaveBeenCalled()
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('an invalid token reading the claims ends the form', async () => {
+    auth.getClaims.mockResolvedValueOnce({
+      data: null,
+      error: { name: 'AuthInvalidJwtError', status: 400 },
+    })
+    const state = await submit({ step: 'reauth', code: '123456' })
+    expect(state.ended).toBe(true)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
   it('refuses a guest, and nobody', async () => {
     signedIn({ sub: 'user-a', session_id: 'session-a', is_anonymous: true })
     expect((await submit()).message).toMatch(/Sign in with your account/)

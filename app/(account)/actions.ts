@@ -8,6 +8,7 @@ import {
   type FieldErrors,
   checkEmail,
   checkNewPassword,
+  isRetryable,
   isSessionGone,
   resetOutcome,
   signInOutcome,
@@ -241,7 +242,11 @@ async function boundClient(
   data: FormData,
 ): Promise<{ supabase: ActionClient } | { state: FormState }> {
   const supabase = await createActionClient()
-  const { data: verified } = await supabase.auth.getClaims()
+  const { data: verified, error: claimsError } = await supabase.auth.getClaims()
+  // Auth unreachable: keep the form for a retry; nothing is authorised.
+  if (claimsError && isRetryable(claimsError)) {
+    return { state: outcomeState(claimsError) }
+  }
   const claims = verified?.claims
   if (!claims || claims.is_anonymous) {
     return { state: { email: '', ended: true, message: SIGN_IN_FIRST } }

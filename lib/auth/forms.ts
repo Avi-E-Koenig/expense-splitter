@@ -56,6 +56,14 @@ const isOutage = (e: AuthErrorLike) =>
   e.name === 'AuthRetryableFetchError' || (e.status ?? 0) >= 500
 
 /**
+ * Worth retrying: Auth unreachable, failing or rate-limiting. Says nothing
+ * about the session, so it must never authorise anyone, nor sign them out.
+ */
+export function isRetryable(e: AuthErrorLike) {
+  return isOutage(e) || e.status === 429
+}
+
+/**
  * The session itself is gone (missing, expired, revoked, a bad token), as
  * opposed to Auth being unreachable, failing or rate-limiting: only then
  * is there nothing to retry.
