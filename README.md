@@ -62,3 +62,7 @@ First e2e run: `npx playwright install chromium firefox webkit`.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request: lint, typecheck, unit tests, format check and build; the Playwright + axe suite against the production build; and `npm run db:start` to prove the local Supabase stack and Mailpit come up from a fresh clone.
+
+## Releases
+
+Production (https://split.avi-koenig.dev) ships only through `.github/workflows/release.yml` on `main`: tests, migrate staging, smoke the candidate against staging, migrate production, deploy, smoke. Pull requests get Vercel previews that run on a separate staging Supabase project with no credentials. Order, safeguards and recovery: [`docs/release.md`](docs/release.md).

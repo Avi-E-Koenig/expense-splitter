@@ -1,0 +1,141 @@
+# The only way to production (#3). Vercel's own production deploys are off
+# (vercel.json), so every release goes through this order:
+#   tests -> migrate staging -> smoke the candidate against staging
+#         -> migrate production -> deploy production -> smoke production
+# A failure stops everything after it (checked by
+# scripts/check-release-order.mjs). Every job builds or deploys the same
+# commit, github.sha. Runbook: docs/release.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Re-run the release of main's current head. The staging and production
+  # GitHub environments accept main only, so other branches can't migrate.
+  workflow_dispatch:
+
+# One release at a time, every queued push kept in order (the default
+# would cancel all but the newest pending run).
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+env:
+  CANONICAL_URL: https://split.avi-koenig.dev
+  VERCEL_CLI: vercel@69.2.0
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  migrate-staging:
+    name: Migrate staging
+    needs: tests
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: scripts/db-push.sh staging
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_POOLER_HOST: ${{ vars.SUPABASE_DB_POOLER_HOST }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+
+  smoke-staging:
+    name: Smoke the candidate against staging
+    needs: migrate-staging
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      # Public values only: the same pair a Vercel preview gets.
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Staging API answers, with sign-up and guests off
+        run: scripts/check-staging-auth.sh
+      - run: npm ci
+      - run: npm run build
+      - name: Start the candidate and smoke it
+        run: |
+          npx next start -p 3100 &
+          for _ in $(seq 30); do curl -sf -o /dev/null localhost:3100/api/health && break; sleep 2; done
+          scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" local
+
+  migrate-production:
+    name: Migrate production
+    needs: smoke-staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: This commit is still main's head
+        run: scripts/check-fresh.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: scripts/db-push.sh production
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_POOLER_HOST: ${{ vars.SUPABASE_DB_POOLER_HOST }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+
+  deploy-production:
+    name: Deploy production
+    needs: migrate-production
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://split.avi-koenig.dev
+    env:
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      # A fresh checkout with no npm install: the CLI uploads the working
+      # tree, and Vercel builds it with the Production environment's vars.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # An older run (a re-run, or one that waited) must never deploy over
+      # a newer release.
+      - name: This commit is still main's head
+        run: scripts/check-fresh.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Deploy
+        run: npx --yes "$VERCEL_CLI" deploy --prod --yes --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - name: Smoke production
+        run: scripts/smoke.sh "$CANONICAL_URL" production

@@ -1,0 +1,62 @@
+# Releases
+
+Production is https://split.avi-koenig.dev. It changes only through `.github/workflows/release.yml`, which runs on every push to `main`. Vercel's own deploys of `main` are switched off in `vercel.json`, so a merge can't put new code live before its migrations have run.
+
+## Order
+
+```
+tests → migrate staging → smoke the candidate against staging → migrate production → deploy production → smoke production
+```
+
+- **tests:** the same checks as every pull request (`ci.yml`), including applying all migrations to a fresh local database.
+- **migrate staging / production:** `scripts/db-push.sh <target>` runs `supabase db push` through the Supabase pooler (session mode, TLS verified against `supabase/prod-ca-2021.crt`). It refuses to run unless the GitHub environment's project ref matches the one committed in `supabase/targets.json` for that target.
+- **smoke the candidate:** builds this exact commit with staging's public values. One read of staging's auth settings proves the connection and checks that sign-up, anonymous sign-in and Google are off (`scripts/check-staging-auth.sh`). It then starts the build and checks `/api/health` (`scripts/smoke.sh`).
+- **deploy:** `vercel deploy --prod` from a clean checkout of the same commit. Vercel builds it with the Production variables.
+- **smoke production:** home page and `/api/health` answer. Production's health reports availability only.
+
+A failed job stops every job after it. A staging failure means production is never migrated, and a production migration failure means nothing is deployed. `scripts/check-release-order.mjs` keeps that chain intact (it runs in CI). `release-dry-run.yml` rehearses it with no credentials: run it from the Actions tab with `fail_at = migrate-staging` and that migration really fails on a local database, and every later job shows "skipped".
+
+Releases run one at a time in push order (`concurrency.queue: max`). Before migrating or deploying production, `scripts/check-fresh.sh` refuses unless the commit is still the head of `main`: an older run, such as a re-run, can never deploy over a newer release.
+
+## Environments and credentials
+
+| GitHub environment | Branches  | Secrets                                | Variables                                                                                                             |
+| ------------------ | --------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `staging`          | main only | `SUPABASE_DB_PASSWORD`                 | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
+| `production`       | main only | `SUPABASE_DB_PASSWORD`, `VERCEL_TOKEN` | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`                               |
+
+Secrets are set with `scripts/setup-deploy-secrets.sh`, which reads the maintainer's private env file and prints names only. The full inventory is in [env-inventory.md](env-inventory.md).
+
+## Previews
+
+Every pull request gets a Vercel preview, behind Vercel Authentication. Previews use the staging Supabase project with its URL and publishable key only: no secret key, database password or other credential. `next.config.ts` enforces it at build time: a preview build that points at production, at no project, or holds any credential fails (`lib/deploy-env.ts`). On a preview, `/api/health` reports its Supabase ref and whether a credential is present, for a manual check while signed in to Vercel.
+
+There is no automated post-deploy probe of previews. Reaching a protected preview from CI needs a Vercel "Protection Bypass for Automation" key, and Vercel always exposes one of those keys to every deployment as `VERCEL_AUTOMATION_BYPASS_SECRET`. That would put a credential into the previews. The build guard rejects that variable too, so adding a bypass key makes preview builds fail closed.
+
+Staging has public sign-up and anonymous sign-in off and uses Supabase's built-in mailer, so only pre-provisioned test accounts can sign in. Guest seeding and account conversion are tested on the local stack. Staging may pause when idle (free plan): restore it from the Supabase dashboard before a release if the staging steps fail to connect.
+
+## Migrations must stay backward-compatible
+
+The live app, and previews, can run for a while against a newer schema: migrations land before the deploy, and a failed deploy leaves the new schema under the old code. Every migration must therefore work with the code that is live before it ("expand, then contract"):
+
+- Add columns as nullable or with a default. Add tables and functions before the code that uses them.
+- Remove or rename in a later release, once no live code reads the old name.
+- Never edit a migration that has run anywhere: add a new one.
+
+## Recovery
+
+**Staging migration or smoke failed.** Nothing reached production. Fix forward in a new PR. If staging itself is broken (for example paused), restore it, then re-run the failed jobs from the Actions tab.
+
+**Production migration failed.** Nothing was deployed, and the live app keeps running on the previous schema (each migration runs in a transaction; check `supabase migration list` for what applied). Fix forward with a new migration in a new PR. Never hand-edit the production schema outside a migration.
+
+**Migration succeeded, deploy failed.** The database is ahead of the live code, which is safe because migrations are backward-compatible. Re-run the failed `deploy-production` job: the migration step is idempotent, since `db push` applies only what's missing. If `main` has moved on, `check-fresh.sh` refuses the old run on purpose, and the newer release deploys instead.
+
+**Bad deploy, app broken.** `vercel rollback` (or "Instant Rollback" in the dashboard) restores the previous build in seconds. **Rollback restores code, not the schema:** the database keeps the newer migrations, which the previous build tolerates because they are backward-compatible. Fix the code forward and release again.
+
+**A migration itself was wrong.** Never reverse it automatically or delete it from the history. Write a new forward migration that corrects it, test it locally (`npm run db:reset`), and release it like any other change.
+
+## Vercel setup notes
+
+- On a brand-new Vercel project with no production deployment yet, the **first CLI deploy goes to production**, even a plain `vercel deploy` without `--prod`, and it gets a public `<project>-<suffix>.vercel.app` alias. That happened once while this pipeline was being set up (a placeholder build of `main`, no environment variables). The first release replaces it. Never test with a CLI deploy on a fresh project.
+- The project's Ignored Build Step skips Git-triggered production builds. It does not apply to CLI deploys, so it doesn't block `vercel deploy --prod` from the release workflow. It guarded `main` until `vercel.json` (production deploys of `main` off) was merged.
+- `expense-splitter.vercel.app` belongs to another account. This project's fallback is `expense-splitter-one-pi.vercel.app`, which redirects (301) to the custom domain. Preview URLs don't redirect.
