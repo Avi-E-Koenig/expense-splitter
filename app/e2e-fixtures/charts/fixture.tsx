@@ -2,8 +2,10 @@
 
 import { useState } from 'react'
 import { CategoryDonut } from '@/components/charts/category-donut'
+import { ChartExportProvider } from '@/components/charts/export-context'
 import { MemberChart } from '@/components/charts/member-chart'
 import { SpendingChart } from '@/components/charts/spending-chart'
+import { exportRange } from '@/lib/charts/export'
 import {
   categoryBreakdown,
   chartExpenses,
@@ -50,21 +52,29 @@ export function ChartsFixture() {
           </button>
         ))}
       </div>
-      <div className="grid gap-6">
-        <SpendingChart
-          series={spendingOverTime(expenses, filters)}
-          currency="USD"
-        />
-        <CategoryDonut
-          breakdown={categoryBreakdown(expenses)}
-          currency="USD"
-          colorOrder={colorOrder}
-        />
-        <MemberChart
-          rows={memberContributions(expenses, members)}
-          currency="USD"
-        />
-      </div>
+      <ChartExportProvider
+        info={{
+          groupName: 'Trip to Japan',
+          currency: 'USD',
+          ...exportRange(expenses, filters),
+        }}
+      >
+        <div className="grid gap-6">
+          <SpendingChart
+            series={spendingOverTime(expenses, filters)}
+            currency="USD"
+          />
+          <CategoryDonut
+            breakdown={categoryBreakdown(expenses)}
+            currency="USD"
+            colorOrder={colorOrder}
+          />
+          <MemberChart
+            rows={memberContributions(expenses, members)}
+            currency="USD"
+          />
+        </div>
+      </ChartExportProvider>
     </>
   )
 }

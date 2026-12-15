@@ -94,6 +94,41 @@ test('Trip to Japan: title, position first, activity', async ({
   await expect(rows.nth(1)).toContainText('¥8,500')
 })
 
+test('Trip to Japan: charts after activity, expenses only, PNG export', async ({
+  page,
+  baseURL,
+}) => {
+  await openGroup(page, baseURL, dashboardGuests().owner)
+  const charts = page.getByRole('region', { name: 'Spending' })
+  await expect(charts.getByRole('figure')).toHaveCount(3)
+  // After activity in reading order (spec #1).
+  const order = await page
+    .getByRole('heading', { level: 2 })
+    .evaluateAll((hs) => hs.map((h) => h.textContent))
+  expect(order.indexOf('Spending')).toBeGreaterThan(order.indexOf('Activity'))
+
+  // 13 expenses; the two settlements are not spending.
+  await expect(
+    charts.getByRole('figure', { name: 'Spending over time' }),
+  ).toContainText('across 13 expenses')
+  // Paid vs share agrees with the balance card to the cent.
+  const bars = charts.getByRole('group', { name: 'Paid and share per member' })
+  await expect(
+    bars.getByRole('img', { name: 'Alex Chen, Paid $1,123.04' }),
+  ).toHaveCount(1)
+  await expect(
+    bars.getByRole('img', { name: 'Alex Chen, Share $756.58' }),
+  ).toHaveCount(1)
+
+  const downloading = page.waitForEvent('download')
+  await charts
+    .getByRole('button', { name: 'Export PNG: Spending over time' })
+    .click()
+  expect((await downloading).suggestedFilename()).toMatch(
+    /^trip-to-japan_spending-over-time_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.png$/,
+  )
+})
+
 test('an expense opens and closes with the keyboard', async ({
   page,
   baseURL,
