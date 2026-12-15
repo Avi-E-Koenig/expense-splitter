@@ -121,6 +121,28 @@ describe('settle up', () => {
     })
   })
 
+  it('a shortcut and Close keep the active date and category filters (#14)', async () => {
+    const filters = 'category=Food+%26+Drink&from=2024-03-01&to=2024-03-31'
+    nav.search = filters
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(screen.getByRole('button', { name: 'Pay Alex' }))
+    const opened = new URL(nav.push.mock.calls[0][0] as string, 'http://x')
+    expect(opened.searchParams.get('category')).toBe('Food & Drink')
+    expect(opened.searchParams.get('from')).toBe('2024-03-01')
+    expect(opened.searchParams.get('to')).toBe('2024-03-31')
+    expect(opened.searchParams.get('settleFrom')).toBe(ME)
+    expect(opened.searchParams.get('settleTo')).toBe(ALEX)
+    // The date filters are not mistaken for the pair.
+    nav.search = opened.search.slice(1)
+    rerender(<Page />)
+    expect(amount()).toHaveValue('30.00')
+    await user.keyboard('{Escape}')
+    expect(nav.replace).toHaveBeenCalledWith(`/groups/g1?${filters}`, {
+      scroll: false,
+    })
+  })
+
   it('opens with the pair, the cap prefilled and explained, focus on the amount', () => {
     nav.search = pair(ME, ALEX)
     render(<Page />)
