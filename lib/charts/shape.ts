@@ -40,9 +40,9 @@ export function chartExpenses(
 export type Granularity = 'day' | 'week' | 'month'
 
 export interface TimeBucket {
-  /** First day, inclusive, "YYYY-MM-DD". */
+  /** First day, inclusive, "YYYY-MM-DD"; never before an explicit range. */
   start: string
-  /** Last day, inclusive. */
+  /** Last day, inclusive; never after an explicit range. */
   end: string
   total: bigint
   count: number
@@ -113,26 +113,34 @@ export function spendingOverTime(
   const granularity = granularityFor(span)
 
   const buckets: TimeBucket[] = []
+  // Keyed by the period's natural start. An explicit range clips the first
+  // and last buckets, so their labels never claim days outside it.
+  const clipFrom = range.from ?? ''
+  const clipTo = range.to ?? '9999-12-31'
   const index = new Map<string, TimeBucket>()
   for (
     let start = bucketStart(first, granularity);
     start <= last;
     start = nextStart(start, granularity)
   ) {
+    const naturalStart = toDay(start)
+    const naturalEnd = toDay(addDays(nextStart(start, granularity), -1))
     const bucket: TimeBucket = {
-      start: toDay(start),
-      end: toDay(addDays(nextStart(start, granularity), -1)),
+      start: naturalStart < clipFrom ? clipFrom : naturalStart,
+      end: naturalEnd > clipTo ? clipTo : naturalEnd,
       total: 0n,
       count: 0,
     }
     buckets.push(bucket)
-    index.set(bucket.start, bucket)
+    index.set(naturalStart, bucket)
   }
 
   for (const expense of expenses) {
+    // An explicit range can start or end mid-week or mid-month: judge each
+    // expense by the inclusive bounds, not by whether its bucket exists.
+    if (expense.occurredOn < from || expense.occurredOn > to) continue
     const key = toDay(bucketStart(toDate(expense.occurredOn), granularity))
     const bucket = index.get(key)
-    // Outside an explicit range: the caller filtered with another range.
     if (!bucket) continue
     bucket.total += expense.groupAmount
     bucket.count += 1

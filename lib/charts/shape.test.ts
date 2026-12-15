@@ -183,6 +183,32 @@ describe('spendingOverTime', () => {
     ])
   })
 
+  it('drops expenses outside a mid-period range, and clips the edge buckets', () => {
+    // 2024-03-06 is a Wednesday: its week starts Monday the 4th.
+    const got = spendingOverTime(
+      [
+        expense('2024-03-04', 100n), // same week, before the range
+        expense('2024-03-06', 200n),
+        expense('2024-04-20', 400n),
+        expense('2024-04-22', 800n), // same week as the 20th, after the range
+      ],
+      { from: '2024-03-06', to: '2024-04-20' },
+    )
+    expect(got.granularity).toBe('week')
+    expect(got.buckets[0]).toMatchObject({
+      start: '2024-03-06',
+      end: '2024-03-10',
+      total: 200n,
+      count: 1,
+    })
+    expect(got.buckets.at(-1)).toMatchObject({
+      start: '2024-04-15',
+      end: '2024-04-20',
+      total: 400n,
+    })
+    expect(sum(got.buckets.map((b) => b.total))).toBe(600n)
+  })
+
   it('is empty with no expenses and no range', () => {
     expect(spendingOverTime([]).buckets).toEqual([])
   })
