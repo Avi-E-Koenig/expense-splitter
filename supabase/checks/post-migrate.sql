@@ -55,7 +55,7 @@ begin
           union all
           select p.proname, p.proowner from pg_catalog.pg_proc p
            where p.pronamespace = 'money'::regnamespace) o
-   where o.owner <> (select r.oid from pg_catalog.pg_roles r
+   where o.owner is distinct from (select r.oid from pg_catalog.pg_roles r
                       where r.rolname = current_user);
   if bad is not null then
     raise exception 'money: not owned by %: %', current_user, bad;
@@ -73,8 +73,9 @@ begin
   end loop;
 
   -- Smoke: half-even both ways, and the payer tie-break.
-  if money.convert(250, 1, 1, 'USD', 'JPY') <> 2
-     or money.convert(-350, 1, 1, 'USD', 'JPY') <> -4 then
+  -- IS DISTINCT FROM, not <>: a NULL result must fail too.
+  if money.convert(250, 1, 1, 'USD', 'JPY') is distinct from 2
+     or money.convert(-350, 1, 1, 'USD', 'JPY') is distinct from -4 then
     raise exception 'money: convert is not rounding half-even';
   end if;
   select string_agg(a.amount_minor::text, ',' order by a.id) into amounts

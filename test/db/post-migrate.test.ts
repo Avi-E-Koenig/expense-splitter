@@ -52,6 +52,15 @@ describe('post-migrate checks', () => {
       /functions are/,
     ],
     [
+      'convert returning NULL',
+      `create or replace function money.convert(
+         amount_minor bigint, rate_num numeric, rate_den numeric,
+         from_currency text, to_currency text)
+       returns bigint language sql immutable security invoker
+       set search_path = '' as $$ select null::bigint $$`,
+      /half-even/,
+    ],
+    [
       'round() instead of half-even',
       `create or replace function money.round_half_even(num numeric, den numeric)
        returns numeric language sql immutable security invoker
