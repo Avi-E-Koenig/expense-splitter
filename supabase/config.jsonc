@@ -190,7 +190,12 @@
     // The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
     // "external_url": "",
     // A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-    "additional_redirect_urls": ["https://127.0.0.1:3000"],
+    // Mirrors production (#4): /auth/callback only, here on any local port
+    // (dev server, e2e build, parallel worktrees).
+    "additional_redirect_urls": [
+      "http://127.0.0.1:*/auth/callback",
+      "http://localhost:*/auth/callback"
+    ],
     // How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
     "jwt_expiry": 3600,
     // JWT issuer URL. If not set, defaults to auth.external_url.
@@ -205,9 +210,11 @@
     // Allow/disallow new user signups to your project. Existing users can still sign in.
     "enable_signup": true,
     // Allow/disallow anonymous sign-ins to your project.
-    "enable_anonymous_sign_ins": false,
+    // On, as in production: guest entry (#7). CAPTCHA protects it.
+    "enable_anonymous_sign_ins": true,
     // Allow/disallow testing manual linking of accounts
-    "enable_manual_linking": false,
+    // On, as in production: a guest keeps their data by linking an identity.
+    "enable_manual_linking": true,
     // Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
     "minimum_password_length": 6,
     // Passwords that do not meet the following requirements will be rejected as weak. Supported values
@@ -244,11 +251,16 @@
     },
 
     // Configure one of the supported captcha providers: `hcaptcha`, `turnstile`.
-    // "captcha": {
-    //   "enabled": true,
-    //   "provider": "hcaptcha",
-    //   "secret": ""
-    // },
+    // On, as in production, so sign-up and guest entry need a token locally
+    // too. LOCAL ONLY: Cloudflare's public always-pass test secret, paired
+    // with the test site key in .env.example. Nothing pushes this file to a
+    // hosted project; production's real secret is set by
+    // scripts/configure-prod-auth.sh.
+    "captcha": {
+      "enabled": true,
+      "provider": "turnstile",
+      "secret": "1x0000000000000000000000000000000AA"
+    },
 
     "email": {
       // Allow/disallow the email provider. When false, users can't sign up or sign in with email.
@@ -258,7 +270,8 @@
       // addresses. If disabled, only the new email is required to confirm.
       "double_confirm_changes": true,
       // If enabled, users need to confirm their email address before signing in.
-      "enable_confirmations": false,
+      // On, as in production: Mailpit catches the confirmation email.
+      "enable_confirmations": true,
       // If enabled, users will need to reauthenticate or have logged in recently to change their password.
       "secure_password_change": false,
       // If enabled, users will need to provide their current password to change their password, unless
