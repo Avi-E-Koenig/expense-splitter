@@ -1,11 +1,13 @@
 import { type Page, expect, test } from '@playwright/test'
 import {
+  DUMMY_CAPTCHA_TOKEN,
   appEmailLink,
   cookieJarClient,
   expiredSessionCookies,
   guestSession,
   identityOf,
   needsStack,
+  randomPassword,
   readSession,
   signedInAccount,
   uniqueEmail,
@@ -96,8 +98,8 @@ test('a guest who opens a confirmation link can stay a guest', async ({
   const email = uniqueEmail('guest-link')
   await client.auth.signUp({
     email,
-    password: `pw-${crypto.randomUUID()}`,
-    options: { captchaToken: 'XXXX.DUMMY.TOKEN.XXXX' },
+    password: randomPassword(),
+    options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
   })
   await page.goto(await appEmailLink(email, 'signup'))
   await expect(page.getByText(/guest session/)).toBeVisible()
