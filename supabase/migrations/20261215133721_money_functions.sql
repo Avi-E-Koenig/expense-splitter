@@ -33,7 +33,10 @@
 -- precision, exact for integers) and range-checked before it is cast to
 -- bigint, so an overflow is AMOUNT_OUT_OF_RANGE, never a cast error.
 --
--- Re-runnable: create … if not exists / create or replace throughout.
+-- Deployment: the release pipeline applies this file once per project, and
+-- the migration history records it. `if not exists` / `create or replace`
+-- only keep a rerun from failing on objects that already exist; they are
+-- not a recovery mechanism. A fix after deploy is a new migration.
 
 create schema if not exists money;
 revoke all on schema money from public, anon, authenticated, service_role;
