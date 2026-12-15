@@ -116,13 +116,21 @@ export const directDebts: DirectDebts = (members, edges) => {
     graph.get(from)!.set(to, amount)
   }
 
-  // 2. Cycle cancellation: each pass removes at least one edge.
+  // 2. Cycle cancellation: each pass removes at least one edge, so there
+  //    are at most as many passes as edges. The budget turns a broken
+  //    invariant (e.g. a 0n edge left in the graph, which would close a
+  //    min-0 cycle forever) into an immediate error, not a hang.
   const sorted = [...members].sort(compareMembers)
+  let budget = 0
+  for (const out of graph.values()) budget += out.size
   for (
     let cycle = findCycle(sorted, graph);
     cycle;
     cycle = findCycle(sorted, graph)
   ) {
+    if (budget-- === 0) {
+      throw new Error('directDebts: cycle cancellation made no progress')
+    }
     let min = graph.get(cycle[0])!.get(cycle[1])!
     for (let i = 1; i < cycle.length; i++) {
       const amount = graph.get(cycle[i])!.get(cycle[(i + 1) % cycle.length])!
