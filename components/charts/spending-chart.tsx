@@ -1,6 +1,5 @@
 'use client'
 
-import { useRef } from 'react'
 import {
   expenseCount,
   money,
@@ -27,8 +26,7 @@ export function SpendingChart({
   currency: CurrencyCode
 }) {
   const { buckets, granularity } = series
-  const box = useRef<HTMLDivElement>(null)
-  const width = useWidth(box, 640)
+  const [box, width] = useWidth(640)
   const { props, shown, focused } = useDataPoints(buckets.length)
 
   const total = buckets.reduce((sum, b) => sum + b.total, 0n)

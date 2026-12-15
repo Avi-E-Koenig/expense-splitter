@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-} from 'react'
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react'
 
 /**
  * Keyboard, pointer and touch behaviour shared by every chart's marks.
@@ -79,23 +72,27 @@ export function useDataPoints(count: number) {
   return { props, shown, focused }
 }
 
-/** The element's width, kept current; `fallback` until it is measured. */
+/**
+ * A callback ref and the element's width, kept current; `fallback` until it
+ * is measured. A callback ref, not a RefObject: the measured element can
+ * mount later (an empty chart that gets results) or be replaced, and each
+ * one is observed in turn, the previous observer disconnected.
+ */
 export function useWidth(
-  ref: RefObject<HTMLElement | null>,
   fallback: number,
-): number {
+): [(el: HTMLElement | null) => () => void, number] {
   const [width, setWidth] = useState(fallback)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return () => {}
     const update = () => {
       if (el.clientWidth > 0) setWidth(el.clientWidth)
     }
     update()
-    if (typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') return () => {}
     const observer = new ResizeObserver(update)
     observer.observe(el)
+    // React 19 runs this when the element unmounts or the ref changes.
     return () => observer.disconnect()
-  }, [ref])
-  return width
+  }, [])
+  return [ref, width]
 }

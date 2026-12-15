@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef } from 'react'
+import { useId } from 'react'
 import { money, moneyAxis, toMajor } from '@/lib/charts/format'
 import { linearScale } from '@/lib/charts/scale'
 import type { MemberContribution } from '@/lib/charts/shape'
@@ -27,8 +27,7 @@ export function MemberChart({
   rows: readonly MemberContribution[]
   currency: CurrencyCode
 }) {
-  const box = useRef<HTMLDivElement>(null)
-  const width = useWidth(box, 640)
+  const [box, width] = useWidth(640)
   const hatch = `hatch-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   // Two marks per member: paid at 2i, share at 2i + 1.
   const { props, shown, focused } = useDataPoints(rows.length * 2)

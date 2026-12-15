@@ -162,3 +162,37 @@ describe('MemberChart', () => {
     ).toHaveTextContent('Alex fronted the most')
   })
 })
+
+describe('chart width', () => {
+  it('measures a chart that mounts after an empty state', () => {
+    const observed: Element[] = []
+    const disconnects = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(el: Element) {
+          observed.push(el)
+        }
+        disconnect = disconnects
+        unobserve() {}
+      },
+    )
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500)
+
+    const { rerender } = render(
+      <SpendingChart series={spendingOverTime([])} currency="USD" />,
+    )
+    expect(observed).toHaveLength(0)
+    rerender(
+      <SpendingChart series={spendingOverTime(expenses)} currency="USD" />,
+    )
+    expect(observed).toHaveLength(1)
+    expect(
+      screen.getByRole('group', { name: 'Spending per day' }),
+    ).toHaveAttribute('viewBox', '0 0 500 240')
+
+    rerender(<SpendingChart series={spendingOverTime([])} currency="USD" />)
+    expect(disconnects).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+})
