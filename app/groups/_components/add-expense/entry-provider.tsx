@@ -109,6 +109,12 @@ export function useEntry(): EntryApi {
 
 const newId = () => crypto.randomUUID()
 
+interface ProviderProps {
+  ctx: EntryContext
+  knownExpenseIds: readonly string[]
+  children: ReactNode
+}
+
 /**
  * The add-expense state for one group page, held above the sheet so a save
  * keeps going (and is announced) after the sheet closes.
@@ -116,16 +122,18 @@ const newId = () => crypto.randomUUID()
  * `knownExpenseIds`: the expenses the server's latest render shows. A
  * saved row leaves the pending list once its id is in there (reconciled
  * by id: no duplicate, no gap).
+ *
+ * Keyed by user + group: client navigation to another group (or a session
+ * for someone else) starts from fresh state, never with the last page's
+ * draft, pending rows or unconfirmed request.
  */
-export function ExpenseEntryProvider({
-  ctx,
-  knownExpenseIds,
-  children,
-}: {
-  ctx: EntryContext
-  knownExpenseIds: readonly string[]
-  children: ReactNode
-}) {
+export function ExpenseEntryProvider(props: ProviderProps) {
+  return (
+    <EntryState key={`${props.ctx.userId}:${props.ctx.groupId}`} {...props} />
+  )
+}
+
+function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -150,6 +158,16 @@ export function ExpenseEntryProvider({
   const [announcement, setAnnouncement] = useState('')
   const invoker = useRef<string | null>(null)
   const inFlight = useRef(false)
+  // False once this page's state is gone (another group, sign-out): a save
+  // that answers late still settles its own storage record (settle closes
+  // over its own ctx), but must not navigate or move focus.
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
 
   // After mount (localStorage is client-only): the last category, and any
   // save a previous visit sent without an answer.
@@ -175,16 +193,28 @@ export function ExpenseEntryProvider({
       )
     }
     /* eslint-enable react-hooks/set-state-in-effect */
-    // Once per user + group: the page remounts for another.
+    // Once: the provider is keyed by user + group, so another one remounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.userId, ctx.groupId])
+  }, [])
 
-  // Reconcile: drop saved rows the server's data now includes.
+  // Reconcile: drop saved rows the server's data now includes. Filtered
+  // in render (no frame with both), then removed for good: if the expense
+  // later leaves the list (deleted), the row must not come back.
   const known = useMemo(() => new Set(knownExpenseIds), [knownExpenseIds])
-  const visiblePending = useMemo(
-    () => pending.filter((p) => !(p.expenseId && known.has(p.expenseId))),
-    [pending, known],
+  const isKnown = useCallback(
+    (p: PendingRow) => Boolean(p.expenseId && known.has(p.expenseId)),
+    [known],
   )
+  const visiblePending = useMemo(
+    () => pending.filter((p) => !isKnown(p)),
+    [pending, isKnown],
+  )
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
+    setPending((rows) =>
+      rows.some(isKnown) ? rows.filter((p) => !isKnown(p)) : rows,
+    )
+  }, [isKnown])
 
   // The group changed under the draft (after a refresh): keep what is still
   // valid, drop what isn't.
@@ -366,7 +396,9 @@ export function ExpenseEntryProvider({
       setSaving(false)
       settle(args, outcome, previewed, plan.retry)
       // Closed while saving: the user is elsewhere, leave focus alone.
-      if (outcome.status === 'saved' && openRef.current) close()
+      if (outcome.status === 'saved' && openRef.current && live.current) {
+        close()
+      }
     },
     [ctx, settle, close],
   )

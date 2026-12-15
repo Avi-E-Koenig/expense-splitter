@@ -65,9 +65,15 @@ const saved = (expenseId = id(50)): SaveOutcome => ({
   },
 })
 
-function Page({ known = [] as string[] }) {
+function Page({
+  known = [] as string[],
+  context = ctx,
+}: {
+  known?: string[]
+  context?: EntryContext
+}) {
   return (
-    <ExpenseEntryProvider ctx={ctx} knownExpenseIds={known}>
+    <ExpenseEntryProvider ctx={context} knownExpenseIds={known}>
       <AddExpenseButton />
       <SaveNotice />
       <PendingExpenses />
@@ -212,6 +218,35 @@ describe('add expense', () => {
       screen.queryByRole('list', { name: 'Expenses being saved' }),
     ).toBeNull()
     expect(localStorage.length).toBe(1) // only the last category
+    // Removed for good: the expense leaving the list doesn't bring it back.
+    rerender(<Page known={[]} />)
+    expect(
+      screen.queryByRole('list', { name: 'Expenses being saved' }),
+    ).toBeNull()
+  })
+
+  it('another group starts fresh; a late answer for the old one stays put', async () => {
+    let resolve!: (o: SaveOutcome) => void
+    action.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await fill(user)
+    await user.click(save())
+    const other = { ...ctx, groupId: id(801) }
+    rerender(<Page context={other} />)
+    expect(amount()).toHaveValue('')
+    expect(
+      screen.queryByRole('list', { name: 'Expenses being saved' }),
+    ).toBeNull()
+    expect(save()).toHaveTextContent('Save expense')
+
+    await act(async () => resolve(saved()))
+    expect(nav.replace).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Saved Dinner/)).toBeNull()
+    // The old group's request still settled its own record.
+    expect(
+      Object.keys(localStorage).filter((k) => k.includes(':unconfirmed:')),
+    ).toEqual([])
   })
 
   it('shows where the saved shares differ from the preview', async () => {
