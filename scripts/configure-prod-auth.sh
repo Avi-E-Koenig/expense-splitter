@@ -4,7 +4,7 @@
 # env file and are never printed: the PATCH response (which can echo them) is
 # discarded, and the follow-up GET compares secrets without showing them.
 #
-# Usage: scripts/configure-prod-auth.sh <A|B|C|D|D-rollback> [env-file]
+# Usage: scripts/configure-prod-auth.sh <batch>[-verify] [env-file]
 #   A  Site URL https://split.avi-koenig.dev, redirect allow-list
 #      (/auth/callback only), Forward Email SMTP sending as
 #      noreply@avi-koenig.dev ("Expense Splitter")
@@ -16,10 +16,17 @@
 #      the email rate limit raised to 30 an hour, password minimum 8, and
 #      reauthentication for a password change from an old session. No
 #      secrets. First checks the settings A and C made (site URL, email
-#      confirmation, double email-change confirmation, CAPTCHA) and saves
-#      the current values of every field it changes to a chmod-600 backup
-#      file in ~/.config/expense-splitter/.
-#   D-rollback  Restores a D backup: BACKUP=<file> (the path D printed).
+#      confirmation, double email-change confirmation, CAPTCHA), then saves
+#      the current values of the nine fields it changes, all required and
+#      type-checked, to a new chmod-600 file in ~/.config/expense-splitter/
+#      (never overwriting an earlier one: the first is the pre-D state).
+#   D-rollback-templates  For email problems: restores only the six subject
+#      and template fields from BACKUP=<file>. Password policy stays.
+#   D-rollback  Restores all nine fields from BACKUP=<file>, which lowers
+#      password security again: needs ALLOW_SECURITY_DOWNGRADE=1 as well.
+#   Neither rollback checks D's preconditions.
+# <batch>-verify (e.g. D-verify): read-only. One GET, compared with what
+# the batch would set; no confirmation, no write.
 # Default env file: ~/.config/expense-splitter/.env (chmod 600).
 # Needs the Supabase CLI login (~/.supabase/access-token).
 # Run without CONFIRM for a preflight that changes nothing. Confirm by typing
@@ -28,13 +35,19 @@
 set -euo pipefail
 set +x # never trace: the commands below handle secret values
 
-batch="${1:?usage: configure-prod-auth.sh <A|B|C|D|D-rollback> [env-file]}"
+batch="${1:?usage: configure-prod-auth.sh <A|B|C|D|D-rollback-templates|D-rollback>[-verify] [env-file]}"
 env_file="${2:-$HOME/.config/expense-splitter/.env}"
 token_file="$HOME/.supabase/access-token"
 site="https://split.avi-koenig.dev"
 fail() { echo "configure-prod-auth: $*" >&2; exit 1; }
 
-[[ "$batch" =~ ^([ABCD]|D-rollback)$ ]] || fail "unknown batch: $batch (A, B, C, D or D-rollback)"
+[[ "$batch" =~ ^([ABCD]|D-rollback|D-rollback-templates)(-verify)?$ ]] ||
+  fail "unknown batch: $batch (A, B, C, D, D-rollback-templates or D-rollback; any of them with -verify)"
+verify_only=""
+if [[ "$batch" == *-verify ]]; then
+  verify_only=1
+  batch="${batch%-verify}"
+fi
 [[ -f "$env_file" ]] || fail "no such file: $env_file"
 [[ "$(stat -c %a "$env_file")" == 600 ]] || fail "$env_file must be chmod 600"
 [[ -s "$token_file" ]] || fail "no Supabase CLI login ($token_file)"
@@ -50,6 +63,31 @@ value() {
   [[ -n "${line#*=}" ]] || fail "$1 is empty in $env_file"
   printf '%s' "${line#*=}"
 }
+
+# The fields batch D changes, and their types in the Management API (each
+# nullable). A backup must hold every one, with exactly the value read.
+template_keys="mailer_subjects_confirmation mailer_templates_confirmation_content mailer_subjects_recovery mailer_templates_recovery_content mailer_subjects_email_change mailer_templates_email_change_content"
+d_keys="$template_keys rate_limit_email_sent password_min_length security_update_password_require_reauthentication"
+export D_KEYS="$d_keys"
+# Reads a JSON object (from BACKUP_FILE, or argv[1]) and exits 1 unless it
+# holds every D field with a valid type and nothing else.
+check_backup='
+  const types = { rate_limit_email_sent: "integer", password_min_length: "integer",
+    security_update_password_require_reauthentication: "boolean" }
+  const keys = process.env.D_KEYS.split(" ")
+  let d
+  try { d = JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE ?? process.argv[1], "utf8")) } catch {}
+  if (!d || typeof d !== "object" || Array.isArray(d)) process.exit(1)
+  const valid = (k) => {
+    if (!Object.hasOwn(d, k)) return false
+    const v = d[k], t = types[k] ?? "string"
+    return v === null || (t === "integer" ? Number.isInteger(v) : typeof v === t)
+  }
+  const bad = keys.filter((k) => !valid(k))
+  for (const k of bad) console.error(`  MISSING OR INVALID ${k}`)
+  const extra = Object.keys(d).filter((k) => !keys.includes(k))
+  process.exit(bad.length || (process.env.BACKUP_FILE && extra.length) ? 1 : 0)
+'
 
 # Preflight: every entry the batch needs, checked before any write.
 # Each batch's JSON is built by node from environment variables, so no value
@@ -137,29 +175,28 @@ case "$batch" in
     secrets=""
     # Checked with a GET before anything changes: D builds on A and C.
     require='{"site_url":"'"$site"'","mailer_autoconfirm":false,"mailer_secure_email_change_enabled":true,"security_captcha_enabled":true,"security_captcha_provider":"turnstile"}'
-    backup_fields="$(node -e "process.stdout.write(Object.keys($build).join(' '))")"
     ;;
-  D-rollback)
+  D-rollback | D-rollback-templates)
     backup="${BACKUP:-}"
-    [[ -n "$backup" && -f "$backup" ]] || fail "D-rollback needs BACKUP=<file>, the backup batch D saved"
+    [[ -n "$backup" && -f "$backup" ]] || fail "$batch needs BACKUP=<file>, the backup batch D saved"
     [[ "$(stat -c %a "$backup")" == 600 ]] || fail "$backup must be chmod 600"
-    # Only fields batch D changes, and every one of them: a backup of
-    # anything else is refused.
-    BACKUP_FILE="$backup" node -e '
-      const keys = ["mailer_subjects_confirmation", "mailer_templates_confirmation_content",
-        "mailer_subjects_recovery", "mailer_templates_recovery_content",
-        "mailer_subjects_email_change", "mailer_templates_email_change_content",
-        "rate_limit_email_sent", "password_min_length",
-        "security_update_password_require_reauthentication"]
-      let d
-      try { d = JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE, "utf8")) } catch {}
-      const ok = d && typeof d === "object" && !Array.isArray(d) &&
-        Object.keys(d).sort().join() === [...keys].sort().join()
-      process.exit(ok ? 0 : 1)
-    ' || fail "$backup is not a batch D backup"
-    plan="restore the fields batch D changed from $backup"
-    export BACKUP_FILE="$backup"
-    build='JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE, "utf8"))'
+    if [[ "$batch" == D-rollback && -z "$verify_only" ]]; then
+      [[ "${ALLOW_SECURITY_DOWNGRADE:-}" == 1 ]] ||
+        fail "D-rollback also lowers the password minimum and turns off reauthentication; set ALLOW_SECURITY_DOWNGRADE=1 to mean it, or use D-rollback-templates for email problems"
+    fi
+    BACKUP_FILE="$backup" node -e "$check_backup" || fail "$backup is not a batch D backup"
+    if [[ "$batch" == D-rollback-templates ]]; then
+      plan="restore the six email subject and template fields from $backup (password policy unchanged)"
+      keys="$template_keys"
+    else
+      plan="restore all nine batch D fields from $backup, password policy included"
+      keys="$d_keys"
+    fi
+    export BACKUP_FILE="$backup" KEYS="$keys"
+    build='(() => {
+      const d = JSON.parse(require("node:fs").readFileSync(process.env.BACKUP_FILE, "utf8"))
+      return Object.fromEntries(process.env.KEYS.split(" ").map((k) => [k, d[k]]))
+    })()'
     expect="$(node -e "process.stdout.write(JSON.stringify($build))")"
     secrets=""
     ;;
@@ -175,54 +212,60 @@ mgmt() { # <method> [curl args...]
 }
 
 echo "Preflight OK: every entry for batch $batch is present and valid."
-echo "Target: Supabase production $ref, batch $batch"
-echo "  - $plan"
-answer="${CONFIRM:-}"
-if [[ -z "$answer" && -t 0 ]]; then read -r -p "Type '$ref' to continue: " answer; fi
-[[ "$answer" == "$ref" ]] || fail "not confirmed; nothing changed"
-
-# Batch D: check what it builds on and back up what it changes, before
-# any write. Only field names are printed; the backup holds the values of
-# non-secret fields only (templates, subjects, limits).
 pre=""
 body=""
 trap 'rm -f "$pre" "$body"' EXIT
-if [[ -n "${require:-}" ]]; then
-  pre="$(mktemp)"
-  status="$(mgmt GET -o "$pre" -w '%{http_code}')"
-  [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
-  REQUIRE="$require" node -e '
-    let d
-    try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
-    if (!d || typeof d !== "object") {
-      console.error("configure-prod-auth: GET returned a malformed response (hidden)")
-      process.exit(1)
-    }
-    let bad = 0
-    for (const [k, v] of Object.entries(JSON.parse(process.env.REQUIRE))) {
-      const ok = d[k] === v
-      if (!ok) bad++
-      console.log(`  ${ok ? "OK  " : "DIFF"} ${k} (precondition)`)
-    }
-    process.exit(bad ? 1 : 0)
-  ' "$pre" || fail "production is not as batch D expects; nothing changed"
-  backup_file="$(dirname "$env_file")/auth-backup-$batch-$(date -u +%Y%m%dT%H%M%SZ).json"
-  (
-    umask 077
-    FIELDS="$backup_fields" node -e '
-      const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-      const out = {}
-      for (const k of process.env.FIELDS.split(" ")) out[k] = d[k] ?? null
-      process.stdout.write(JSON.stringify(out, null, 2) + "\n")
-    ' "$pre" > "$backup_file"
-  )
-  echo "Previous values saved to $backup_file"
-  echo "  Undo: BACKUP=$backup_file CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback"
-fi
+if [[ -n "$verify_only" ]]; then
+  echo "Read-only check of Supabase production $ref against batch $batch (no write)"
+else
+  echo "Target: Supabase production $ref, batch $batch"
+  echo "  - $plan"
+  answer="${CONFIRM:-}"
+  if [[ -z "$answer" && -t 0 ]]; then read -r -p "Type '$ref' to continue: " answer; fi
+  [[ "$answer" == "$ref" ]] || fail "not confirmed; nothing changed"
 
-status="$(node -e "process.stdout.write(JSON.stringify($build))" |
-  mgmt PATCH --data-binary @- -o /dev/null -w '%{http_code}')"
-[[ "$status" == 200 ]] || fail "PATCH failed (HTTP $status); the response is hidden because it may echo secrets"
+  # Batch D: check what it builds on and back up what it changes, before
+  # any write. Only field names are printed; the backup holds the values of
+  # non-secret fields only (templates, subjects, limits).
+  if [[ -n "${require:-}" ]]; then
+    pre="$(mktemp)"
+    status="$(mgmt GET -o "$pre" -w '%{http_code}')"
+    [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
+    REQUIRE="$require" node -e '
+      let d
+      try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
+      if (!d || typeof d !== "object") {
+        console.error("configure-prod-auth: GET returned a malformed response (hidden)")
+        process.exit(1)
+      }
+      let bad = 0
+      for (const [k, v] of Object.entries(JSON.parse(process.env.REQUIRE))) {
+        const ok = d[k] === v
+        if (!ok) bad++
+        console.log(`  ${ok ? "OK  " : "DIFF"} ${k} (precondition)`)
+      }
+      process.exit(bad ? 1 : 0)
+    ' "$pre" || fail "production is not as batch D expects; nothing changed"
+    # Every field present with a valid type, or stop: a missing field can't
+    # be restored by writing null.
+    node -e "$check_backup" "$pre" || fail "production did not return every batch D field with a valid type; nothing changed"
+    # mktemp: a new file (mode 600) every run, so an earlier backup is never
+    # overwritten.
+    backup_file="$(mktemp --suffix=.json "$(dirname "$env_file")/auth-backup-D-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+    node -e '
+      const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+      const out = Object.fromEntries(process.env.D_KEYS.split(" ").map((k) => [k, d[k]]))
+      require("node:fs").writeFileSync(process.argv[2], JSON.stringify(out, null, 2) + "\n")
+    ' "$pre" "$backup_file"
+    echo "Previous values saved to $backup_file (earlier backups are kept)"
+    echo "  Email problem: BACKUP=$backup_file CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback-templates"
+    echo "  Full undo, password policy too: BACKUP=$backup_file ALLOW_SECURITY_DOWNGRADE=1 CONFIRM=$ref scripts/configure-prod-auth.sh D-rollback"
+  fi
+
+  status="$(node -e "process.stdout.write(JSON.stringify($build))" |
+    mgmt PATCH --data-binary @- -o /dev/null -w '%{http_code}')"
+  [[ "$status" == 200 ]] || fail "PATCH failed (HTTP $status); the response is hidden because it may echo secrets"
+fi
 
 # GET-verify: the expected plain fields, then each secret field compared
 # with the local value (as given, or as a SHA-256 hex digest) without
@@ -233,8 +276,11 @@ status="$(node -e "process.stdout.write(JSON.stringify($build))" |
 # prove it instead.
 body="$(mktemp)"
 status="$(mgmt GET -o "$body" -w '%{http_code}')"
-[[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied: re-run to verify"
-EXPECT="$expect" SECRETS="$secrets" node -e '
+if [[ -z "$verify_only" ]]; then
+  [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied. Check read-only (no write): $( [[ -n "${backup:-}" ]] && printf 'BACKUP=%s ' "$backup")scripts/configure-prod-auth.sh $batch-verify"
+fi
+[[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
+VERIFY_ONLY="$verify_only" EXPECT="$expect" SECRETS="$secrets" node -e '
   const { createHash } = require("node:crypto")
   // Output is field names and match/mismatch only: no value is ever printed.
   let d
@@ -264,5 +310,5 @@ EXPECT="$expect" SECRETS="$secrets" node -e '
     console.log(`  ${k} ${state}`)
   }
   if (bad) { console.error(`configure-prod-auth: ${bad} setting(s) did not persist`); process.exit(1) }
-  console.log("Batch applied and verified.")
+  console.log(process.env.VERIFY_ONLY ? "Production matches the batch." : "Batch applied and verified.")
 ' "$body"

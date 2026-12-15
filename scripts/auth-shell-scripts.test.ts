@@ -278,29 +278,44 @@ describe('configure-prod-auth.sh', () => {
       password_min_length: 6,
       security_update_password_require_reauthentication: false,
     }
-    const run = (routes: Record<string, Route>, env = { CONFIRM: PROD }) => {
-      // Batch D needs no env entries.
-      const { home, envFile } = sandbox({})
-      return {
+    const TEMPLATE_KEYS = Object.keys(applied).slice(0, 6)
+    const pick = (o: Record<string, unknown>, keys: string[]) =>
+      Object.fromEntries(keys.map((k) => [k, o[k]]))
+    const backups = (home: string) =>
+      readdirSync(home).filter((f) => f.startsWith('auth-backup-D-'))
+
+    // Batch D needs no env entries. `home` reuses a sandbox across runs.
+    const run = (
+      batch: string,
+      routes: Record<string, Route>,
+      env: Record<string, string> = { CONFIRM: PROD },
+      home = sandbox({}).home,
+    ) => ({
+      home,
+      ...runScript(
+        'scripts/configure-prod-auth.sh',
+        [batch, join(home, 'env')],
         home,
-        ...runScript(
-          'scripts/configure-prod-auth.sh',
-          ['D', envFile],
-          home,
-          env,
-          routes,
-        ),
-      }
+        env,
+        routes,
+      ),
+    })
+    const writeBackup = (home: string, content: unknown) => {
+      const file = join(home, 'auth-backup-D-x.json')
+      writeFileSync(file, JSON.stringify(content))
+      chmodSync(file, 0o600)
+      return file
+    }
+    const applyRoutes = {
+      [`GET ${API}`]: [
+        { status: 200, body: { ...settled, ...previous } },
+        { status: 200, body: { ...settled, ...applied } },
+      ],
+      [`PATCH ${API}`]: { status: 200 },
     }
 
     it('checks A and C, backs up, then applies and verifies', () => {
-      const { status, out, calls, home } = run({
-        [`GET ${API}`]: [
-          { status: 200, body: { ...settled, ...previous } },
-          { status: 200, body: { ...settled, ...applied } },
-        ],
-        [`PATCH ${API}`]: { status: 200 },
-      })
+      const { status, out, calls, home } = run('D', applyRoutes)
       expect(status).toBe(0)
       expect(calls.map((c) => c.method)).toEqual(['GET', 'PATCH', 'GET'])
       expect(JSON.parse(calls[1].stdin)).toEqual(applied)
@@ -311,9 +326,30 @@ describe('configure-prod-auth.sh', () => {
       const saved = /Previous values saved to (\S+)/.exec(out)?.[1]
       expect(saved?.startsWith(home)).toBe(true)
       expect(statSync(saved!).mode & 0o777).toBe(0o600)
-      // Only D's own fields: no secret, no precondition.
+      // Exactly D's nine fields, values as read (nulls included): no
+      // secret, no precondition.
       expect(JSON.parse(readFileSync(saved!, 'utf8'))).toEqual(previous)
-      expect(out).toContain(`BACKUP=${saved} CONFIRM=${PROD}`)
+      expect(out).toContain(
+        `BACKUP=${saved} CONFIRM=${PROD} scripts/configure-prod-auth.sh D-rollback-templates`,
+      )
+      expect(out).toContain(
+        `BACKUP=${saved} ALLOW_SECURITY_DOWNGRADE=1 CONFIRM=${PROD} scripts/configure-prod-auth.sh D-rollback`,
+      )
+    })
+
+    it('a second run keeps the first backup (a new file each time)', () => {
+      const first = run('D', applyRoutes)
+      const saved = /Previous values saved to (\S+)/.exec(first.out)![1]
+      // The stub's GETs continue from the first run: production now has
+      // D's values, which the second backup records.
+      const second = run('D', applyRoutes, { CONFIRM: PROD }, first.home)
+      expect(second.status).toBe(0)
+      const again = /Previous values saved to (\S+)/.exec(second.out)![1]
+      expect(again).not.toBe(saved)
+      expect(backups(first.home)).toHaveLength(2)
+      // The pre-D recovery point is untouched.
+      expect(JSON.parse(readFileSync(saved, 'utf8'))).toEqual(previous)
+      expect(JSON.parse(readFileSync(again, 'utf8'))).toEqual(applied)
     })
 
     it.each([
@@ -325,8 +361,11 @@ describe('configure-prod-auth.sh', () => {
       ],
       ['another site URL', { site_url: 'https://evil.example' }],
     ])('stops before any change with %s', (_, change) => {
-      const { status, out, calls, home } = run({
-        [`GET ${API}`]: { status: 200, body: { ...settled, ...change } },
+      const { status, out, calls, home } = run('D', {
+        [`GET ${API}`]: {
+          status: 200,
+          body: { ...settled, ...previous, ...change },
+        },
       })
       expect(status).toBe(1)
       expect(out).toContain(
@@ -334,27 +373,115 @@ describe('configure-prod-auth.sh', () => {
       )
       expect(out).not.toContain('evil.example')
       expect(calls.map((c) => c.method)).toEqual(['GET'])
-      expect(readdirSync(home).some((f) => f.startsWith('auth-backup'))).toBe(
-        false,
-      )
+      expect(backups(home)).toEqual([])
     })
 
-    it('D-rollback restores a backup', () => {
-      const { home, envFile } = sandbox({})
-      const backup = join(home, 'auth-backup-D-x.json')
-      writeFileSync(backup, JSON.stringify(previous))
-      chmodSync(backup, 0o600)
-      const { status, out, calls } = runScript(
-        'scripts/configure-prod-auth.sh',
-        ['D-rollback', envFile],
-        home,
-        { CONFIRM: PROD, BACKUP: backup },
+    it.each([
+      ['a missing field', 'password_min_length', undefined],
+      ['a missing template', 'mailer_templates_recovery_content', undefined],
+      ['a string limit', 'rate_limit_email_sent', '30'],
+      ['a fractional minimum', 'password_min_length', 6.5],
+      [
+        'a non-boolean switch',
+        'security_update_password_require_reauthentication',
+        'yes',
+      ],
+      ['a numeric subject', 'mailer_subjects_recovery', 1],
+    ])('stops before any change when the GET has %s', (_, key, value) => {
+      const current: Record<string, unknown> = { ...settled, ...previous }
+      if (value === undefined) delete current[key]
+      else current[key] = value
+      const { status, out, calls, home } = run('D', {
+        [`GET ${API}`]: { status: 200, body: current },
+      })
+      expect(status).toBe(1)
+      expect(out).toContain(`MISSING OR INVALID ${key}`)
+      expect(out).toContain('did not return every batch D field')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(backups(home)).toEqual([])
+    })
+
+    it('after a failed final GET, points to the read-only D-verify', () => {
+      const { status, out } = run('D', {
+        [`GET ${API}`]: [
+          { status: 200, body: { ...settled, ...previous } },
+          { status: 503 },
+        ],
+        [`PATCH ${API}`]: { status: 200 },
+      })
+      expect(status).toBe(1)
+      expect(out).toContain('scripts/configure-prod-auth.sh D-verify')
+      expect(out).not.toContain('re-run')
+    })
+
+    it('D-verify only reads: one GET, no confirmation, no backup', () => {
+      const ok = run(
+        'D-verify',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...applied } } },
+        {},
+      )
+      expect(ok.status).toBe(0)
+      expect(ok.calls.map((c) => c.method)).toEqual(['GET'])
+      expect(ok.out).toContain('Production matches the batch.')
+      expect(backups(ok.home)).toEqual([])
+
+      const before = run(
+        'D-verify',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } } },
+        {},
+      )
+      expect(before.status).toBe(1)
+      expect(before.out).toContain('DIFF password_min_length')
+      expect(before.calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('D-rollback-templates restores only the six email fields', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const { status, out, calls } = run(
+        'D-rollback-templates',
         {
           [`PATCH ${API}`]: { status: 200 },
-          [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } },
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...applied, ...pick(previous, TEMPLATE_KEYS) },
+          },
         },
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
       )
       expect(status).toBe(0)
+      // No precondition GET: PATCH first, then the verifying GET.
+      expect(calls.map((c) => c.method)).toEqual(['PATCH', 'GET'])
+      expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
+      expect(out).toContain('Batch applied and verified.')
+    })
+
+    it('D-rollback lowers the password policy only with ALLOW_SECURITY_DOWNGRADE=1', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const routes = {
+        [`PATCH ${API}`]: { status: 200 },
+        [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } },
+      }
+      const refused = run(
+        'D-rollback',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(refused.status).toBe(1)
+      expect(refused.out).toContain('ALLOW_SECURITY_DOWNGRADE=1')
+      expect(refused.calls).toEqual([])
+
+      const { status, out, calls } = run(
+        'D-rollback',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup, ALLOW_SECURITY_DOWNGRADE: '1' },
+        home,
+      )
+      expect(status).toBe(0)
+      expect(calls.map((c) => c.method)).toEqual(['PATCH', 'GET'])
       expect(JSON.parse(calls[0].stdin)).toEqual(previous)
       expect(out).toContain('Batch applied and verified.')
     })
@@ -362,16 +489,15 @@ describe('configure-prod-auth.sh', () => {
     it.each([
       ['another field', { ...previous, site_url: 'https://evil.example' }],
       ['a missing field', { rate_limit_email_sent: 2 }],
-    ])('D-rollback refuses a backup with %s', (_, content) => {
-      const { home, envFile } = sandbox({})
-      const backup = join(home, 'auth-backup-D-x.json')
-      writeFileSync(backup, JSON.stringify(content))
-      chmodSync(backup, 0o600)
-      const { status, out, calls } = runScript(
-        'scripts/configure-prod-auth.sh',
-        ['D-rollback', envFile],
-        home,
+      ['a wrong type', { ...previous, password_min_length: '6' }],
+    ])('rollback refuses a backup with %s', (_, content) => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, content)
+      const { status, out, calls } = run(
+        'D-rollback-templates',
+        {},
         { CONFIRM: PROD, BACKUP: backup },
+        home,
       )
       expect(status).toBe(1)
       expect(out).toContain('is not a batch D backup')
