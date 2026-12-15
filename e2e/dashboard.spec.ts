@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { dashboardGuests, signInAs, type Guest } from './support/guest'
+import {
+  GROUP_URL,
+  dashboardGuests,
+  identityOf,
+  readyButton,
+  signInAs,
+  type Guest,
+} from './support/guest'
 
 // #25: the read-only group dashboard, as the seeded guests that
 // dashboard.setup.ts created (shared: nothing here writes).
@@ -16,6 +23,35 @@ async function openGroup(
   await signInAs(page.context(), baseURL, guest)
   await page.goto(`/groups/${guest.groups[sample]}`)
 }
+
+test('/guest → dashboard: a new demo opens on Trip to Japan', async ({
+  page,
+  context,
+}) => {
+  // The real flow (#7): Turnstile test token, anonymous sign-in, seed,
+  // redirect. A fresh guest of its own: its groups are counted per user.
+  await page.goto('/guest')
+  await (await readyButton(page, 'Start the demo')).click()
+  await expect(page).toHaveURL(GROUP_URL)
+  const guest = await identityOf(context)
+  expect(guest?.anonymous).toBe(true)
+
+  await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Groups' })
+  await expect(nav.getByRole('link')).toHaveCount(5)
+  await expect(
+    nav.getByRole('link', { name: /Trip to Japan/ }),
+  ).toHaveAttribute('aria-current', 'page')
+  await expect(
+    page.getByRole('region', { name: 'Your balance' }),
+  ).toContainText('+$216.46')
+  await expect(
+    page.getByRole('region', { name: 'Activity' }).getByRole('listitem'),
+  ).toHaveCount(15)
+})
 
 test('Trip to Japan: title, position first, activity', async ({
   page,
