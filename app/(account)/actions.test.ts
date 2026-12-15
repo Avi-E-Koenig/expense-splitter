@@ -102,8 +102,13 @@ describe('updatePassword', () => {
     ['another session of the same account', { session: 'session-b' }],
     ['no binding at all (a direct call)', { user: '', session: '' }],
   ])('refuses when the page showed %s', async (_, extra) => {
-    const state = await submit(extra)
-    expect(state.message).toMatch(/changed since this page opened/)
+    // On the code step too: the form ends (and clears), no code field.
+    const state = await submit({ ...extra, step: 'reauth', code: '123456' })
+    expect(state).toMatchObject({
+      ended: true,
+      message: expect.stringMatching(/changed since this page opened/),
+    })
+    expect(state.reauth).toBeUndefined()
     expect(auth.updateUser).not.toHaveBeenCalled()
   })
 
@@ -129,10 +134,14 @@ describe('updatePassword', () => {
       error: { code: 'reauthentication_needed', status: 400 },
     })
     const first = await submit()
-    expect(first).toMatchObject({ reauth: true, message: /6-digit code/ })
+    expect(first).toMatchObject({
+      reauth: true,
+      codeSent: true,
+      message: /6-digit code/,
+    })
     expect(auth.reauthenticate).toHaveBeenCalledTimes(1)
 
-    expect(await submit({ code: ' 123456 ' })).toEqual({
+    expect(await submit({ step: 'reauth', code: ' 123456 ' })).toEqual({
       email: '',
       done: true,
     })
@@ -146,9 +155,70 @@ describe('updatePassword', () => {
     auth.updateUser.mockResolvedValue({
       error: { code: 'reauthentication_not_valid', status: 400 },
     })
-    const state = await submit({ code: '000000' })
+    const state = await submit({ step: 'reauth', code: '000000' })
     expect(state).toMatchObject({ reauth: true, fields: { code: /wrong/ } })
     expect(auth.reauthenticate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a password too short', { password: 'short', confirm: 'short' }],
+    ['passwords that differ', { confirm: 'different-1' }],
+    ['no code', { code: '' }],
+  ])('on the code step, %s keeps the code field', async (_, extra) => {
+    const state = await submit({ step: 'reauth', code: '123456', ...extra })
+    expect(state.reauth).toBe(true)
+    expect(state.fields).toBeDefined()
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('on the code step, a weak password or a network error keeps the code field', async () => {
+    auth.updateUser.mockResolvedValueOnce({
+      error: { code: 'weak_password', status: 422 },
+    })
+    expect(await submit({ step: 'reauth', code: '123456' })).toMatchObject({
+      reauth: true,
+      fields: { password: expect.any(String) },
+    })
+    auth.updateUser.mockRejectedValueOnce(new TypeError('fetch failed'))
+    expect(await submit({ step: 'reauth', code: '123456' })).toMatchObject({
+      reauth: true,
+      message: expect.any(String),
+    })
+  })
+
+  describe('Send a new code (intent=resend)', () => {
+    const resend = (extra: Record<string, string> = {}) =>
+      submit({
+        intent: 'resend',
+        step: 'reauth',
+        password: '',
+        confirm: '',
+        ...extra,
+      })
+
+    it('emails a new code for the account shown, passwords not needed', async () => {
+      expect(await resend()).toMatchObject({
+        reauth: true,
+        codeSent: true,
+        message: expect.stringMatching(/new code/),
+      })
+      expect(auth.reauthenticate).toHaveBeenCalledTimes(1)
+      expect(auth.updateUser).not.toHaveBeenCalled()
+    })
+
+    it('too soon: Auth rate-limits, the code step stays', async () => {
+      auth.reauthenticate.mockResolvedValueOnce({
+        error: { code: 'over_email_send_rate_limit', status: 429 },
+      })
+      const state = await resend()
+      expect(state).toMatchObject({ reauth: true, message: /Wait a minute/ })
+      expect(state.codeSent).toBeUndefined()
+    })
+
+    it('another account signed in: no email, the form ends', async () => {
+      expect(await resend({ user: 'user-b' })).toMatchObject({ ended: true })
+      expect(auth.reauthenticate).not.toHaveBeenCalled()
+    })
   })
 
   it('checks the passwords before anything else', async () => {

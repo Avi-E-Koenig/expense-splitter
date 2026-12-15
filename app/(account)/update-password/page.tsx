@@ -42,6 +42,7 @@ async function UpdatePassword() {
         .
       </p>
       <UpdatePasswordForm
+        key={`${claims.sub}:${String(claims.session_id ?? '')}`}
         user={claims.sub}
         session={typeof claims.session_id === 'string' ? claims.session_id : ''}
       />

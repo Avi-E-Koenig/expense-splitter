@@ -24,8 +24,8 @@ export function FormMessage({
       ?.focus()
   }, [state, form])
   const ok = state.sent || state.done
-  // A request for a reauthentication code is a step, not an error.
-  const info = !ok && state.reauth && !state.fields
+  // "We emailed you a code" is a step, not an error.
+  const info = !ok && state.codeSent && !state.fields
   return (
     <p
       aria-live="polite"

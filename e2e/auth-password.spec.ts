@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { type Page, expect, test } from '@playwright/test'
 import {
   ageSession,
@@ -42,6 +43,12 @@ test('another account signed in by the submit: nothing changes', async ({
   await fillNewPassword(page, attempt)
   await save(page)
   await expect(page.getByText(/changed since this page opened/)).toBeVisible()
+  // The typed passwords are gone, and the form can't be sent again.
+  await expect(page.getByLabel('New password', { exact: true })).toHaveValue('')
+  await expect(page.getByLabel('Repeat the new password')).toHaveValue('')
+  await expect(
+    page.getByRole('button', { name: 'Save password' }),
+  ).toBeDisabled()
   expect(await passwordWorks(a.email, a.password)).toBe(true)
   expect(await passwordWorks(b.email, b.password)).toBe(true)
   expect(await passwordWorks(b.email, attempt)).toBe(false)
@@ -73,11 +80,13 @@ test('an expired session on /update-password is refreshed, not lost', async ({
 test.describe('an old session needs a code (secure_password_change)', () => {
   test.beforeEach(needsDb)
 
-  test('Auth emails a code; with it the password changes', async ({
+  test('Auth emails a code; the step survives errors and a resend; then it saves', async ({
     page,
     context,
     baseURL,
   }) => {
+    // A fake clock: the resend button waits a minute.
+    await page.clock.install()
     const a = await signedInAccount('pw-reauth')
     await ageSession(a.cookies)
     await context.addCookies(a.cookies.map((c) => ({ ...c, url: baseURL! })))
@@ -89,20 +98,54 @@ test.describe('an old session needs a code (secure_password_change)', () => {
     await save(page)
     await expect(page.getByText(/we emailed you a 6-digit code/)).toBeVisible()
     expect(await passwordWorks(a.email, password)).toBe(false)
+    const firstCode = await emailCode(a.email, asked - 1000)
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze()
+    expect(violations).toEqual([])
 
     // The passwords stay filled in: only the code is new.
     await expect(page.getByLabel('New password', { exact: true })).toHaveValue(
       password,
     )
-    await page.getByLabel('Code from the email').fill('000000')
+    const code = page.getByLabel('Code from the email')
+    await code.fill('000000')
     await save(page)
     await expect(page.getByText(/That code is wrong/)).toBeVisible()
 
-    await page
-      .getByLabel('Code from the email')
-      .fill(await emailCode(a.email, asked - 1000))
+    // A password mistake on the code step keeps the code field.
+    await page.getByLabel('Repeat the new password').fill('something-else-1')
+    await save(page)
+    await expect(page.getByText(/don’t match/)).toBeVisible()
+    await expect(code).toBeVisible()
+    await page.getByLabel('Repeat the new password').fill(password)
+
+    // A new code, after the wait; only the newest works.
+    const resend = page.getByRole('button', { name: 'Send a new code' })
+    await expect(resend).toBeDisabled()
+    await page.clock.fastForward(61_000)
+    // Auth's own limit is real time: one email a second locally
+    // (auth.email.max_frequency); production uses smtp_max_frequency.
+    await new Promise((r) => setTimeout(r, 1_100))
+    await expect(resend).toBeEnabled()
+    const resent = Date.now()
+    await resend.click()
+    await expect(page.getByText(/We emailed you a new code/)).toBeVisible()
+    await expect(resend).toBeDisabled()
+    const newCode = await emailCode(a.email, resent - 1000)
+    expect(newCode).not.toBe(firstCode)
+
+    await code.fill(firstCode)
+    await save(page)
+    await expect(page.getByText(/That code is wrong/)).toBeVisible()
+
+    await code.fill(newCode)
     await save(page)
     await expect(page.getByText('Your password is updated.')).toBeVisible()
+    // Saved: the passwords are cleared from the page.
+    await expect(page.getByLabel('New password', { exact: true })).toHaveValue(
+      '',
+    )
     expect(await passwordWorks(a.email, password)).toBe(true)
     expect(await passwordWorks(a.email, a.password)).toBe(false)
   })

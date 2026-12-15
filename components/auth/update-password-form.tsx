@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useRef, useState } from 'react'
+import { useActionState, useEffect, useRef, useState } from 'react'
 import { updatePassword } from '@/app/(account)/actions'
 import { Field } from './field'
 import { FormMessage } from './form-message'
@@ -14,7 +14,9 @@ import { SubmitButton } from './submit-button'
  *
  * The passwords are controlled inputs so they survive the round trip
  * when Auth asks for a reauthentication code (React resets uncontrolled
- * fields after an action).
+ * fields after an action). They are cleared once saved, and when the
+ * account shown is gone (`ended`). The page keys this form by account
+ * and session, so a new identity starts it fresh.
  */
 export function UpdatePasswordForm({
   user,
@@ -29,6 +31,25 @@ export function UpdatePasswordForm({
   const [state, formAction, pending] = useActionState(updatePassword, {
     email: '',
   })
+  // Reacting to a new action result during render (React's pattern for
+  // state that follows an input), not in an effect.
+  const [seen, setSeen] = useState(state)
+  // After a code email, "Send a new code" waits a minute (Auth also
+  // rate-limits per user).
+  const [cooling, setCooling] = useState(false)
+  if (state !== seen) {
+    setSeen(state)
+    if (state.done || state.ended) {
+      setPassword('')
+      setConfirm('')
+    }
+    if (state.codeSent) setCooling(true)
+  }
+  useEffect(() => {
+    if (!cooling) return
+    const timer = setTimeout(() => setCooling(false), RESEND_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [cooling, seen])
   return (
     <form
       ref={form}
@@ -59,6 +80,7 @@ export function UpdatePasswordForm({
         value={confirm}
         onChange={(e) => setConfirm(e.target.value)}
       />
+      {state.reauth && <input type="hidden" name="step" value="reauth" />}
       {state.reauth && (
         <Field
           label="Code from the email"
@@ -83,13 +105,34 @@ export function UpdatePasswordForm({
         </Link>
       ) : (
         <SubmitButton
-          disabled={pending}
+          disabled={pending || !!state.ended}
           pending={pending}
           pendingText="Saving…"
         >
           Save password
         </SubmitButton>
       )}
+      {/* After Save in the DOM: Enter in a field submits the first button. */}
+      {state.reauth && !state.done && (
+        <>
+          <button
+            type="submit"
+            name="intent"
+            value="resend"
+            formNoValidate
+            disabled={pending || cooling}
+            aria-describedby="resend-hint"
+            className="self-start text-sm font-semibold text-accent underline underline-offset-4 disabled:text-text-secondary disabled:no-underline"
+          >
+            Send a new code
+          </button>
+          <p id="resend-hint" className="-mt-2 text-sm text-text-secondary">
+            Codes expire. You can ask for a new one a minute after the last.
+          </p>
+        </>
+      )}
     </form>
   )
 }
+
+const RESEND_AFTER_MS = 60_000
