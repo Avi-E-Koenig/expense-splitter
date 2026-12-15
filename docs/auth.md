@@ -55,6 +55,18 @@ Our email templates (`supabase/templates/`, used by the local stack and set in p
 
 A verified link goes to `next` (made safe), and a password reset always to `/update-password`. A caller's `type` counts only when `verifyOtp` checks it with the token. Production redirects use the canonical origin `https://split.avi-koenig.dev`, not the request's Host.
 
+## Account pages
+
+`/sign-up`, `/sign-in`, `/forgot-password`, `/update-password` (route group `app/(account)/`), and sign-out as a POST from the header. Server actions in `app/(account)/actions.ts`; messages in `lib/auth/forms.ts`.
+
+- **No account enumeration.** Sign-in: one "The email or password is wrong." Reset: always "If an account exists…". Sign-up: local Auth answers a repeat sign-up with `user_already_exists` (confirmed address) or `over_email_send_rate_limit` (unconfirmed, inside `max_frequency`), so both read as "Check your inbox", like a new address. Response timing still differs.
+- CAPTCHA forms (sign-up, sign-in, reset: Auth requires a token for all three) use `useCaptchaAction` (`components/auth/`).
+- New passwords: 8 characters minimum (Supabase's default is 6), 72 bytes maximum (bcrypt ignores the rest).
+- A sign-in without `next` lands on `landingPath()` (`/` until groups exist).
+- `currentClaims()` (`lib/auth/session.ts`) skips Supabase when there is no `sb-` cookie.
+- Session cookies are `Secure` on every Vercel deployment (`lib/supabase/cookie-options.ts`), with @supabase/ssr's Path `/`, SameSite Lax and 400-day lifetime. Keep `user_metadata` small: it rides in the JWT, and around 16 KB of cookies exceeds Node's request header limit.
+- Supabase reports some failed links in the URL fragment (`/#error=…&error_code=otp_expired`); `HashError` in the root layout shows a message and drops the fragment.
+
 ## Tests
 
 `e2e/auth-*.spec.ts` need a local stack: `E2E_SUPABASE=1`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `MAILPIT_URL` (from `npx supabase status -o env`). Without `E2E_SUPABASE=1` they skip; CI runs them in the "Local Supabase stack" job.
