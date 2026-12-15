@@ -1,0 +1,174 @@
+/**
+ * The #10 write contract: save_expense's split arguments, their checks and
+ * the snapshot's splits[].input_value. The ONE place the split wire shapes
+ * live (the DB half is L1's migration; docs/ledger-writes.md, "Split
+ * types", is the prose). A contract change is an edit here only.
+ *
+ * - An equal split sends NO split arguments: the request, and so its
+ *   idempotency hash, stays byte-identical to the pre-#10 one, and an
+ *   equal save works before and after the migration.
+ * - Otherwise `p_split_type` plus `p_split_values`, a text[] parallel to
+ *   p_participant_ids (same length, same order):
+ *     exact       the expense currency's minor units, "0" allowed;
+ *                 they must sum to p_amount_minor (EXACT_SUM_MISMATCH)
+ *     percentage  PERCENT_PATTERN ("33.33", "0" allowed); exactly 10000
+ *                 basis points, no tolerance (PERCENT_NOT_100)
+ *     shares      whole numbers 0..1000
+ *   with at least one non-zero weight (ZERO_TOTAL_WEIGHT). A zero-weight
+ *   member is still a participant (a $0.00 share).
+ * - The server reduces them to weights exactly as splitWeights does, and
+ *   money.allocate splits both the amount and the group amount with them.
+ */
+import type { AllocationPart } from '@/lib/money/types'
+import { percentToBasisPoints, PERCENT_PATTERN } from '@/lib/money/weights'
+import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
+import type { RpcError } from './outcome'
+
+export const SPLIT_TYPES = ['equal', 'exact', 'percentage', 'shares'] as const
+export type SplitType = (typeof SPLIT_TYPES)[number]
+export const isSplitType = (v: unknown): v is SplitType =>
+  (SPLIT_TYPES as readonly unknown[]).includes(v)
+
+export const SHARES_MAX = 1000n
+/** Minor units: 1..15 digits, no leading zero, or "0". */
+const EXACT_PATTERN = /^(0|[1-9][0-9]{0,14})$/
+const SHARES_PATTERN = /^(0|[1-9][0-9]{0,3})$/
+
+/** The extra save_expense (and #11 update_expense) arguments. */
+export interface SplitArgs {
+  p_split_type?: Exclude<SplitType, 'equal'>
+  p_split_values?: string[]
+}
+
+/** One participant's input, in p_participant_ids order. */
+export interface SplitRow {
+  id: string
+  order: number
+  /** What goes on the wire: minor units, a percentage or a share count. */
+  value: string
+}
+
+export function splitArgs(
+  type: SplitType,
+  rows: readonly SplitRow[],
+): SplitArgs {
+  if (type === 'equal') return {}
+  return { p_split_type: type, p_split_values: rows.map((r) => r.value) }
+}
+
+/** The refusals the split adds (22023, before the replay lookup). */
+export const SPLIT_ERRORS = [
+  'SPLIT_TYPE_INVALID',
+  'SPLIT_VALUES_INVALID', // detail: the member id, or "length"
+  'EXACT_SUM_MISMATCH', // detail: the values' sum, minor units
+  'PERCENT_NOT_100', // detail: the total in basis points
+  'ZERO_TOTAL_WEIGHT',
+] as const
+export type SplitErrorCode = (typeof SPLIT_ERRORS)[number]
+
+export class SplitError extends Error {
+  constructor(
+    readonly code: SplitErrorCode,
+    readonly detail?: string,
+  ) {
+    super(code)
+    this.name = 'SplitError'
+  }
+}
+
+/**
+ * The server's reduction to allocate weights, in its order: per-value
+ * grammar (SPLIT_VALUES_INVALID, first bad member), then the type's total
+ * (EXACT_SUM_MISMATCH / PERCENT_NOT_100), then ZERO_TOTAL_WEIGHT.
+ */
+export function splitWeights(
+  type: SplitType,
+  amountMinor: bigint,
+  rows: readonly SplitRow[],
+): AllocationPart[] {
+  const part = (r: SplitRow, weight: bigint) => ({
+    id: r.id,
+    order: r.order,
+    weight,
+  })
+  let parts: AllocationPart[]
+  switch (type) {
+    case 'equal':
+      return rows.map((r) => part(r, 1n))
+    case 'exact':
+      parts = rows.map((r) => {
+        if (!EXACT_PATTERN.test(r.value))
+          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
+        return part(r, BigInt(r.value))
+      })
+      {
+        const sum = parts.reduce((s, p) => s + p.weight, 0n)
+        if (sum !== amountMinor)
+          throw new SplitError('EXACT_SUM_MISMATCH', String(sum))
+      }
+      break
+    case 'percentage':
+      parts = rows.map((r) => {
+        if (!PERCENT_PATTERN.test(r.value))
+          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
+        return part(r, percentToBasisPoints(r.value))
+      })
+      {
+        const total = parts.reduce((s, p) => s + p.weight, 0n)
+        if (total !== 10000n)
+          throw new SplitError('PERCENT_NOT_100', String(total))
+      }
+      break
+    case 'shares':
+      parts = rows.map((r) => {
+        if (!SHARES_PATTERN.test(r.value) || BigInt(r.value) > SHARES_MAX)
+          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
+        return part(r, BigInt(r.value))
+      })
+      break
+  }
+  if (parts.every((p) => p.weight === 0n))
+    throw new SplitError('ZERO_TOTAL_WEIGHT')
+  return parts
+}
+
+/** A split refusal from the RPC, or null when it is some other error. */
+export function splitRefusal(
+  error: RpcError | null | undefined,
+): { field: 'split'; code: SplitErrorCode; detail: string | undefined } | null {
+  const code = error?.message
+  if (!(SPLIT_ERRORS as readonly unknown[]).includes(code)) return null
+  return {
+    field: 'split',
+    code: code as SplitErrorCode,
+    detail: error?.details ?? undefined,
+  }
+}
+
+const NUMERIC = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/
+
+/**
+ * The form's text for a stored splits[].input_value: exact (stored in major
+ * units) at the currency's decimals, percentages at ≤2 dp with trailing
+ * zeros trimmed, shares as a whole number. '' for equal (no input), null
+ * when the stored value can't be what the form produced.
+ */
+export function splitInputFromSnapshot(
+  type: SplitType,
+  inputValue: string | null,
+  currency: CurrencyCode,
+): string | null {
+  if (type === 'equal') return ''
+  const m = inputValue === null ? null : NUMERIC.exec(inputValue)
+  if (!m) return null
+  const [, whole, fraction = ''] = m
+  const trimmed = fraction.replace(/0+$/, '')
+  if (type === 'shares') return trimmed ? null : whole
+  if (type === 'percentage') {
+    if (trimmed.length > 2) return null
+    return trimmed ? `${whole}.${trimmed}` : whole
+  }
+  const decimals = minorUnits(currency)
+  if (trimmed.length > decimals) return null
+  return decimals === 0 ? whole : `${whole}.${trimmed.padEnd(decimals, '0')}`
+}

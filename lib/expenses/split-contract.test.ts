@@ -1,0 +1,140 @@
+import fc from 'fast-check'
+import { describe, expect, it } from 'vitest'
+import { allocate } from '@/lib/money/allocate'
+import {
+  SHARES_MAX,
+  isSplitType,
+  splitArgs,
+  splitInputFromSnapshot,
+  splitRefusal,
+  splitWeights,
+  type SplitRow,
+} from './split-contract'
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const rows = (values: string[]): SplitRow[] =>
+  values.map((value, i) => ({ id: id(i + 1), order: i, value }))
+const code = (f: () => unknown) => {
+  try {
+    f()
+  } catch (e) {
+    return (e as { code?: string }).code
+  }
+  return 'none'
+}
+
+describe('splitArgs', () => {
+  it('sends nothing extra for an equal split, so the request (and its hash) is unchanged', () => {
+    expect(splitArgs('equal', rows(['', '']))).toEqual({})
+  })
+
+  it('sends the type and values parallel to the participants, in their order', () => {
+    expect(splitArgs('shares', rows(['2', '0', '1']))).toEqual({
+      p_split_type: 'shares',
+      p_split_values: ['2', '0', '1'],
+    })
+  })
+})
+
+describe('splitWeights: the server checks, in the server order', () => {
+  it('exact: minor units, $0 allowed, must sum to the amount', () => {
+    expect(
+      splitWeights('exact', 5000n, rows(['0', '2500', '2500'])).map(
+        (p) => p.weight,
+      ),
+    ).toEqual([0n, 2500n, 2500n])
+    expect(
+      code(() => splitWeights('exact', 5000n, rows(['2500', '2400']))),
+    ).toBe('EXACT_SUM_MISMATCH')
+    for (const bad of ['', '-1', '01', '1.5', '1e3', ' 1', '1000000000000000'])
+      expect(
+        code(() => splitWeights('exact', 5000n, rows([bad, '5000']))),
+      ).toBe('SPLIT_VALUES_INVALID')
+  })
+
+  it('percentage: 2 dp, exactly 10000 bp, 0% allowed', () => {
+    expect(
+      splitWeights('percentage', 100n, rows(['33.33', '66.67', '0'])).map(
+        (p) => p.weight,
+      ),
+    ).toEqual([3333n, 6667n, 0n])
+    expect(
+      code(() => splitWeights('percentage', 100n, rows(['50', '45']))),
+    ).toBe('PERCENT_NOT_100')
+    expect(
+      code(() => splitWeights('percentage', 100n, rows(['50', '49.999']))),
+    ).toBe('SPLIT_VALUES_INVALID')
+  })
+
+  it('shares: whole numbers 0..1000, at least one non-zero', () => {
+    expect(SHARES_MAX).toBe(1000n)
+    expect(
+      splitWeights('shares', 100n, rows(['2', '0', '1000'])).map(
+        (p) => p.weight,
+      ),
+    ).toEqual([2n, 0n, 1000n])
+    expect(code(() => splitWeights('shares', 100n, rows(['1001', '1'])))).toBe(
+      'SPLIT_VALUES_INVALID',
+    )
+    expect(code(() => splitWeights('shares', 100n, rows(['1.5', '1'])))).toBe(
+      'SPLIT_VALUES_INVALID',
+    )
+    expect(code(() => splitWeights('shares', 100n, rows(['0', '0'])))).toBe(
+      'ZERO_TOTAL_WEIGHT',
+    )
+  })
+
+  it('exact amounts come back unchanged from allocate, whatever the payer', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.bigInt({ min: 0n, max: 10n ** 12n }), {
+          minLength: 1,
+          maxLength: 20,
+        }),
+        fc.nat(19),
+        (amounts, payer) => {
+          fc.pre(amounts.some((a) => a > 0n))
+          const total = amounts.reduce((s, a) => s + a, 0n)
+          const parts = splitWeights('exact', total, rows(amounts.map(String)))
+          const out = allocate(total, parts, id((payer % amounts.length) + 1))
+          amounts.forEach((a, i) => expect(out.get(id(i + 1))).toBe(a))
+        },
+      ),
+    )
+  })
+})
+
+describe('splitRefusal', () => {
+  it('maps each new error code to a field and a message', () => {
+    expect(
+      splitRefusal({ message: 'PERCENT_NOT_100', details: '9500' }),
+    ).toEqual({ field: 'split', code: 'PERCENT_NOT_100', detail: '9500' })
+    expect(
+      splitRefusal({ message: 'SPLIT_VALUES_INVALID', details: id(2) }),
+    ).toEqual({ field: 'split', code: 'SPLIT_VALUES_INVALID', detail: id(2) })
+    expect(splitRefusal({ message: 'NOT_A_MEMBER' })).toBeNull()
+  })
+})
+
+describe('splitInputFromSnapshot: rebuilds what was typed', () => {
+  it('exact (stored in major units) → the form string; percent and shares as typed', () => {
+    expect(splitInputFromSnapshot('exact', '12.50', 'USD')).toBe('12.50')
+    expect(splitInputFromSnapshot('exact', '12.5', 'USD')).toBe('12.50')
+    expect(splitInputFromSnapshot('exact', '0.0', 'USD')).toBe('0.00')
+    expect(splitInputFromSnapshot('exact', '35000', 'JPY')).toBe('35000')
+    expect(splitInputFromSnapshot('percentage', '30', 'USD')).toBe('30')
+    expect(splitInputFromSnapshot('percentage', '33.330', 'USD')).toBe('33.33')
+    expect(splitInputFromSnapshot('shares', '2', 'USD')).toBe('2')
+    expect(splitInputFromSnapshot('equal', null, 'USD')).toBe('')
+    expect(splitInputFromSnapshot('shares', null, 'USD')).toBeNull()
+    expect(splitInputFromSnapshot('shares', 'x', 'USD')).toBeNull()
+  })
+
+  it('knows its split types', () => {
+    expect(['equal', 'exact', 'percentage', 'shares'].every(isSplitType)).toBe(
+      true,
+    )
+    expect(isSplitType('percent')).toBe(false)
+  })
+})
