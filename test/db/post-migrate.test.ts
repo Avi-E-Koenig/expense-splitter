@@ -20,7 +20,9 @@ describe('post-migrate checks', () => {
       command: string
       rows: { result?: string }[]
     }[]
-    const select = results.find((r) => r.command === 'SELECT')
+    // The last SELECT is the OK line (the smoke's set_config calls are
+    // SELECTs too).
+    const select = results.filter((r) => r.command === 'SELECT').at(-1)
     expect(select?.rows).toEqual([{ result: 'post-migrate checks: OK' }])
   })
 
@@ -66,6 +68,169 @@ describe('post-migrate checks', () => {
        returns numeric language sql immutable security invoker
        set search_path = '' as $$ select round(num / den) $$`,
       /half-even/,
+    ],
+    // #7: ledger tables, RLS, view, seed.
+    [
+      'RLS off',
+      'alter table public.expenses disable row level security',
+      /RLS off: expenses/,
+    ],
+    [
+      'a write grant',
+      'grant insert on public.settlements to authenticated',
+      /authenticated has INSERT on settlements/,
+    ],
+    [
+      'a column-level write grant',
+      'grant update (description) on public.expenses to authenticated',
+      /column-level UPDATE on expenses/,
+    ],
+    [
+      'a read grant to anon',
+      'grant select on public.groups to anon',
+      /anon can read groups/,
+    ],
+    [
+      'members.email readable',
+      'grant select (email) on public.members to authenticated',
+      /column grants/,
+    ],
+    [
+      'a policy loosened to USING (true)',
+      `drop policy expenses_select on public.expenses;
+       create policy expenses_select on public.expenses
+         for select to authenticated using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'an extra write policy',
+      `create policy x on public.groups for insert to authenticated
+       with check (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'a policy for anon',
+      'alter policy categories_select on public.categories to anon',
+      /unexpected policies/,
+    ],
+    [
+      'a missing policy',
+      'drop policy settlements_select on public.settlements',
+      /unexpected policies/,
+    ],
+    [
+      'a policy on guest_seeds',
+      `create policy x on public.guest_seeds for select to authenticated
+       using (user_id = auth.uid())`,
+      /unexpected policies/,
+    ],
+    [
+      'a security definer view',
+      'alter view public.group_balances set (security_invoker = false)',
+      /security_invoker/,
+    ],
+    [
+      'a split-sum check run immediately',
+      `drop trigger expense_splits_sum on public.expense_splits;
+       create constraint trigger expense_splits_sum
+         after insert or update or delete on public.expense_splits
+         for each row execute function public.check_expense_split_sums()`,
+      /triggers differ/,
+    ],
+    [
+      'a missing identity trigger',
+      'drop trigger expense_splits_identity on public.expense_splits',
+      /triggers differ/,
+    ],
+    [
+      'an identity trigger guarding fewer columns',
+      `drop trigger categories_identity on public.categories;
+       create trigger categories_identity before update on public.categories
+         for each row execute function public.forbid_identity_change('id')`,
+      /triggers differ/,
+    ],
+    [
+      'a disabled trigger',
+      'alter table public.categories disable trigger categories_reassign',
+      /triggers not enabled/,
+    ],
+    [
+      'seed_guest for anon',
+      'grant execute on function public.seed_guest() to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a trigger function callable by authenticated',
+      'grant execute on function public.forbid_identity_change() to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'seed_guest without a pinned search_path',
+      'alter function public.seed_guest() reset search_path',
+      /search_path not pinned/,
+    ],
+    [
+      'seed schema reachable',
+      'grant usage on schema seed to authenticated',
+      /can reach the seed schema/,
+    ],
+    [
+      'sample data readable',
+      'grant select on seed.sample_data to service_role',
+      /service_role can reach the seed schema/,
+    ],
+    [
+      'sample data owned by another role',
+      `create role post_migrate_test_owner;
+       grant post_migrate_test_owner to current_user;
+       grant create on schema seed to post_migrate_test_owner;
+       alter table seed.sample_data owner to post_migrate_test_owner`,
+      /sample_data not owned/,
+    ],
+    [
+      'is_group_member answering true for anyone',
+      `create or replace function public.is_group_member(target_group uuid)
+       returns boolean language sql stable security definer
+       set search_path = '' as $$ select true $$`,
+      /a stranger is a member/,
+    ],
+    [
+      'a membership check that ignores the user',
+      `create or replace function public.is_group_member(target_group uuid)
+       returns boolean language sql stable security definer
+       set search_path = '' as $$
+         select exists (select 1 from public.groups g where g.id = target_group
+                        and target_group <> current_setting('post_migrate.group')::uuid)
+       $$;
+       -- Two groups, so one is readable besides the one the smoke asks
+       -- about (a fresh CI database has none).
+       insert into auth.users (id, is_anonymous)
+         values ('00000000-0000-4000-8000-00000000beef', true);
+       select set_config('request.jwt.claims',
+         '{"sub": "00000000-0000-4000-8000-00000000beef", "is_anonymous": true}',
+         true);
+       select public.seed_guest()`,
+      /a stranger can read/,
+    ],
+    [
+      'a group that does not net to zero',
+      // Self-contained (a fresh CI database has no ledger rows yet): seed
+      // a throwaway guest inside the rolled-back transaction, then skew
+      // one expense's converted amount (a settlement can't unbalance a
+      // group: it moves the same amount both ways). The split-sum trigger
+      // would catch it at commit, which this transaction never reaches.
+      `insert into auth.users (id, is_anonymous)
+         values ('00000000-0000-4000-8000-00000000c0de', true);
+       select set_config('request.jwt.claims',
+         '{"sub": "00000000-0000-4000-8000-00000000c0de", "is_anonymous": true}',
+         true);
+       select public.seed_guest();
+       update public.expenses set group_amount_minor = group_amount_minor + 1
+        where id = (select e.id from public.expenses e
+                      join public.groups g on g.id = e.group_id
+                     where g.owner_id = '00000000-0000-4000-8000-00000000c0de'
+                     limit 1)`,
+      /not netting to zero/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()

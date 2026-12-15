@@ -18,6 +18,7 @@ import {
   LOCAL_HOSTS,
   MAX_PORT,
   MIN_PORT,
+  assertLocalHttpOrigin,
   isLocalStackPort,
 } from '../local-stack'
 
@@ -51,4 +52,12 @@ export function assertLocalDbUrl(raw: string | undefined): string {
     )
   }
   return raw
+}
+
+/**
+ * The local stack's HTTP API (GoTrue + PostgREST), which the RLS tests
+ * call as real users: the shared local-origin rule (test/local-stack.ts).
+ */
+export function assertLocalApiUrl(raw: string | undefined): string {
+  return assertLocalHttpOrigin(raw, 'API_URL')
 }
