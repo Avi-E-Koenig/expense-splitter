@@ -28,10 +28,18 @@ export function safeNext(raw: string | null | undefined, fallback = '/') {
   }
   if (!URL.canParse(raw, BASE)) return fallback
   const url = new URL(raw, BASE)
-  if (url.origin !== BASE || url.pathname.startsWith('/auth/')) {
+  const out = url.pathname + url.search + url.hash
+  // Check the normalized result too: dot segments can turn a safe-looking
+  // input into "//host" ("/a/..//evil.example", also as %2e%2e).
+  if (
+    url.origin !== BASE ||
+    out.startsWith('//') ||
+    UNSAFE.test(out) ||
+    url.pathname.startsWith('/auth/')
+  ) {
     return fallback
   }
-  return url.pathname + url.search + url.hash
+  return out
 }
 
 /** True for a prefix itself and anything below it, not "/groupsx". */

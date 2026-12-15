@@ -30,6 +30,16 @@ describe('safeNext', () => {
     ['/auth/callback?code=x'],
     ['/auth/confirm'],
     ['/' + 'a'.repeat(2048)],
+    // Dot segments that normalize to "//host" (GPT review on #47).
+    ['/a/..//evil.example'],
+    ['/a/%2e%2e//evil.example'],
+    ['/a/%2E%2E//evil.example'],
+    ['/%2e%2e//evil.example'],
+    ['/.//evil.example'],
+    ['/a/./..//evil.example'],
+    ['/a/b/../..//evil.example'],
+    ['/a/..%2f/evil.example'.replace('%2f', '/')],
+    ['/x/..//auth/callback'],
   ])('falls back for %j', (raw) => {
     expect(safeNext(raw)).toBe('/')
   })
@@ -40,13 +50,39 @@ describe('safeNext', () => {
 
   it('always returns a same-origin path, whatever the input', () => {
     fc.assert(
-      fc.property(fc.string({ unit: 'binary' }), (raw) => {
-        const out = safeNext(raw)
-        const base = 'https://split.example'
-        expect(out.startsWith('/')).toBe(true)
-        expect(out.startsWith('//')).toBe(false)
-        expect(new URL(out, base).origin).toBe(base)
-      }),
+      fc.property(
+        fc.oneof(
+          fc.string({ unit: 'binary' }),
+          // Paths built from segments that tend to normalize badly.
+          fc
+            .array(
+              fc.constantFrom(
+                '',
+                '.',
+                '..',
+                '%2e',
+                '%2e%2e',
+                '%2E.',
+                '%2f',
+                '%5c',
+                'evil.example',
+                'a',
+                '\\',
+                '@',
+                ':',
+              ),
+              { maxLength: 8 },
+            )
+            .map((parts) => '/' + parts.join('/')),
+        ),
+        (raw) => {
+          const out = safeNext(raw)
+          const base = 'https://split.example'
+          expect(out.startsWith('/')).toBe(true)
+          expect(out.startsWith('//')).toBe(false)
+          expect(new URL(out, base).origin).toBe(base)
+        },
+      ),
     )
   })
 })
