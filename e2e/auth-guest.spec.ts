@@ -138,8 +138,9 @@ test('"Start a fresh demo" leaves the old guest behind', async ({
   const newGroup = await submit(page, 'Start a fresh demo')
   // The old session was revoked, not just replaced in this browser.
   const { client } = cookieJarClient(oldCookies)
+  // Auth's answer for a refresh token whose session was logged out.
   const { error } = await client.auth.refreshSession()
-  expect(error).not.toBeNull()
+  expect(error?.code).toBe('refresh_token_not_found')
   const fresh = await identityOf(context)
   expect(fresh).toMatchObject({ anonymous: true })
   expect(fresh!.id).not.toBe(old!.id)
