@@ -22,31 +22,36 @@ const HIDE_DELAY_MS = 150
 
 export function useDataPoints(count: number) {
   const [active, setActive] = useState(0)
-  const [shown, setShown] = useState<number | null>(null)
+  // Hover and focus are tracked apart: hovering another mark shows its
+  // tooltip over the focused one, and leaving it brings the focused one
+  // back, unless Escape dismissed it.
+  const [hovered, setHovered] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
+  const [dismissed, setDismissed] = useState(false)
   const refs = useRef<(HTMLElement | SVGElement | null)[]>([])
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const shown = hovered ?? (dismissed ? null : focused)
 
   const cancelHide = () => clearTimeout(hideTimer.current)
   // A short grace period lets the pointer cross the gap onto the tooltip.
   const hideSoon = (index: number) => {
     cancelHide()
     hideTimer.current = setTimeout(
-      () =>
-        setShown((s) =>
-          s === index && document.activeElement !== refs.current[index]
-            ? null
-            : s,
-        ),
+      () => setHovered((h) => (h === index ? null : h)),
       HIDE_DELAY_MS,
     )
   }
 
-  // Escape dismisses a hover tooltip too, when no mark has focus.
+  // Escape dismisses whatever tooltip shows, wherever focus is; the
+  // focused mark's stays hidden until focus moves.
   useEffect(() => {
     if (shown === null) return
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setShown(null)
+      if (event.key !== 'Escape') return
+      cancelHide()
+      setHovered(null)
+      setDismissed(true)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -74,16 +79,16 @@ export function useDataPoints(count: number) {
     onFocus: () => {
       setActive(index)
       setFocused(index)
-      setShown(index)
+      setDismissed(false)
     },
     onBlur: () => {
       setFocused((f) => (f === index ? null : f))
-      setShown((s) => (s === index ? null : s))
+      setDismissed(false)
     },
     // pointerenter fires for mouse, pen and a touch tap alike.
     onPointerEnter: () => {
       cancelHide()
-      setShown(index)
+      setHovered(index)
     },
     onPointerLeave: () => hideSoon(index),
     onKeyDown: (event: KeyboardEvent) => {
@@ -105,7 +110,7 @@ export function useDataPoints(count: number) {
   const tooltipProps = {
     onPointerEnter: cancelHide,
     onPointerLeave: () => {
-      if (shown !== null) hideSoon(shown)
+      if (hovered !== null) hideSoon(hovered)
     },
   }
 

@@ -131,6 +131,37 @@ describe('SpendingChart', () => {
     await waitFor(() => expect(tooltip()).toBeNull())
   })
 
+  it('restores the focused tooltip after hovering another mark', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <SpendingChart series={series} currency="USD" />,
+    )
+    const tooltip = () =>
+      container.querySelector('[aria-hidden="true"].absolute')
+    const points = within(
+      screen.getByRole('group', { name: 'Spending per day' }),
+    ).getAllByRole('img')
+    await user.tab()
+    expect(points[0]).toHaveFocus()
+    expect(tooltip()).toHaveTextContent('Mar 1, 2024')
+
+    await user.hover(points[2])
+    expect(tooltip()).toHaveTextContent('Mar 3, 2024')
+    await user.unhover(points[2])
+    await waitFor(() => expect(tooltip()).toHaveTextContent('Mar 1, 2024'))
+    expect(points[0]).toHaveFocus()
+
+    // Once dismissed, it stays hidden after another hover, until focus moves.
+    await user.keyboard('{Escape}')
+    expect(tooltip()).toBeNull()
+    await user.hover(points[2])
+    expect(tooltip()).toHaveTextContent('Mar 3, 2024')
+    await user.unhover(points[2])
+    await waitFor(() => expect(tooltip()).toBeNull())
+    await user.keyboard('{ArrowRight}')
+    expect(tooltip()).toHaveTextContent('Mar 2, 2024')
+  })
+
   it('shows the same data as a table on request', async () => {
     const user = userEvent.setup()
     render(<SpendingChart series={series} currency="USD" />)
