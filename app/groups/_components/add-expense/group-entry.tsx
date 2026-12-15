@@ -1,8 +1,9 @@
 'use client'
 
+import { useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { EntryContext } from '@/lib/expenses/types'
-import { ExpenseEntryProvider } from './entry-provider'
+import { ADD_PARAM, ADD_VALUE, ExpenseEntryProvider } from './entry-provider'
 
 /** YYYY-MM-DD in the browser's own time zone. */
 export function localToday(now = new Date()): string {
@@ -18,6 +19,10 @@ export function localToday(now = new Date()): string {
  * client render matches it (no hydration mismatch), then this switches to
  * the browser's date after mount. The database's upper bound is tomorrow
  * in UTC, which no zone's today exceeds.
+ *
+ * Checked again whenever the form opens and whenever the tab comes back
+ * into view: a page left open overnight must not default to yesterday,
+ * or refuse today as "in the future".
  */
 export function GroupExpenseEntry({
   ctx,
@@ -31,9 +36,18 @@ export function GroupExpenseEntry({
   children: ReactNode
 }) {
   const [today, setToday] = useState(ctx.today)
+  const isOpen = useSearchParams().get(ADD_PARAM) === ADD_VALUE
   useEffect(() => {
+    // On mount and on every open. Same string: React skips the render.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the browser's date, unknown during the server render
     setToday(localToday())
+  }, [isOpen])
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') setToday(localToday())
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
   }, [])
   const withToday = useMemo(() => ({ ...ctx, today }), [ctx, today])
   return (

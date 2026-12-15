@@ -4,7 +4,7 @@ import type { EntryContext, SaveOutcome } from '@/lib/expenses/types'
 import { ExpenseEntryProvider } from './entry-provider'
 import { PendingExpenses, SaveNotice } from './entry-status'
 import { AddExpenseButton, ExpenseSheet } from './expense-sheet'
-import { localToday } from './group-entry'
+import { GroupExpenseEntry, localToday } from './group-entry'
 
 const nav = vi.hoisted(() => ({
   search: 'add=expense',
@@ -300,6 +300,53 @@ describe('add expense', () => {
     await user.type(date(), '2026-12-01')
     rerender(<Page context={{ ...ctx, today: '2026-12-17' }} />)
     expect(date()).toHaveValue('2026-12-01')
+  })
+
+  it('a restored save keeps its own date when today moves', async () => {
+    action.mockResolvedValueOnce({ status: 'unknown' })
+    const user = userEvent.setup()
+    const first = render(<Page />)
+    await fill(user, '42', 'Taxi')
+    await user.click(save())
+    await screen.findByText(/couldn't confirm the save/)
+    first.unmount()
+
+    // Restored: its date is the stored payload's, even though it equals
+    // the (server's) today, and it must not follow a new today.
+    const { rerender } = render(<Page />)
+    expect(await screen.findByDisplayValue('Taxi')).toBeInTheDocument()
+    rerender(<Page context={{ ...ctx, today: '2026-12-16' }} />)
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-15')
+
+    // After it saves, the fresh draft's default date follows today again.
+    action.mockResolvedValueOnce(saved())
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText(/Saved Taxi/, { selector: 'p:not(.sr-only)' })
+    rerender(<Page context={{ ...ctx, today: '2026-12-17' }} />)
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-17')
+  })
+
+  it('the date is checked again on open and when the tab returns', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 11, 15, 23, 59))
+      render(
+        <GroupExpenseEntry ctx={ctx} knownExpenseIds={[]} ledgerRevision="0">
+          <ExpenseSheet />
+        </GroupExpenseEntry>,
+      )
+      const date = () => screen.getByLabelText('Date')
+      expect(date()).toHaveValue('2026-12-15')
+      // Midnight passes with the page in the background.
+      vi.setSystemTime(new Date(2026, 11, 16, 0, 1))
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(date()).toHaveValue('2026-12-16')
+      expect(date()).toHaveAttribute('max', '2026-12-16')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('localToday is the local calendar date', () => {

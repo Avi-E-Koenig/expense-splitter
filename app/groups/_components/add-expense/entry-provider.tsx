@@ -173,6 +173,9 @@ function EntryState({
   // the group's fix-ups (a removed member, a deleted category): those
   // change the draft but not what the user asked to retry.
   const edited = useRef(false)
+  // Whether the draft's date is still the default (today). Only then does
+  // it follow a change of "today"; a restored or picked date never moves.
+  const dateDefaulted = useRef(true)
   // False once this page's state is gone (another group, sign-out): a save
   // that answers late still settles its own storage record (settle closes
   // over its own ctx), but must not navigate or move focus.
@@ -193,6 +196,7 @@ function EntryState({
        from storage, which the server render can't see */
     if (stored) {
       setDraft(draftFromRequest(stored.args, ctx))
+      dateDefaulted.current = false
       setUnconfirmed(stored.args)
       edited.current = false
       setPending([
@@ -277,14 +281,11 @@ function EntryState({
   }, [ctx])
 
   // "Today" moved (the browser's date replaced the server's, or midnight
-  // passed): an untouched default date follows it.
-  const lastToday = useRef(ctx.today)
+  // passed): a date still at its default follows it.
   useEffect(() => {
-    const before = lastToday.current
-    if (before === ctx.today) return
-    lastToday.current = ctx.today
+    if (!dateDefaulted.current) return
     setDraft((d) =>
-      d.occurredOn === before ? { ...d, occurredOn: ctx.today } : d,
+      d.occurredOn === ctx.today ? d : { ...d, occurredOn: ctx.today },
     )
   }, [ctx.today])
 
@@ -324,6 +325,7 @@ function EntryState({
       // the draft and would drop the edit.
       if (inFlight.current) return
       edited.current = true
+      if (field === 'occurredOn') dateDefaulted.current = false
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
@@ -427,6 +429,7 @@ function EntryState({
           : text,
       )
       setDraft({ ...defaultDraft(ctx, args.p_category_id) })
+      dateDefaulted.current = true
       setErrors({})
       setFormMessage(null)
       setStale(false)
