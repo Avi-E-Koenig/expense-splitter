@@ -35,6 +35,9 @@ const PUBLIC_CREDENTIAL_NAME = /API_KEY|TOKEN/
 const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
 const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
 
+const TURNSTILE_TEST_KEY = /^[123]x0+[A-F]{2}$/
+// A live site key: "0x4" then base64url-ish characters.
+const TURNSTILE_LIVE_KEY = /^0x4[\w-]{10,}$/
 const HOSTED_SUPABASE_HOST = /^([a-z0-9]{20})\.supabase\.co$/
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 
@@ -147,6 +150,25 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
   }
 }
 
+/**
+ * The same pair for the browser client. The browser bundle carries only
+ * NEXT_PUBLIC_* values (not VERCEL_ENV), so this checks their shape; the
+ * build guard and supabasePublicConfig on the server already pinned which
+ * project this deployment may use.
+ */
+export function browserSupabaseConfig(env: Env): { url: string; key: string } {
+  if (!supabaseRefOf(env)) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL missing or invalid')
+  }
+  const key = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? ''
+  if (!PUBLISHABLE_KEY.test(key)) {
+    throw new Error(
+      'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key',
+    )
+  }
+  return { url: env.NEXT_PUBLIC_SUPABASE_URL!, key }
+}
+
 // Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
   const vercelEnv = vercelEnvOf(env)
@@ -193,6 +215,22 @@ export function deployEnvProblems(env: Env): string[] {
   if (vercelEnv === 'unknown') return ['Unknown Vercel environment', ...leak]
   if (vercelEnv !== 'production' && vercelEnv !== 'preview') return leak
   const problems = publicConfigProblems(env)
+  // Production needs a live site key. A preview may go without (staging
+  // Auth has CAPTCHA off), but a key it has must be live too. Cloudflare's
+  // test keys ([123]x000…AA/BB/FF) always pass or fail: hosted Auth, with
+  // the live secret, rejects every token they produce.
+  const siteKey = env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''
+  if (!siteKey) {
+    if (vercelEnv === 'production') {
+      problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY missing')
+    }
+  } else if (TURNSTILE_TEST_KEY.test(siteKey)) {
+    problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key')
+  } else if (!TURNSTILE_LIVE_KEY.test(siteKey)) {
+    problems.push(
+      'NEXT_PUBLIC_TURNSTILE_SITE_KEY is not a live site key (0x4…)',
+    )
+  }
   if (vercelEnv === 'preview') {
     const names = credentialNames(env)
     if (names.length) {

@@ -20,6 +20,8 @@ Rules:
 | `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
 | `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
 
+Test-only (never in an app deployment): `E2E_SUPABASE=1` and `MAILPIT_URL` let the auth e2e specs run against a local stack ([auth.md](auth.md#tests)).
+
 ## Supabase dashboard (hosted project, set by Avi)
 
 Supabase reads these itself: they are never app variables.
@@ -31,7 +33,7 @@ Supabase reads these itself: they are never app variables.
 | Turnstile secret key (`TURNSTILE_SECRET_KEY`)                                                                | Auth → Bot protection     | CAPTCHA on sign-up and anonymous sign-in            | #4     |
 | Site URL + redirect allow-list                                                                               | Auth → URL configuration  | OAuth and email link redirects                      | #4     |
 
-Locally, `supabase/config.jsonc` holds the equivalent settings and Mailpit catches every email (no SMTP credentials).
+Locally, `supabase/config.jsonc` holds the equivalent settings (CAPTCHA with Cloudflare's public always-pass test secret, never a real one) and Mailpit catches every email (no SMTP credentials). See [auth.md](auth.md).
 
 ## Staging Supabase project (set by Avi)
 

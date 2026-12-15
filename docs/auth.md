@@ -1,0 +1,58 @@
+# Auth plumbing (#17)
+
+How app code talks to Supabase Auth. Production settings are in [m0-checklist.md](m0-checklist.md); the local stack mirrors them (`supabase/config.jsonc`: CAPTCHA, email confirmation, anonymous sign-in and manual linking on).
+
+## Clients
+
+All use the publishable key, so RLS applies: **RLS is the security boundary**, not the app code. The session lives in cookies (`sb-<ref>-auth-token`), shared by browser and server. Create server clients per request.
+
+| Where             | Import (`@/lib/supabase/...`)              | Cookie writes                                                                 |
+| ----------------- | ------------------------------------------ | ----------------------------------------------------------------------------- |
+| Client Components | `createClient()` from `browser`            | Browser cookies                                                               |
+| Server Components | `createReadOnlyClient()` from `server`     | Dropped (the proxy refreshes before render)                                   |
+| Server Actions    | `createActionClient()` from `server`       | Via next/headers; a failure throws                                            |
+| Route Handlers    | `createRouteClient(request)` from `server` | Queued: return `apply(response)` to copy cookies and no-store headers onto it |
+
+Who is signed in:
+
+- Navigation and display: `(await supabase.auth.getClaims()).data?.claims` (`sub` is the user id). It verifies the JWT locally. Never `getSession()` on the server: it trusts the cookie.
+- Anything that deletes data, converts a guest or relies on a verified identity: `supabase.auth.getUser()` (asks Auth, so a deleted or banned user fails) or a database check under RLS.
+
+Calling a database function: `const { data, error } = await supabase.rpc('function_name', { arg: value })`.
+
+## CAPTCHA (Turnstile)
+
+`<Turnstile onToken={setToken} action="guest" ref={turnstileRef} />` from `@/components/turnstile`. Pass the token to Auth. Disable the submit button while the request runs, and reset in `finally`, success or not (a token is single-use):
+
+```ts
+try {
+  await supabase.auth.signInAnonymously({ options: { captchaToken: token } })
+} finally {
+  turnstileRef.current?.reset()
+}
+```
+
+The widget reports `null` when its token expires, errors or unmounts, and shows its own load error.
+
+Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in CI the site key is Cloudflare's always-pass test key (`.env.example`) and the stack's secret is the matching test secret; any API test can send the token `XXXX.DUMMY.TOKEN.XXXX`.
+
+## Proxy and redirects
+
+- `proxy.ts` (Next 16's name for middleware) refreshes the session on every page request, `/auth/confirm` included (its page reads the session with the read-only client). Only `/auth/callback` is skipped: it writes its own cookies. Visitors without a session cookie skip the Supabase call.
+- Protected routes: add the prefix to `PROTECTED_PREFIXES` in `lib/auth/redirect.ts`. Signed-out visitors go to `/sign-in?next=<path>`.
+- After sign-in, redirect with `safeNext(next)`: only a same-origin path passes, anything else becomes `/`.
+
+## Email links: `/auth/callback` and `/auth/confirm`
+
+`/auth/callback` is the only redirect URL on the production allow-list. It accepts:
+
+- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
+- `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in. The button sends who was signed in at render; if that changed by the press, nothing is verified and the page asks again.
+- A failed code exchange clears only the spent PKCE verifier cookie, never an existing session.
+- Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
+
+A verified link goes to `next` (made safe), and a password reset always to `/update-password`. A caller's `type` counts only when `verifyOtp` checks it with the token. Production redirects use the canonical origin `https://split.avi-koenig.dev`, not the request's Host.
+
+## Tests
+
+`e2e/auth-*.spec.ts` need a local stack: `E2E_SUPABASE=1`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `MAILPIT_URL` (from `npx supabase status -o env`). Without `E2E_SUPABASE=1` they skip; CI runs them in the "Local Supabase stack" job.
