@@ -33,14 +33,18 @@ export function ExpenseForm() {
   const formRef = useRef<HTMLFormElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)
 
-  // Focus a field when asked (after Details has rendered open).
+  // Focus a field when asked, once per request: toggling Details later
+  // must not pull focus back to an old error. Details opens in the same
+  // update as the request, so the field is visible by now.
+  const handled = useRef(0)
   useEffect(() => {
-    if (!e.focusRequest) return
-    const el = formRef.current?.querySelector<HTMLElement>(
-      `[data-field="${e.focusRequest.field}"]`,
-    )
-    el?.focus()
-  }, [e.focusRequest, e.detailsOpen])
+    const request = e.focusRequest
+    if (!request || request.seq === handled.current) return
+    handled.current = request.seq
+    formRef.current
+      ?.querySelector<HTMLElement>(`[data-field="${request.field}"]`)
+      ?.focus()
+  }, [e.focusRequest])
 
   const active = ctx.members.filter((m) => m.active)
   const name = (id: string) => ctx.members.find((m) => m.id === id)?.name ?? ''
@@ -281,7 +285,7 @@ export function ExpenseForm() {
         </div>
       </details>
 
-      <FormStatus />
+      <FormStatus onKeepEditing={() => submitRef.current?.focus()} />
 
       {/* aria-disabled, not disabled: a disabled button drops focus to
           the body mid-save. A second press is ignored by submit(). */}
@@ -306,39 +310,10 @@ function FieldError({ id, text }: { id: string; text?: string }) {
 }
 
 /** Whole-form messages: unconfirmed save, stale group, confirm-new. */
-function FormStatus() {
+function FormStatus({ onKeepEditing }: { onKeepEditing: () => void }) {
   const e = useEntry()
-  if (e.confirmingNew) {
-    return (
-      <div
-        role="group"
-        aria-label="Unconfirmed save"
-        className="rounded-md border border-warning p-3 text-sm"
-      >
-        <p>
-          Your earlier save may have gone through. Saving these changes as a new
-          expense could add it twice. Check the list first.
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="min-h-11 rounded-md border border-border px-4 font-semibold"
-            onClick={e.confirmNew}
-          >
-            Save as a new expense
-          </button>
-          <button
-            type="button"
-            className="min-h-11 rounded-md px-4 font-semibold"
-            onClick={e.cancelNew}
-          >
-            Keep editing
-          </button>
-        </div>
-      </div>
-    )
-  }
-  if (!e.formMessage && !e.stale) return null
+  if (e.confirmingNew) return <ConfirmNew onKeepEditing={onKeepEditing} />
+  if (!e.formMessage && !e.stale && !(e.unconfirmed && !e.saving)) return null
   return (
     <div className="flex flex-col gap-2 text-sm">
       {e.formMessage && <p className="text-error">{e.formMessage}</p>}
@@ -360,6 +335,52 @@ function FormStatus() {
           Discard the unconfirmed save
         </button>
       )}
+    </div>
+  )
+}
+
+/**
+ * The save-as-new prompt. It appears in place of a save, so focus moves to
+ * it (the provider also announces it); Keep editing hands focus back to
+ * Save.
+ */
+function ConfirmNew({ onKeepEditing }: { onKeepEditing: () => void }) {
+  const e = useEntry()
+  const ref = useRef<HTMLDivElement>(null)
+  const textId = useId()
+  useEffect(() => ref.current?.focus(), [])
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      role="group"
+      aria-label="Unconfirmed save"
+      aria-describedby={textId}
+      className="rounded-md border border-warning p-3 text-sm"
+    >
+      <p id={textId}>
+        Your earlier save may have gone through. Saving these changes as a new
+        expense could add it twice. Check the list first.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="min-h-11 rounded-md border border-border px-4 font-semibold"
+          onClick={e.confirmNew}
+        >
+          Save as a new expense
+        </button>
+        <button
+          type="button"
+          className="min-h-11 rounded-md px-4 font-semibold"
+          onClick={() => {
+            e.cancelNew()
+            onKeepEditing()
+          }}
+        >
+          Keep editing
+        </button>
+      </div>
     </div>
   )
 }

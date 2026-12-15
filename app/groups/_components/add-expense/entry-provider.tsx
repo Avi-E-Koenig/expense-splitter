@@ -427,6 +427,9 @@ function EntryState({ ctx, knownExpenseIds, children }: ProviderProps) {
     const plan = planSend(build, unconfirmed, newId)
     if (plan.kind === 'confirm-new') {
       setConfirmingNew(true)
+      setAnnouncement(
+        'Not saved yet. Your earlier save may have gone through: confirm before saving as a new expense.',
+      )
       return
     }
     void send(plan)

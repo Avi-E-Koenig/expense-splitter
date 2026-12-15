@@ -175,6 +175,14 @@ describe('add expense', () => {
       screen.getByText('Pick at least one person to split with.'),
     ).toBeInTheDocument()
     expect(action).not.toHaveBeenCalled()
+    // The request is spent: closing and reopening Details doesn't steal
+    // focus back to that field.
+    await user.click(description())
+    details.open = false
+    await waitFor(() => expect(details.open).toBe(false))
+    details.open = true
+    await waitFor(() => expect(details.open).toBe(true))
+    expect(description()).toHaveFocus()
   })
 
   it('saves once, closes, announces and reconciles the pending row by id', async () => {
@@ -314,6 +322,16 @@ describe('add expense', () => {
       await user.click(save())
       expect(screen.getByText(/could add it twice/)).toBeInTheDocument()
       expect(action).toHaveBeenCalledTimes(1)
+      // Focus moves to the prompt, and it is announced.
+      expect(
+        screen.getByRole('group', { name: 'Unconfirmed save' }),
+      ).toHaveFocus()
+      expect(
+        document.querySelector('[aria-live="polite"].sr-only'),
+      ).toHaveTextContent(/confirm before saving as a new expense/)
+      await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+      expect(save()).toHaveFocus()
+      await user.click(save())
 
       action.mockResolvedValueOnce(saved(id(51)))
       await user.click(
