@@ -69,3 +69,30 @@ it('makes no absolute tracking claim', () => {
   expect(container).not.toHaveTextContent(/no tracking/i)
   expect(container).not.toHaveTextContent(/only receives what it needs/i)
 })
+
+const section = (name: RegExp) =>
+  screen.getByRole('heading', { level: 2, name }).closest('section')!
+
+// #21 live check: the guest and storage claims must match the code on main.
+it('says guest access lasts as long as the sign-in cookie', () => {
+  render(<Privacy />)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/sign-in cookie/i)
+  expect(guest).toHaveTextContent(/start a new demo/i)
+  expect(guest).not.toHaveTextContent(/browser session ends/i)
+})
+
+it('does not promise that guest changes are saved while the demo is view-only', () => {
+  render(<Privacy />)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/view-only/i)
+  expect(guest).not.toHaveTextContent(/your changes are saved/i)
+})
+
+it('describes the demo marker as choosing the button the demo page offers', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/demo marker/i)
+  expect(storage).toHaveTextContent(/continue/i)
+  expect(storage).not.toHaveTextContent(/keeps your guest progress/i)
+})

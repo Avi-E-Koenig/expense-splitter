@@ -105,12 +105,12 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#7, #25): retention and the session marker. */}
+      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker). */}
       <Section id="guest" title="Guest mode">
         <p>
           <strong>Try as guest</strong> creates a guest account. No email
-          address is required. It comes with sample groups, and your changes are
-          saved to our database.
+          address is required. It comes with sample groups, stored in our
+          database. The demo is view-only for now: editing is coming.
         </p>
         <ul>
           <li>
@@ -120,8 +120,10 @@ export default function Privacy() {
             </strong>
           </li>
           <li>
-            You may lose access to it when your browser session ends: a new
-            session starts a fresh demo.
+            Your guest access lasts as long as this browser keeps its sign-in
+            cookie. If you clear your cookies, or choose{' '}
+            <strong>Start a new demo</strong>, you lose access to the earlier
+            demo.
           </li>
           <li>
             Please don&apos;t enter sensitive or real financial information in
@@ -134,20 +136,24 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#7): Supabase auth cookie names and lifetime. */}
+      {/* Checked against #7: @supabase/ssr's sb-<ref>-auth-token cookies
+          (path /, SameSite Lax, Secure on https, 400 days). */}
       <Section id="storage" title="Browser storage and cookies">
         <ul>
           <li>
             <strong>Sign-in cookies</strong> keep you signed in, as a guest or
-            with an account.
+            with an account, for up to 400 days unless you sign out or clear
+            them.
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is
             kept in local storage.
           </li>
           <li>
-            <strong>A demo marker</strong> in session storage keeps your guest
-            progress across a refresh and starts a fresh demo in a new session.
+            <strong>A demo marker</strong> in session storage tells the demo
+            page whether you started the demo in this browser session, so it
+            knows whether to offer <strong>Continue</strong> or a new demo
+            first.
           </li>
         </ul>
         <p>We set no advertising or analytics cookies.</p>
