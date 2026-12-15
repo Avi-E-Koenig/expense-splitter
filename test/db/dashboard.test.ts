@@ -1,5 +1,7 @@
 // #25: the dashboard's reads, as a seeded guest, through the app's own
-// loader (lib/dashboard/read.ts) and a real PostgREST. Every amount must
+// loader (lib/dashboard/read.ts) and a real PostgREST. Since #8 that
+// loader reads through get_group_snapshot / get_group_list, so these run
+// against the RPCs; the select lists are still checked on their own. Every amount must
 // arrive as text, every row must arrive (no max_rows cap), and what the
 // dashboard shows must reconcile with SQL over the base tables.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -214,6 +216,33 @@ describe('dashboard reads', () => {
     }
   })
 
+  it("carries the ledger revision and only this group's categories", async () => {
+    const dashboard = (await readDashboard(clientFor(guest), japan, guest.id))!
+    const { rows: g } = await pool.query<{ r: string }>(
+      'select ledger_revision::text as r from public.groups where id = $1',
+      [japan],
+    )
+    expect(dashboard.ledgerRevision).toBe(g[0]!.r)
+
+    // A custom category in another of the guest's groups stays out.
+    const other = groups.get('grp_apt_4b')!
+    await pool.query(
+      `insert into public.categories (group_id, name, icon)
+       values ($1, 'Only there', 'tag'), ($2, 'Only here', 'tag')`,
+      [other, japan],
+    )
+    const names = (await readDashboard(
+      clientFor(guest),
+      japan,
+      guest.id,
+    ))!.categories.map((c) => c.name)
+    expect(names).toContain('Other')
+    expect(names).toContain('Only here')
+    expect(names).not.toContain('Only there')
+    // Predefined first, the group's own after.
+    expect(names.at(-1)).toBe('Only here')
+  })
+
   it("shows another user none of it: the group is null, not someone's data", async () => {
     const stranger = await anonymousUser()
     expect(
@@ -274,7 +303,7 @@ describe('more rows than PostgREST returns at once (max_rows 1,000)', () => {
 })
 
 describe('a user in many groups', () => {
-  it('gets a net for each of 255 groups (balances read in id chunks)', async () => {
+  it('gets a net for each of 255 groups (one get_group_list read)', async () => {
     const guest = await anonymousUser()
     await seeded(guest)
     // 250 more empty groups with the guest as the only member.

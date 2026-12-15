@@ -16,6 +16,11 @@ export interface DashboardGuests {
   owner: Guest
   /** A second guest: none of the owner's groups are theirs. */
   stranger: Guest
+  /**
+   * Guests the write specs (add expense, #8) may change: one per test, so
+   * nothing they save shows up in the read-only specs' groups.
+   */
+  writers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

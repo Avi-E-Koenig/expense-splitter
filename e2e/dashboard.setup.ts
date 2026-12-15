@@ -16,7 +16,7 @@ import {
  * so the dashboard specs create no users while other specs run. In
  * particular #7's guest spec counts anonymous users and needs no one else
  * signing up meanwhile. The dashboard is read-only, so its specs share
- * these guests.
+ * these guests; the write specs get guests of their own (writers).
  *
  * Also adds an extreme group for the layout checks: maximum-length names
  * and the largest amount, written directly (no write RPC yet). Its date
@@ -27,9 +27,12 @@ setup('seed the dashboard guests', async () => {
   const owner = await seededGuest()
   const stranger = await seededGuest()
   const extreme = await addExtremeGroup(owner.userId)
+  const writers = []
+  for (let i = 0; i < WRITERS; i++) writers.push(await seededGuest())
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
     stranger,
+    writers,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -40,6 +43,9 @@ setup('seed the dashboard guests', async () => {
   writeFileSync(temp, JSON.stringify(guests), { mode: 0o600, flag: 'wx' })
   renameSync(temp, DASHBOARD_GUESTS)
 })
+
+/** One per test in dashboard-add-expense.spec.ts. */
+const WRITERS = 7
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)

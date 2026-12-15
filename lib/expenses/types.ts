@@ -1,0 +1,108 @@
+/**
+ * The add-expense domain, shared by the form (client), the Server Action
+ * and the tests. Amounts are bigint in memory and decimal strings on any
+ * wire (the RPC, the action, localStorage), never JS numbers.
+ */
+import type { CurrencyCode } from '@/lib/money/currencies'
+
+/** A member as the form needs them. `active` = not removed. */
+export interface EntryMember {
+  id: string
+  name: string
+  order: number
+  active: boolean
+}
+
+export interface EntryCategory {
+  id: string
+  name: string
+}
+
+/** What the form is for: who is looking, at which group, on which day. */
+export interface EntryContext {
+  /** The signed-in user the page was rendered for. */
+  userId: string
+  groupId: string
+  /** The group's currency: the only one save_expense takes until #12. */
+  currency: CurrencyCode
+  members: EntryMember[]
+  categories: EntryCategory[]
+  /** The user's member id in this group. */
+  meId: string
+  /** Today in the user's zone, YYYY-MM-DD. */
+  today: string
+}
+
+/** The form's values, as typed. Everything a user can change. */
+export interface Draft {
+  amount: string
+  description: string
+  payerId: string
+  participantIds: string[]
+  occurredOn: string
+  categoryId: string
+  notes: string
+}
+
+/** save_expense's arguments (supabase/migrations/*_save_expense.sql). */
+export interface SaveExpenseArgs {
+  p_group_id: string
+  p_request_id: string
+  p_amount_minor: string
+  p_currency: string
+  p_payer_member_id: string
+  p_participant_ids: string[]
+  p_occurred_on: string
+  p_category_id: string
+  p_description: string
+  p_notes: string | null
+}
+
+/** save_expense's result, as the RPC returns it (strings for amounts). */
+export interface SavedExpense {
+  expense_id: string
+  replayed: boolean
+  ledger_revision: string
+  currency: string
+  amount_minor: string
+  group_amount_minor: string
+  shares: { member_id: string; share_minor: string; owed_minor: string }[]
+}
+
+export type DraftField =
+  | 'amount'
+  | 'description'
+  | 'payerId'
+  | 'participantIds'
+  | 'occurredOn'
+  | 'categoryId'
+  | 'notes'
+
+/** Fields that live in the collapsed "Details" section. */
+export const DETAIL_FIELDS: ReadonlySet<DraftField> = new Set([
+  'payerId',
+  'participantIds',
+  'occurredOn',
+  'categoryId',
+  'notes',
+])
+
+/**
+ * How a save ended, from the client's point of view.
+ * - saved: the server confirmed (first time or a replay).
+ * - rejected: the server refused it and wrote nothing. The next submit
+ *   (the corrected draft) takes a fresh request id.
+ * - unknown: no answer (network, abort, a 5xx). It may or may not have
+ *   been written: retry the SAME payload with the SAME id.
+ */
+export type SaveOutcome =
+  | { status: 'saved'; result: SavedExpense }
+  | {
+      status: 'rejected'
+      code: string
+      message: string
+      field?: DraftField
+      /** The group changed under the form (e.g. a member was removed). */
+      stale?: boolean
+    }
+  | { status: 'unknown' }
