@@ -10,7 +10,9 @@ import {
   type SettleMember,
   type SimplifyErrorCode,
 } from './settle-types'
+import { allocate } from './allocate'
 import { directDebts, simplify } from './simplify'
+import { equalWeights } from './weights'
 
 // ---------------------------------------------------------------- helpers
 
@@ -31,6 +33,7 @@ const B = uuid(2)
 const C = uuid(3)
 const D = uuid(4)
 const E = uuid(5)
+const X = uuid(6)
 
 const net = (id: string, value: bigint, order = 0): NetBalance => ({
   id,
@@ -329,22 +332,26 @@ describe('simplify: regressions (deterministic)', () => {
       debt(E, D, 1n),
     ])
   })
-
-  it('20 members run instantly (< 50 ms)', () => {
-    const nets = Array.from({ length: 20 }, (_, i) =>
-      net(uuid(i + 1), BigInt((i * 7919) % 10_007) - 5_000n, i),
-    )
-    let rest = 0n
-    for (const n of nets.slice(0, -1)) rest += n.net
-    nets[19] = { ...nets[19], net: -rest }
-    const start = performance.now()
-    const payments = simplify(nets)
-    expect(performance.now() - start).toBeLessThan(50)
-    expect(payments.length).toBeLessThanOrEqual(19)
-  })
 })
 
 describe('simplify: rejections', () => {
+  it.each([
+    ['a number', 1],
+    ['an object that stringifies to a UUID', { toString: () => A }],
+  ])('rejects an id that is %s (INVALID_ID)', (_, id) => {
+    expect(codeOf(() => simplify([net(id as unknown as string, 0n)]))).toBe(
+      'INVALID_ID',
+    )
+  })
+
+  it.each([
+    ['a number', 5],
+    ['a string', '5'],
+  ])('rejects a net that is %s (INVALID_AMOUNT)', (_, value) => {
+    const nets = [net(A, value as unknown as bigint), net(B, -5n)]
+    expect(codeOf(() => simplify(nets))).toBe('INVALID_AMOUNT')
+  })
+
   it('rejects a non-zero sum', () => {
     expect(codeOf(() => simplify([net(A, 10n), net(B, -9n)]))).toBe(
       'NETS_NOT_ZERO_SUM',
@@ -627,26 +634,107 @@ describe('directDebts: regressions (deterministic)', () => {
     ])
   })
 
-  it('20 members with a dense ledger run instantly (< 50 ms)', () => {
-    const many = Array.from({ length: 20 }, (_, i) => member(uuid(i + 1), i))
-    const edges: Debt[] = []
-    for (let i = 0; i < 20; i++) {
-      for (let j = 0; j < 20; j++) {
-        if (i !== j) {
-          edges.push(
-            debt(many[i].id, many[j].id, BigInt(((i * 31 + j * 17) % 97) + 1)),
-          )
-        }
-      }
+  it('DFS tie on equal order: id decides which cycle goes first', () => {
+    // As above, all at order 0. B's neighbours by id: D (…4) before
+    // X (…6), so the D cycle is cancelled and the X path survives.
+    const flat = [member(A), member(B), member(D), member(X)]
+    const edges = [
+      debt(A, B, 5n),
+      debt(B, X, 5n),
+      debt(X, A, 5n),
+      debt(B, D, 5n),
+      debt(D, A, 5n),
+    ]
+    expect(directDebts(flat, edges)).toEqual([debt(B, X, 5n), debt(X, A, 5n)])
+  })
+
+  it('direct can need fewer payments than greedy: 3 vs 4', () => {
+    // The same nets as simplify's not-minimal case (A +4, B −2, C −3,
+    // D +3, E −2), from a ledger that is already acyclic.
+    const five = [
+      member(A, 0),
+      member(B, 1),
+      member(C, 2),
+      member(D, 3),
+      member(E, 4),
+    ]
+    const edges = [debt(C, D, 3n), debt(B, A, 2n), debt(E, A, 2n)]
+    const direct = directDebts(five, edges)
+    expect(direct).toEqual([debt(B, A, 2n), debt(C, D, 3n), debt(E, A, 2n)])
+    const ledgerNets = netsOf(edges)
+    const nets = five.map((m) => ({ ...m, net: ledgerNets.get(m.id) ?? 0n }))
+    expect(simplify(nets)).toHaveLength(4)
+  })
+
+  it('a netted edge may exceed the aggregate bound (exact, unbounded)', () => {
+    const max = MAX_ABS_AGGREGATE_MINOR
+    expect(
+      directDebts([member(A), member(B)], [debt(A, B, max), debt(A, B, max)]),
+    ).toEqual([debt(A, B, 2n * max)])
+  })
+
+  it('large opposing edges cancel exactly', () => {
+    const max = MAX_ABS_AGGREGATE_MINOR
+    const two = [member(A), member(B)]
+    expect(directDebts(two, [debt(A, B, max), debt(B, A, max)])).toEqual([])
+    expect(directDebts(two, [debt(A, B, max), debt(B, A, max - 1n)])).toEqual([
+      debt(A, B, 1n),
+    ])
+  })
+
+  it('a realistic ledger: 20 members, 1,000 equal-split expenses', () => {
+    // Deterministic pseudo-random ledger through the real allocate path:
+    // each expense has a payer and a subset of members, so pairs repeat
+    // many times in both directions.
+    const group = Array.from({ length: 20 }, (_, i) => member(uuid(i + 1), i))
+    let seed = 42
+    const next = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return seed % n
     }
-    const start = performance.now()
-    const result = directDebts(many, edges)
-    expect(performance.now() - start).toBeLessThan(50)
-    expect(hasCycle(result)).toBe(false)
+    const edges: Debt[] = []
+    for (let e = 0; e < 1_000; e++) {
+      const payer = group[next(20)]
+      const split = group.filter(() => next(3) > 0)
+      if (split.length === 0) continue
+      const total = BigInt(next(50_000) + 1)
+      const shares = allocate(total, equalWeights(split), payer.id)
+      for (const [id, owed] of shares) edges.push(debt(id, payer.id, owed))
+    }
+    const direct = directDebts(group, edges)
+    const ledgerNets = netsOf(edges)
+    expect(nonZero(netsOf(direct))).toEqual(nonZero(ledgerNets))
+    expect(hasCycle(direct)).toBe(false)
+    const nets = group.map((m) => ({ ...m, net: ledgerNets.get(m.id) ?? 0n }))
+    const payments = simplify(nets)
+    expect(payments.length).toBeLessThanOrEqual(19)
+    expect(nonZero(netsOf(payments))).toEqual(nonZero(ledgerNets))
   })
 })
 
 describe('directDebts: rejections', () => {
+  it('rejects a member id that is not a string (INVALID_ID)', () => {
+    const members = [member({ toString: () => A } as unknown as string)]
+    expect(codeOf(() => directDebts(members, []))).toBe('INVALID_ID')
+  })
+
+  it('rejects an edge end that is not a member id string (UNKNOWN_MEMBER)', () => {
+    const edge = debt({ toString: () => A } as unknown as string, B, 1n)
+    expect(codeOf(() => directDebts([member(A), member(B)], [edge]))).toBe(
+      'UNKNOWN_MEMBER',
+    )
+  })
+
+  it.each([
+    ['a number', 3],
+    ['a string', '3'],
+  ])('rejects an edge amount that is %s (INVALID_AMOUNT)', (_, value) => {
+    const edge = debt(A, B, value as unknown as bigint)
+    expect(codeOf(() => directDebts([member(A), member(B)], [edge]))).toBe(
+      'INVALID_AMOUNT',
+    )
+  })
+
   it('rejects an edge naming an unknown member', () => {
     expect(codeOf(() => directDebts([member(A)], [debt(A, B, 1n)]))).toBe(
       'UNKNOWN_MEMBER',
@@ -683,5 +771,39 @@ describe('directDebts: rejections', () => {
       )
     expect(call).toThrow(MoneyInputError)
     expect(call).toThrow('AMOUNT_OUT_OF_RANGE')
+  })
+})
+
+// Timing only, with a loose bound so CI noise can't flake it; correctness
+// at this size is covered by the realistic-ledger case above.
+describe('performance: 20 members (loose bound)', () => {
+  const LOOSE_MS = 250
+
+  it('simplify', () => {
+    const nets = Array.from({ length: 20 }, (_, i) =>
+      net(uuid(i + 1), BigInt((i * 7919) % 10_007) - 5_000n, i),
+    )
+    let rest = 0n
+    for (const n of nets.slice(0, -1)) rest += n.net
+    nets[19] = { ...nets[19], net: -rest }
+    const start = performance.now()
+    simplify(nets)
+    expect(performance.now() - start).toBeLessThan(LOOSE_MS)
+  })
+
+  it('directDebts on a dense ledger (every ordered pair)', () => {
+    const many = Array.from({ length: 20 }, (_, i) => member(uuid(i + 1), i))
+    const edges: Debt[] = []
+    for (let i = 0; i < 20; i++) {
+      for (let j = 0; j < 20; j++) {
+        if (i !== j) {
+          const amount = BigInt(((i * 31 + j * 17) % 97) + 1)
+          edges.push(debt(many[i].id, many[j].id, amount))
+        }
+      }
+    }
+    const start = performance.now()
+    directDebts(many, edges)
+    expect(performance.now() - start).toBeLessThan(LOOSE_MS)
   })
 })
