@@ -235,7 +235,8 @@
 
     "rate_limit": {
       // Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-      "email_sent": 2,
+      // As in production (batch D). Without SMTP the local stack ignores it.
+      "email_sent": 30,
       // Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
       "sms_sent": 30,
       // Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -296,13 +297,22 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      // Same files as production (scripts/configure-prod-auth.sh D): links
+      // to /auth/callback?token_hash=…&type=…, which work on any device.
+      "template": {
+        "confirmation": {
+          "subject": "Confirm your email address",
+          "content_path": "./supabase/templates/confirmation.html"
+        },
+        "recovery": {
+          "subject": "Reset your password",
+          "content_path": "./supabase/templates/recovery.html"
+        },
+        "email_change": {
+          "subject": "Confirm your new email address",
+          "content_path": "./supabase/templates/email_change.html"
+        }
+      },
 
       // Uncomment to customize notification email template
       // "notification": {

@@ -2,10 +2,11 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import {
   DUMMY_CAPTCHA_TOKEN,
+  appEmailLink,
   cookieJarClient,
-  emailLink,
   needsStack,
   randomPassword,
+  supabaseVerifyUrl,
   uniqueEmail,
 } from './support/auth'
 
@@ -60,9 +61,11 @@ test.describe('/auth/callback with Supabase', () => {
       },
     })
     expect(error).toBeNull()
-    // Supabase's default template links to /auth/v1/verify?token=<hash>.
-    const link = await emailLink(email, '/auth/v1/verify')
-    return { link, cookies: cookies() }
+    // Our template (supabase/templates/confirmation.html) links to
+    // /auth/callback?token_hash=<hash>&type=signup.
+    const link = await appEmailLink(email, 'signup')
+    const tokenHash = new URL(link, baseURL).searchParams.get('token_hash')!
+    return { link, tokenHash, cookies: cookies() }
   }
 
   test('same browser: the PKCE code is exchanged server-side', async ({
@@ -70,7 +73,7 @@ test.describe('/auth/callback with Supabase', () => {
     context,
     baseURL,
   }) => {
-    const { link, cookies } = await signUp(baseURL!)
+    const { tokenHash, cookies } = await signUp(baseURL!)
     // The browser that signed up holds the code verifier cookies
     // (supabase-js keeps one per flow plus an index).
     expect(cookies.some((c) => c.name.endsWith('-code-verifier'))).toBe(true)
@@ -82,7 +85,9 @@ test.describe('/auth/callback with Supabase', () => {
         callbacks.push(r.url())
       }
     })
-    await page.goto(link.href)
+    // Our templates skip it, but Supabase's verify endpoint still turns a
+    // PKCE hash into a ?code= for the callback (as OAuth does).
+    await page.goto(supabaseVerifyUrl(tokenHash, `${baseURL}/auth/callback`))
     await expect(page).toHaveURL(`${baseURL}/`)
     expect(new URL(callbacks[0]).searchParams.has('code')).toBe(true)
     expect(sessionCookie(await context.cookies())).toBeTruthy()
@@ -97,9 +102,7 @@ test.describe('/auth/callback with Supabase', () => {
     context,
     baseURL,
   }) => {
-    const { link } = await signUp(baseURL!)
-    const tokenHash = link.searchParams.get('token')!
-    const callback = `/auth/callback?token_hash=${tokenHash}&type=signup&next=%2F`
+    const { link: callback } = await signUp(baseURL!)
 
     // Opening the link (a mail scanner, a forwarded link) signs no one in.
     await page.goto(callback)

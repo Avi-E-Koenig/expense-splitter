@@ -66,11 +66,17 @@ export function cookieJarClient(initial: Cookie[] = []) {
 }
 
 /**
- * The first link in the newest email to `to` whose href contains `part`.
- * The link must point at the local stack's Supabase or at `appOrigin`
- * (the server under test), or the test fails before navigating.
+ * The local stack's `auth.site_url` (supabase/config.jsonc): our email
+ * templates link to `{{ .SiteURL }}/auth/callback?token_hash=…`.
  */
-export async function emailLink(to: string, part: string, appOrigin?: string) {
+export const LOCAL_SITE_URL = 'http://127.0.0.1:3000'
+
+/**
+ * The first link in the newest email to `to` whose href contains `part`.
+ * The link must point at the local stack's Supabase or its site URL, or
+ * the test fails before navigating.
+ */
+export async function emailLink(to: string, part: string) {
   const mailpit = mailpitOrigin()
   let id: string | undefined
   await expect
@@ -94,7 +100,7 @@ export async function emailLink(to: string, part: string, appOrigin?: string) {
   const link = hrefs.find((h) => h.includes(part))
   expect(link, `a link containing ${part}`).toBeTruthy()
   const url = new URL(link!)
-  const allowed = [supabaseOrigin(), appOrigin].filter(Boolean)
+  const allowed = [supabaseOrigin(), LOCAL_SITE_URL]
   expect(allowed, 'email link origin').toContain(url.origin)
   return url
 }
@@ -188,4 +194,30 @@ export async function userOf(cookies: Cookie[]) {
   const { client } = cookieJarClient(cookies)
   const { data, error } = await client.auth.getUser()
   return error ? null : (data.user?.email ?? null)
+}
+
+/**
+ * Supabase's own verify endpoint for a token hash: what the default
+ * templates link to. With a PKCE hash it redirects with a ?code=.
+ */
+export function supabaseVerifyUrl(tokenHash: string, redirectTo: string) {
+  const url = new URL('/auth/v1/verify', supabaseOrigin())
+  url.search = new URLSearchParams({
+    token: tokenHash,
+    type: 'signup',
+    redirect_to: redirectTo,
+  }).toString()
+  return url.href
+}
+
+/**
+ * The app link (`/auth/callback?token_hash=…&type=…`) from the newest
+ * email to `to`, as a path: open it on the server under test, which runs
+ * on another port than the stack's site URL.
+ */
+export async function appEmailLink(to: string, type: string) {
+  const url = await emailLink(to, '/auth/callback?token_hash=')
+  expect(url.origin).toBe(LOCAL_SITE_URL)
+  expect(url.searchParams.get('type')).toBe(type)
+  return url.pathname + url.search
 }

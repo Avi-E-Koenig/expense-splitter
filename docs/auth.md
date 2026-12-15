@@ -44,6 +44,8 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 
 ## Email links: `/auth/callback` and `/auth/confirm`
 
+Our email templates (`supabase/templates/`, used by the local stack and set in production by `scripts/configure-prod-auth.sh D`) link straight to `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=<signup|recovery|email_change>`, so a link works on any device. They carry no `next`: a sign-up or email change lands on `/`, a reset on `/update-password`. Locally the site URL is `http://127.0.0.1:3000`; e2e opens the link's path on its own server (`appEmailLink`). Don't let Prettier format the templates: wrapping can split a `{{ action }}`.
+
 `/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
 - `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
