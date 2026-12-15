@@ -102,6 +102,10 @@ export function useDataPoints(count: number) {
       }
       if (!(event.key in keys)) return
       event.preventDefault()
+      // Keyboard navigation takes over from a resting pointer: the tooltip
+      // follows the newly focused mark, not the hovered one.
+      cancelHide()
+      setHovered(null)
       move(keys[event.key])
     },
   })
