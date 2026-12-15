@@ -4,6 +4,7 @@ import {
   cookieJarClient,
   emailLink,
   needsStack,
+  randomPassword,
   uniqueEmail,
 } from './support/auth'
 
@@ -51,7 +52,7 @@ test.describe('/auth/callback with Supabase', () => {
     // CAPTCHA is on locally too: this is the positive path at the API.
     const { error } = await client.auth.signUp({
       email,
-      password: `pw-${crypto.randomUUID()}`,
+      password: randomPassword(),
       options: {
         captchaToken: DUMMY_CAPTCHA_TOKEN,
         emailRedirectTo: `${baseURL}/auth/callback`,

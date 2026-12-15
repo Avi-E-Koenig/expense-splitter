@@ -18,6 +18,9 @@ export const DUMMY_CAPTCHA_TOKEN = 'XXXX.DUMMY.TOKEN.XXXX'
 export const uniqueEmail = (tag: string) =>
   `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`
 
+/** A fresh random password for a throwaway test user. */
+export const randomPassword = () => `pw-${crypto.randomUUID()}`
+
 type Cookie = { name: string; value: string }
 
 /**
