@@ -13,6 +13,8 @@
 -- below the last one, before the final OK line. Check existence, owner,
 -- attributes and privileges, plus one cheap behavioural smoke case.
 begin read only;
+-- A hung check fails instead of holding the release job.
+set local statement_timeout = '30s';
 
 -- #6: schema money (allocate, convert and helpers).
 -- Owner: the role that ran the migrations, i.e. the role running this
