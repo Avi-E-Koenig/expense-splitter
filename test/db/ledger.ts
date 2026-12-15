@@ -185,6 +185,9 @@ export async function ledgerState(groupId: string): Promise<LedgerState> {
  */
 export async function userTransaction(user: User) {
   const client = await pool.connect()
+  const pid = (
+    await client.query<{ pid: number }>('select pg_backend_pid() as pid')
+  ).rows[0]!.pid
   await client.query('begin')
   await client.query(`select set_config('request.jwt.claims', $1, true)`, [
     JSON.stringify({
@@ -195,6 +198,8 @@ export async function userTransaction(user: User) {
   ])
   await client.query('set local role authenticated')
   return {
+    /** This transaction's backend, for pg_locks. */
+    pid,
     save: async (args: SaveArgs) =>
       (
         await client.query<{ r: SaveResult }>(
@@ -239,6 +244,25 @@ export async function userTransaction(user: User) {
       }
     },
   }
+}
+
+/**
+ * Wait until backend `pid` is blocked on an advisory lock (an ungranted
+ * one in pg_locks: Postgres itself says it is waiting, not just slow).
+ * True as soon as it is; false if it isn't within `ms`.
+ */
+export async function waitsOnAdvisoryLock(pid: number, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    const { rows } = await pool.query(
+      `select 1 from pg_catalog.pg_locks
+        where pid = $1 and locktype = 'advisory' and not granted`,
+      [pid],
+    )
+    if (rows.length > 0) return true
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return false
 }
 
 /** Whether a promise is still pending after `ms`. */

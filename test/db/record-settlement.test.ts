@@ -15,7 +15,7 @@ import {
   recordSettlement,
   seededGroup,
   snapshot,
-  stillPending,
+  waitsOnAdvisoryLock,
   userTransaction,
   type Fixture,
   type SettleArgs,
@@ -544,22 +544,32 @@ describe('record_settlement', () => {
     /**
      * Two settlements, each valid alone but not together, made to overlap
      * deterministically: A writes and holds its transaction open, B starts
-     * and must wait on the group lock, A commits, B then sees A's write and
-     * is refused with `refusal`. Afterwards: exactly one settlement, one
-     * revision bump, one receipt, and none for B's request.
+     * and Postgres shows it waiting on the group's advisory lock
+     * (pg_locks), A commits, B then sees A's write and is refused with
+     * `refusal`. Afterwards: exactly one settlement, one revision bump, one
+     * receipt, and none for B's request. Both transactions end whatever
+     * fails.
      */
     async function race(a: SettleArgs, b: SettleArgs, refusal: string) {
+      expect(b.p_request_id).not.toBe(a.p_request_id)
       const before = await ledgerState(g.groupId)
       const ta = await userTransaction(dave)
-      const tb = await userTransaction(dave)
+      let aOpen = true
       try {
-        await ta.settle(a)
-        const second = tb.settle(b)
-        expect(await stillPending(second)).toBe(true)
-        await ta.done('commit')
-        await expect(second).rejects.toThrow(refusal)
+        const tb = await userTransaction(dave)
+        try {
+          await ta.settle(a)
+          const second = tb.settle(b)
+          second.catch(() => {}) // awaited below; never unhandled
+          expect(await waitsOnAdvisoryLock(tb.pid)).toBe(true)
+          aOpen = false
+          await ta.done('commit')
+          await expect(second).rejects.toThrow(refusal)
+        } finally {
+          await tb.done('rollback')
+        }
       } finally {
-        await tb.done('rollback')
+        if (aOpen) await ta.done('rollback')
       }
       expect(await ledgerState(g.groupId)).toEqual({
         ...before,
@@ -609,21 +619,16 @@ describe('record_settlement', () => {
       expect((await nets(g.groupId)).get(creditor)).toBe(0n)
     })
 
-    it('the second waits on the group lock, then sees the first and is refused', async () => {
+    it('one pair, twice in full: the second waits on the lock and is refused', async () => {
+      const n = await nets(g.groupId)
+      // Whichever side the cap came from is square after the first; the
+      // payer is checked first.
+      const refusal =
+        -n.get(p.from)! <= n.get(p.to)!
+          ? 'PAYER_NOT_OWING'
+          : 'RECIPIENT_NOT_OWED'
       const full = args(g, p, { p_amount_minor: String(p.cap) })
-      const a = await userTransaction(dave)
-      const b = await userTransaction(dave)
-      try {
-        await a.settle(full)
-        const second = b.settle({ ...full, p_request_id: randomUUID() })
-        expect(await stillPending(second)).toBe(true)
-        await a.done('commit')
-        await expect(second).rejects.toThrow(
-          /PAYER_NOT_OWING|RECIPIENT_NOT_OWED/,
-        )
-      } finally {
-        await b.done('rollback')
-      }
+      await race(full, { ...full, p_request_id: randomUUID() }, refusal)
     })
 
     it('eight half-cap settlements at once: never over the cap', async () => {
