@@ -7,7 +7,8 @@ const YOUR_VERB = { owed: 'are owed', owe: 'owe', settled: 'settled up' }
 
 /**
  * Every member's net. A removed member is listed only while they still
- * have a balance (they keep it after removal).
+ * have a balance (they keep it after removal). `balances` is checked
+ * (balancesByMember): one per member, so none is ever assumed to be 0.
  */
 export function MemberBalances({
   group,
@@ -16,12 +17,14 @@ export function MemberBalances({
 }: {
   group: Group
   members: Member[]
-  balances: Balance[]
+  balances: Map<string, Balance>
 }) {
-  const net = new Map(balances.map((b) => [b.memberId, b.net]))
-  const shown = members.filter(
-    (m) => !m.removed || (net.get(m.id) ?? 0n) !== 0n,
-  )
+  const net = (id: string) => {
+    const balance = balances.get(id)
+    if (!balance) throw new Error('No balance for a member')
+    return balance.net
+  }
+  const shown = members.filter((m) => !m.removed || net(m.id) !== 0n)
   return (
     <section
       aria-labelledby="member-balances"
@@ -35,7 +38,7 @@ export function MemberBalances({
       </h2>
       <ul className="divide-y divide-border-subtle">
         {shown.map((m) => {
-          const value = net.get(m.id) ?? 0n
+          const value = net(m.id)
           const { tone } = position(value, group.currency)
           return (
             <li

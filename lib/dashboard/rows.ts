@@ -228,23 +228,70 @@ function compare<T extends string | number>(a: T, b: T): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/** Expenses (with their splits) and settlements in one list, newest first. */
+/**
+ * Expenses (with their splits) and settlements in one list, newest first.
+ * Each expense's splits follow the members' order (sort_order, then id),
+ * not whatever order the database returned them in.
+ */
 export function buildActivity(
   expenses: readonly ExpenseItem[],
   settlements: readonly SettlementItem[],
   splits: readonly Split[],
+  members: readonly Member[],
 ): ActivityItem[] {
+  const order = new Map(members.map((m) => [m.id, m.sortOrder]))
   const byExpense = new Map<string, Split[]>()
   for (const split of splits) {
     const list = byExpense.get(split.expenseId) ?? []
     list.push(split)
     byExpense.set(split.expenseId, list)
   }
+  for (const list of byExpense.values()) {
+    list.sort(
+      (a, b) =>
+        compare(
+          order.get(a.memberId) ?? Number.MAX_SAFE_INTEGER,
+          order.get(b.memberId) ?? Number.MAX_SAFE_INTEGER,
+        ) || compare(a.memberId, b.memberId),
+    )
+  }
   const items: ActivityItem[] = [
     ...expenses.map((e) => ({ ...e, splits: byExpense.get(e.id) ?? [] })),
     ...settlements,
   ]
   return items.sort(newestFirst)
+}
+
+/** The group's balances don't add up: shown as such, never as zeros. */
+export class LedgerError extends Error {
+  constructor(detail: string) {
+    super(`Inconsistent ledger: ${detail}`)
+    this.name = 'LedgerError'
+  }
+}
+
+/**
+ * Each member's balance, checked: exactly one row per member, none for
+ * anyone else, and nets that sum to zero (the view's invariant). A gap is
+ * an error, not a zero balance: a missing row must never read as
+ * "settled up".
+ */
+export function balancesByMember(
+  members: readonly Member[],
+  balances: readonly Balance[],
+): Map<string, Balance> {
+  const ids = new Set(members.map((m) => m.id))
+  const byMember = new Map<string, Balance>()
+  let sum = 0n
+  for (const b of balances) {
+    if (!ids.has(b.memberId)) throw new LedgerError('balance for a non-member')
+    if (byMember.has(b.memberId)) throw new LedgerError('duplicate balance')
+    byMember.set(b.memberId, b)
+    sum += b.net
+  }
+  if (byMember.size !== ids.size) throw new LedgerError('missing balance')
+  if (sum !== 0n) throw new LedgerError('balances do not sum to zero')
+  return byMember
 }
 
 /**

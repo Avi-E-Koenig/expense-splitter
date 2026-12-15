@@ -1,23 +1,19 @@
-// #25: the dashboard's exact PostgREST selects, as a seeded guest. Every
-// amount must arrive as text (never a JSON number), parse to the values
-// the database holds, and stay inside the guest's own groups.
+// #25: the dashboard's reads, as a seeded guest, through the app's own
+// loader (lib/dashboard/read.ts) and a real PostgREST. Every amount must
+// arrive as text, every row must arrive (no max_rows cap), and what the
+// dashboard shows must reconcile with SQL over the base tables.
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import {
   BALANCE_SELECT,
   EXPENSE_SELECT,
-  GROUP_SELECT,
-  MEMBER_SELECT,
   SETTLEMENT_SELECT,
   SPLIT_SELECT,
 } from '@/lib/dashboard/selects'
 import {
-  buildActivity,
-  parseBalanceRow,
-  parseExpenseRow,
-  parseGroupRow,
-  parseSettlementRow,
-  parseSplitRow,
-  sortGroups,
-} from '@/lib/dashboard/rows'
+  readDashboard,
+  readGroupList,
+  type Dashboard,
+} from '@/lib/dashboard/read'
 import {
   anonymousUser,
   rows,
@@ -25,34 +21,111 @@ import {
   type SeededGroup,
   type User,
 } from './api'
+import { assertLocalApiUrl } from './local-url'
 import { pool } from './pool'
 
 const q = (select: string) => `select=${encodeURIComponent(select)}`
 
-describe('dashboard selects', () => {
+/** A supabase-js client acting as `user` (RLS applies), like the app's. */
+function clientFor(user: User): SupabaseClient {
+  return createClient(
+    assertLocalApiUrl(process.env.API_URL),
+    process.env.PUBLISHABLE_KEY!,
+    {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${user.token}` } },
+    },
+  )
+}
+
+async function seeded(user: User): Promise<Map<string, string>> {
+  const res = await seedGuest(user)
+  if (res.status !== 200) throw new Error(JSON.stringify(res))
+  return new Map(
+    (res.body as SeededGroup[]).map((g) => [g.sample_id, g.group_id]),
+  )
+}
+
+/** Per-member totals straight from the base tables (not the view). */
+async function sqlTotals(groupId: string) {
+  const { rows: members } = await pool.query<{
+    id: string
+    paid: string
+    owed: string
+    out: string
+    in: string
+  }>(
+    `select m.id::text,
+       coalesce((select sum(e.group_amount_minor) from public.expenses e
+                  where e.payer_member_id = m.id), 0)::text as paid,
+       coalesce((select sum(s.owed_minor) from public.expense_splits s
+                  where s.member_id = m.id), 0)::text as owed,
+       coalesce((select sum(t.group_amount_minor) from public.settlements t
+                  where t.from_member = m.id), 0)::text as out,
+       coalesce((select sum(t.group_amount_minor) from public.settlements t
+                  where t.to_member = m.id), 0)::text as in
+       from public.members m where m.group_id = $1`,
+    [groupId],
+  )
+  const { rows: spent } = await pool.query<{ total: string; n: number }>(
+    `select coalesce(sum(group_amount_minor), 0)::text as total,
+            count(*)::int as n
+       from public.expenses where group_id = $1`,
+    [groupId],
+  )
+  return { members, spent: BigInt(spent[0].total), expenses: spent[0].n }
+}
+
+/** The dashboard's figures reconcile with SQL, and every split sums. */
+async function expectReconciled(dashboard: Dashboard, groupId: string) {
+  const sql = await sqlTotals(groupId)
+  const expenses = dashboard.activity.filter((i) => i.kind === 'expense')
+  expect(expenses).toHaveLength(sql.expenses)
+  expect(expenses.reduce((sum, e) => sum + e.groupAmount, 0n)).toBe(sql.spent)
+
+  expect(dashboard.balances).not.toBeNull()
+  for (const m of sql.members) {
+    const b = dashboard.balances!.get(m.id)!
+    expect(b.paid).toBe(BigInt(m.paid))
+    expect(b.owed).toBe(BigInt(m.owed))
+    expect(b.settledOut).toBe(BigInt(m.out))
+    expect(b.settledIn).toBe(BigInt(m.in))
+    expect(b.net).toBe(
+      BigInt(m.paid) - BigInt(m.owed) + BigInt(m.out) - BigInt(m.in),
+    )
+  }
+
+  // Each expense's splits sum to it: shares in the original currency,
+  // owed amounts in the group's.
+  for (const e of expenses) {
+    expect(e.splits.length).toBeGreaterThan(0)
+    expect(e.splits.reduce((sum, s) => sum + s.share, 0n)).toBe(e.amount)
+    expect(e.splits.reduce((sum, s) => sum + s.owed, 0n)).toBe(e.groupAmount)
+  }
+}
+
+describe('dashboard reads', () => {
   let guest: User
+  let groups: Map<string, string>
   let japan: string
 
   beforeAll(async () => {
     guest = await anonymousUser()
-    const res = await seedGuest(guest)
-    if (res.status !== 200) throw new Error(JSON.stringify(res))
-    japan = (res.body as SeededGroup[]).find(
-      (g) => g.sample_id === 'grp_japan_2024',
-    )!.group_id
+    groups = await seeded(guest)
+    japan = groups.get('grp_japan_2024')!
   })
 
-  it('lists Trip to Japan first for a fresh guest', async () => {
-    const groups = (await rows(guest, `groups?${q(GROUP_SELECT)}`)).map(
-      parseGroupRow,
-    )
-    expect(sortGroups(groups).map((g) => g.name)).toEqual([
+  it('lists Trip to Japan first for a fresh guest, with a net in each', async () => {
+    const list = await readGroupList(clientFor(guest), guest.id)
+    expect(list.map((g) => g.name)).toEqual([
       'Trip to Japan',
       'Camping Weekend',
       "Sarah's Birthday Present",
       'Office Lunch Crew',
       'Apartment 4B',
     ])
+    expect(list[0].yourNet).toBe(21646n)
+    expect(list.every((g) => g.yourNet !== null)).toBe(true)
   })
 
   it('sends every amount as text', async () => {
@@ -92,48 +165,27 @@ describe('dashboard selects', () => {
     }
   })
 
-  it("parses to the view's values; the guest's Trip to Japan position matches FM's", async () => {
-    const balances = (
-      await rows(
-        guest,
-        `group_balances?${q(BALANCE_SELECT)}&group_id=eq.${japan}`,
-      )
-    ).map(parseBalanceRow)
-    const { rows: db } = await pool.query(
-      `select member_id::text, net_minor::text from public.group_balances
-        where group_id = $1`,
-      [japan],
-    )
-    expect(new Map(balances.map((b) => [b.memberId, b.net]))).toEqual(
-      new Map(db.map((r) => [r.member_id, BigInt(r.net_minor)])),
-    )
-    expect(balances.reduce((sum, b) => sum + b.net, 0n)).toBe(0n)
-
-    const members = await rows<{ id: string; user_id: string | null }>(
-      guest,
-      `members?${q(MEMBER_SELECT)}&group_id=eq.${japan}`,
-    )
-    const you = members.find((m) => m.user_id === guest.id)!
-    const mine = balances.find((b) => b.memberId === you.id)!
-    // preview.jpg: you paid $1,123.04, your share $756.58.
-    expect(mine.paid).toBe(112304n)
-    expect(mine.owed).toBe(75658n)
-    expect(mine.net).toBe(
-      mine.paid - mine.owed + mine.settledOut - mine.settledIn,
-    )
+  it("Trip to Japan: your position matches FM's figures", async () => {
+    const dashboard = (await readDashboard(clientFor(guest), japan, guest.id))!
+    const you = dashboard.members.find((m) => m.isYou)!
+    const mine = dashboard.balances!.get(you.id)!
+    // preview.jpg: you paid $1,123.04, your share $756.58; Jordan paid you
+    // $150.00, so you're owed $216.46 (the mockup shows .47).
+    expect(mine).toMatchObject({
+      paid: 112304n,
+      owed: 75658n,
+      settledOut: 0n,
+      settledIn: 15000n,
+      net: 21646n,
+    })
   })
 
-  it('builds the activity: 13 expenses with their splits, 2 settlements, newest first', async () => {
-    const [expenses, settlements, splits] = await Promise.all([
-      rows(guest, `expenses?${q(EXPENSE_SELECT)}&group_id=eq.${japan}`),
-      rows(guest, `settlements?${q(SETTLEMENT_SELECT)}&group_id=eq.${japan}`),
-      rows(guest, `expense_splits?${q(SPLIT_SELECT)}&group_id=eq.${japan}`),
-    ])
-    const activity = buildActivity(
-      expenses.map(parseExpenseRow),
-      settlements.map(parseSettlementRow),
-      splits.map(parseSplitRow),
-    )
+  it('Trip to Japan: activity newest first, splits in member order', async () => {
+    const { activity, members } = (await readDashboard(
+      clientFor(guest),
+      japan,
+      guest.id,
+    ))!
     expect(activity).toHaveLength(15)
     expect(activity[0]).toMatchObject({
       kind: 'expense',
@@ -146,23 +198,77 @@ describe('dashboard selects', () => {
       amount: 8500n,
       currency: 'JPY',
     })
-    // Osaka Castle: Taylor was excluded, so three splits.
     const castle = activity.find(
       (i) => i.kind === 'expense' && i.description === 'Osaka Castle entry',
     )
-    expect(castle?.kind === 'expense' && castle.splits).toHaveLength(3)
+    // Taylor was excluded: three splits, in the members' order.
+    expect(
+      castle?.kind === 'expense' && castle.splits.map((s) => s.memberId),
+    ).toEqual(members.filter((m) => m.name !== 'Taylor Kim').map((m) => m.id))
   })
 
-  it('shows another user none of it', async () => {
+  it('every seeded group reconciles with SQL, and every split sums', async () => {
+    for (const groupId of groups.values()) {
+      const dashboard = await readDashboard(clientFor(guest), groupId, guest.id)
+      await expectReconciled(dashboard!, groupId)
+    }
+  })
+
+  it("shows another user none of it: the group is null, not someone's data", async () => {
     const stranger = await anonymousUser()
-    const paths = [
-      `groups?${q(GROUP_SELECT)}&id=eq.${japan}`,
-      `members?${q(MEMBER_SELECT)}&group_id=eq.${japan}`,
-      `group_balances?${q(BALANCE_SELECT)}&group_id=eq.${japan}`,
-      `expenses?${q(EXPENSE_SELECT)}&group_id=eq.${japan}`,
-      `expense_splits?${q(SPLIT_SELECT)}&group_id=eq.${japan}`,
-      `settlements?${q(SETTLEMENT_SELECT)}&group_id=eq.${japan}`,
-    ]
-    for (const path of paths) expect(await rows(stranger, path)).toEqual([])
+    expect(
+      await readDashboard(clientFor(stranger), japan, stranger.id),
+    ).toBeNull()
+    expect(await readGroupList(clientFor(stranger), stranger.id)).toEqual([])
+  })
+})
+
+describe('more rows than PostgREST returns at once (max_rows 1,000)', () => {
+  it('reads all 1,251 splits of a 313-expense group and still reconciles', async () => {
+    const guest = await anonymousUser()
+    const groupId = (await seeded(guest)).get('grp_japan_2024')!
+    // 300 more equal expenses, $4.00 four ways, written directly (there's
+    // no write RPC yet): 1,200 splits on top of the sample's 51.
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        `with payer as (
+           select id from public.members
+            where group_id = $1 and user_id = $2),
+         e as (
+           insert into public.expenses
+             (group_id, payer_member_id, description, category_id,
+              occurred_on, amount_minor, currency, fx_rate, fx_quote_ccy,
+              fx_source, group_amount_minor, split_type)
+           select $1, (select id from payer), 'Bulk ' || g,
+                  (select id from public.categories
+                    where group_id is null and name = 'Other'),
+                  date '2024-04-01', 400, 'USD', 1, 'USD', 'seed', 400, 'equal'
+             from generate_series(1, 300) g
+           returning id)
+         insert into public.expense_splits
+           (expense_id, group_id, member_id, share_minor, owed_minor)
+         select e.id, $1, m.id, 100, 100
+           from e cross join public.members m where m.group_id = $1`,
+        [groupId, guest.id],
+      )
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+
+    const dashboard = (await readDashboard(
+      clientFor(guest),
+      groupId,
+      guest.id,
+    ))!
+    const expenses = dashboard.activity.filter((i) => i.kind === 'expense')
+    expect(expenses).toHaveLength(313)
+    expect(expenses.reduce((n, e) => n + e.splits.length, 0)).toBe(1251)
+    await expectReconciled(dashboard, groupId)
   })
 })

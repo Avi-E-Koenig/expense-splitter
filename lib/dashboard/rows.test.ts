@@ -1,5 +1,7 @@
 import {
+  balancesByMember,
   buildActivity,
+  LedgerError,
   parseBalanceRow,
   parseExpenseRow,
   parseGroupRow,
@@ -167,22 +169,78 @@ describe('buildActivity', () => {
       ],
       [s('s', '2024-03-24', '2024-03-24T21:00:00+00:00')],
       [],
+      [],
     )
     expect(items.map((i) => i.id)).toEqual(['b', 's', 'c', 'd', 'a'])
   })
 
-  it("attaches each expense's splits", () => {
+  it("attaches each expense's splits in member order (sort_order, then id)", () => {
+    const m = (id: string, sortOrder: number) => ({
+      id,
+      name: id,
+      color: '#000000',
+      sortOrder,
+      removed: false,
+      isYou: false,
+    })
+    const split = (expenseId: string, memberId: string) => ({
+      expenseId,
+      memberId,
+      share: 1n,
+      owed: 1n,
+    })
     const [item] = buildActivity(
       [e('a', '2024-03-24', '2024-03-24T08:30:00+00:00')],
       [],
       [
-        { expenseId: 'a', memberId: 'm1', share: 1n, owed: 1n },
-        { expenseId: 'other', memberId: 'm1', share: 2n, owed: 2n },
+        split('a', 'm-c'),
+        split('other', 'm-a'),
+        split('a', 'm-b2'),
+        split('a', 'm-a'),
+        split('a', 'm-b1'),
       ],
+      [m('m-a', 0), m('m-b2', 1), m('m-b1', 1), m('m-c', 2)],
     )
-    expect(item.kind === 'expense' && item.splits).toEqual([
-      { expenseId: 'a', memberId: 'm1', share: 1n, owed: 1n },
-    ])
+    expect(
+      item.kind === 'expense' && item.splits.map((x) => x.memberId),
+    ).toEqual(['m-a', 'm-b1', 'm-b2', 'm-c'])
+  })
+})
+
+describe('balancesByMember', () => {
+  const member = (id: string) => ({
+    id,
+    name: id,
+    color: '#000000',
+    sortOrder: 0,
+    removed: false,
+    isYou: false,
+  })
+  // A reconciled pair: paid - owed + settled out - settled in = net.
+  const bal = (memberId: string, net: bigint) => ({
+    memberId,
+    paid: net > 0n ? net : 0n,
+    owed: net < 0n ? -net : 0n,
+    settledOut: 0n,
+    settledIn: 0n,
+    net,
+  })
+  const members = [member('a'), member('b')]
+
+  it('maps one balance per member', () => {
+    const map = balancesByMember(members, [bal('a', 5n), bal('b', -5n)])
+    expect(map.get('a')?.net).toBe(5n)
+    expect(map.get('b')?.net).toBe(-5n)
+  })
+
+  it.each([
+    ['a missing balance', [bal('a', 0n)], 'missing balance'],
+    ['a duplicate', [bal('a', 0n), bal('a', 0n), bal('b', 0n)], 'duplicate'],
+    ['a stranger', [bal('a', 0n), bal('b', 0n), bal('x', 0n)], 'non-member'],
+    ['nets off zero', [bal('a', 5n), bal('b', -4n)], 'sum to zero'],
+  ])('rejects %s', (_, balances, message) => {
+    expect(() => balancesByMember(members, balances)).toThrow(LedgerError)
+    expect(() => balancesByMember(members, balances)).toThrow(message)
   })
 })
 

@@ -6,6 +6,7 @@ import { loadDashboard } from '@/lib/dashboard/queries'
 import { ActivityList } from '../_components/activity-list'
 import { BalanceCard } from '../_components/balance-card'
 import { GroupHeader } from '../_components/group-header'
+import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
 
 // A UUID, so a malformed id is a 404 without a database round trip.
@@ -19,7 +20,7 @@ export async function generateMetadata({
 }: PageProps<'/groups/[id]'>): Promise<Metadata> {
   // The title needs the session too: request time, never prerendered.
   await connection()
-  const { id } = await params
+  const id = (await params).id.toLowerCase()
   const dashboard = UUID.test(id) ? await loadDashboard(id) : null
   return {
     title: dashboard
@@ -46,7 +47,8 @@ async function Dashboard({
 }: Pick<PageProps<'/groups/[id]'>, 'params'>) {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
-  const { id } = await params
+  // A UUID in any case names the same group; ids compare in lower case.
+  const id = (await params).id.toLowerCase()
   if (!UUID.test(id)) notFound()
 
   // RLS returns the group only to an active member: anyone else gets a
@@ -55,7 +57,7 @@ async function Dashboard({
   if (!dashboard) notFound()
   const { group, members, balances, activity } = dashboard
   const you = members.find((m) => m.isYou)
-  const yourBalance = balances.find((b) => b.memberId === you?.id)
+  const yourBalance = you && balances?.get(you.id)
 
   // Source order is the reading order: your position first, then the
   // members, then activity. From lg up, activity moves to the wide left
@@ -63,10 +65,20 @@ async function Dashboard({
   return (
     <>
       <GroupHeader group={group} members={members} activity={activity} />
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="space-y-6 lg:col-start-2 lg:row-start-1">
-          <BalanceCard group={group} balance={yourBalance} />
-          <MemberBalances group={group} members={members} balances={balances} />
+          {balances && yourBalance ? (
+            <>
+              <BalanceCard group={group} balance={yourBalance} />
+              <MemberBalances
+                group={group}
+                members={members}
+                balances={balances}
+              />
+            </>
+          ) : (
+            <LedgerProblem />
+          )}
         </div>
         <div className="lg:col-start-1 lg:row-start-1">
           <ActivityList group={group} members={members} activity={activity} />

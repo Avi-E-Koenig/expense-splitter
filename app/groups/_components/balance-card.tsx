@@ -26,9 +26,8 @@ export function BalanceCard({
   balance,
 }: {
   group: Group
-  balance: Balance | undefined
+  balance: Balance
 }) {
-  if (!balance) return null
   const { tone } = position(balance.net, group.currency)
   return (
     <section
