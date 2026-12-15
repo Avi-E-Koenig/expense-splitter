@@ -56,4 +56,4 @@ The dashboard (#25's `lib/dashboard/queries.ts`) should load a group through it 
 
 ## Dates
 
-`occurred_on` has no lower bound, because a user can enter an old receipt. The upper bound is **tomorrow in UTC**. The server doesn't know the user's time zone, and the furthest-ahead zone (UTC+14) is at most one calendar day past UTC. An expense records money already spent, so a later date is treated as a typo. `infinity` is rejected.
+`occurred_on` starts at 0001-01-01. An old receipt is a real use, but a BC date isn't, and it would break the request hash: `to_char` drops the era, so a BC date and its AD twin would hash the same. The upper bound is **tomorrow in UTC**. The server doesn't know the user's time zone, and the furthest-ahead zone (UTC+14) is at most one calendar day past UTC. An expense records money already spent, so a later date is treated as a typo. `infinity` is rejected.

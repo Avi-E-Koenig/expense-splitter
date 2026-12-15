@@ -263,6 +263,7 @@ describe('save_expense', () => {
       ],
       ['infinity', { p_occurred_on: 'infinity' }, 'DATE_OUT_OF_RANGE'],
       ['-infinity', { p_occurred_on: '-infinity' }, 'DATE_OUT_OF_RANGE'],
+      ['a BC date', { p_occurred_on: '0001-12-31 BC' }, 'DATE_OUT_OF_RANGE'],
       ['no participants', { p_participant_ids: [] }, 'PARTICIPANTS_INVALID'],
     ])('rejects %s', async (_label, over, message) => {
       await leavesNothing(japan.groupId, async () => {
@@ -287,6 +288,40 @@ describe('save_expense', () => {
           }),
         )
         expectError(many, '22023', 'PARTICIPANTS_INVALID')
+      })
+    })
+
+    it('accepts 0001-01-01, the first AD day', async () => {
+      const res = await saveExpense(
+        alice,
+        await validArgs(japan, { p_occurred_on: '0001-01-01' }),
+      )
+      expect(res.status).toBe(200)
+    })
+
+    it("a BC date can't replay its AD twin's request (the hash drops the era)", async () => {
+      const args = await validArgs(japan, { p_occurred_on: '0044-03-15' })
+      expect((await saveExpense(alice, args)).status).toBe(200)
+      await leavesNothing(japan.groupId, async () => {
+        const res = await saveExpense(alice, {
+          ...args,
+          p_occurred_on: '0044-03-15 BC',
+        })
+        expectError(res, '22023', 'DATE_OUT_OF_RANGE')
+      })
+    })
+
+    it.each([
+      ['nested', (ids: string[]) => [ids]],
+      ['a 2x1 matrix', (ids: string[]) => [[ids[0]], [ids[1]]]],
+    ])('PARTICIPANTS_INVALID for a %s participant array', async (_l, shape) => {
+      await leavesNothing(japan.groupId, async () => {
+        const args = await validArgs(japan)
+        const res = await saveExpense(alice, {
+          ...args,
+          p_participant_ids: shape(args.p_participant_ids as string[]),
+        })
+        expectError(res, '22023', 'PARTICIPANTS_INVALID')
       })
     })
 

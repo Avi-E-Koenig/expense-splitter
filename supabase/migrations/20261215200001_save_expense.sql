@@ -57,7 +57,9 @@
 --   PARTICIPANTS_INVALID, PAYER_NOT_MEMBER, CATEGORY_NOT_IN_GROUP (22023),
 --   EXPENSE_LIMIT (P0001), IDEMPOTENCY_CONFLICT (23505, HTTP 409).
 --
--- Dates: no lower bound (an old receipt is a real use). The upper bound is
+-- Dates: from 0001-01-01 (an old receipt is a real use; BC dates are
+-- not, and they would break the hash: to_char's YYYY drops the era, so
+-- 0044-03-15 BC and 0044-03-15 would hash alike). The upper bound is
 -- tomorrow in UTC: the server doesn't know the user's zone, and the
 -- furthest-ahead zone (UTC+14) is at most one calendar day past UTC, so
 -- "today" anywhere is <= UTC today + 1. An expense records money already
@@ -106,8 +108,13 @@ begin
     raise exception 'NOT_AUTHENTICATED' using errcode = '42501';
   end if;
 
-  -- 1. Shape. NULLs first: SQL's three-valued logic would let a NULL slip
-  -- past the comparisons below.
+  -- 1. Shape. A nested participant array first: array_position (below)
+  -- raises a raw 0A000 on one. Then NULLs: SQL's three-valued logic would
+  -- let a NULL slip past the comparisons below.
+  if coalesce(array_ndims(p_participant_ids), 1) <> 1 then
+    raise exception 'PARTICIPANTS_INVALID' using errcode = '22023',
+      detail = 'not a flat list';
+  end if;
   if p_group_id is null or p_request_id is null or p_amount_minor is null
      or p_currency is null or p_payer_member_id is null
      or p_participant_ids is null or p_occurred_on is null
@@ -136,6 +143,7 @@ begin
   end if;
 
   if not isfinite(p_occurred_on)
+     or p_occurred_on < date '0001-01-01'
      or p_occurred_on > (now() at time zone 'UTC')::date + 1 then
     raise exception 'DATE_OUT_OF_RANGE' using errcode = '22023';
   end if;
