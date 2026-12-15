@@ -35,7 +35,10 @@ export function MemberBalances({
       aria-labelledby="member-balances"
       className="rounded-xl border border-border bg-surface"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border-subtle px-5 py-1.5">
+      {/* The button follows the heading on the left: below lg the
+          floating Add expense button sits bottom-right, over whatever
+          scrolls there (WCAG 2.5.8 target spacing). */}
+      <div className="flex flex-wrap items-center gap-x-3 border-b border-border-subtle px-5 py-1.5">
         <h2 id="member-balances" className="py-1.5 font-semibold">
           Member balances
         </h2>

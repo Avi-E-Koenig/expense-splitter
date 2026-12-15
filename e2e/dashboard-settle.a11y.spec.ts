@@ -39,6 +39,8 @@ for (const scheme of SCHEMES) {
         .first()
       await shortcut.click()
       await expect(page.getByLabel('Amount')).toBeFocused()
+      // The client navigation (?add=settlement) streams the title back in.
+      await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
       await expectNoAxeViolations(page, 'open')
 
       await page.getByLabel('Amount').fill('999999')
