@@ -89,9 +89,25 @@ describe('chart formatting', () => {
     }
     expect(periodLabel(bucket, 'day')).toBe('Mar 4, 2024')
     expect(periodLabel(bucket, 'week')).toBe('Mar 4\u2009–\u200910, 2024') // Intl's thin spaces
-    expect(periodLabel(bucket, 'month')).toBe('March 2024')
+    expect(
+      periodLabel(
+        { ...bucket, start: '2024-03-01', end: '2024-03-31' },
+        'month',
+      ),
+    ).toBe('March 2024')
     expect(periodTick(bucket, 'week')).toBe('Mar 4')
     expect(periodTick(bucket, 'month')).toBe('Mar')
+  })
+
+  it('names a month clipped by a range by its real days', () => {
+    const label = (start: string, end: string) =>
+      periodLabel({ start, end, total: 0n, count: 0 }, 'month')
+    expect(label('2024-03-20', '2024-03-31')).toBe(
+      'Mar 20\u2009–\u200931, 2024',
+    )
+    expect(label('2024-02-01', '2024-02-10')).toBe('Feb 1\u2009–\u200910, 2024')
+    expect(label('2024-02-01', '2024-02-29')).toBe('February 2024')
+    expect(label('0099-12-01', '0099-12-31')).toBe('December 99')
   })
 
   it('counts expenses', () => {

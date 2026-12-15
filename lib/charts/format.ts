@@ -88,11 +88,23 @@ const shortMonth = utc({ month: 'short' })
 
 const date = (day: string) => new Date(`${day}T00:00:00Z`)
 
-/** The full name of a period: "Mar 4, 2024", "Mar 4 – 10, 2024", "March 2024". */
+/**
+ * The full name of a period: "Mar 4, 2024", "Mar 4 – 10, 2024", "March
+ * 2024". A month clipped by a filter range reads as its real days
+ * ("Mar 20 – 31, 2024"), never as the whole month.
+ */
 export function periodLabel(bucket: TimeBucket, granularity: Granularity) {
   if (granularity === 'day') return fullDay.format(date(bucket.start))
-  if (granularity === 'month') return monthYear.format(date(bucket.start))
+  if (granularity === 'month' && isWholeMonth(bucket)) {
+    return monthYear.format(date(bucket.start))
+  }
   return fullDay.formatRange(date(bucket.start), date(bucket.end))
+}
+
+/** Starts on the 1st and ends on the month's last day. */
+function isWholeMonth({ start, end }: TimeBucket): boolean {
+  const dayAfter = new Date(date(end).getTime() + 86_400_000)
+  return start.endsWith('-01') && dayAfter.getUTCDate() === 1
 }
 
 /** A short axis tick for a period: "Mar 4" or "Mar". */
