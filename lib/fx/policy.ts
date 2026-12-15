@@ -10,10 +10,21 @@
  * The provider updates once a day, so a fresh rate is normally < 24 h old.
  * The grace hour covers the refresher's own delay after the provider's
  * update; it is not a tolerance for a failing provider.
+ *
+ * Timestamps are not trusted blindly. A stored next-update is capped at
+ * providerUpdatedAt + MAX_UPDATE_INTERVAL_MS (the daily plan, plus slack),
+ * so a next-update of 2099 can't keep a rate fresh, or block refreshes,
+ * forever. A providerUpdatedAt more than MAX_CLOCK_SKEW_MS in the future
+ * makes the snapshot stale and due for refresh at once: still usable,
+ * never shown as fresh. Old snapshots stay usable as stale.
  */
 export const STALE_GRACE_MS = 60 * 60 * 1000
 /** Never ask the provider more often than this, even after a failure. */
 export const MIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000
+/** Longest gap we accept between provider updates: daily plan + 1 h. */
+export const MAX_UPDATE_INTERVAL_MS = 25 * 60 * 60 * 1000
+/** How far ahead of our clock a provider timestamp may be. */
+export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
 
 export type RateStatus = 'fresh' | 'stale' | 'missing'
 
@@ -30,14 +41,29 @@ function time(value: unknown, name: string): number {
   return value.getTime()
 }
 
+/**
+ * The next update we believe: the stored one, capped at updated +
+ * MAX_UPDATE_INTERVAL_MS. null when updated is too far in the future to
+ * trust at all.
+ */
+function trustedNextUpdate(
+  snapshot: SnapshotTimes,
+  nowMs: number,
+): number | null {
+  const updated = time(snapshot.providerUpdatedAt, 'providerUpdatedAt')
+  const next = time(snapshot.nextUpdateAt, 'nextUpdateAt')
+  if (updated > nowMs + MAX_CLOCK_SKEW_MS) return null
+  return Math.min(next, updated + MAX_UPDATE_INTERVAL_MS)
+}
+
 export function rateStatus(
   snapshot: SnapshotTimes | null | undefined,
   now: Date,
 ): RateStatus {
   const nowMs = time(now, 'now')
   if (snapshot == null) return 'missing'
-  time(snapshot.providerUpdatedAt, 'providerUpdatedAt')
-  const next = time(snapshot.nextUpdateAt, 'nextUpdateAt')
+  const next = trustedNextUpdate(snapshot, nowMs)
+  if (next === null) return 'stale'
   return nowMs < next + STALE_GRACE_MS ? 'fresh' : 'stale'
 }
 
@@ -45,29 +71,29 @@ export function rateStatus(
  * When the refresher should next call the provider: not before the
  * provider's own next update (asking earlier returns the same rates and
  * spends quota), and not within MIN_REFRESH_INTERVAL_MS of the last
- * attempt, successful or not. With neither, now.
+ * attempt, successful or not. With neither, now. The next update is the
+ * trusted (capped) one, and an attempt time ahead of `now` counts as now.
  */
 export function nextRefreshAt(
-  snapshot: Pick<SnapshotTimes, 'nextUpdateAt'> | null | undefined,
+  snapshot: SnapshotTimes | null | undefined,
   lastAttemptAt: Date | null | undefined,
   now: Date,
 ): Date {
-  let at = time(now, 'now')
+  const nowMs = time(now, 'now')
+  let at = nowMs
   if (snapshot != null) {
-    at = Math.max(at, time(snapshot.nextUpdateAt, 'nextUpdateAt'))
+    at = Math.max(at, trustedNextUpdate(snapshot, nowMs) ?? nowMs)
   }
   if (lastAttemptAt != null) {
-    at = Math.max(
-      at,
-      time(lastAttemptAt, 'lastAttemptAt') + MIN_REFRESH_INTERVAL_MS,
-    )
+    const attempt = Math.min(time(lastAttemptAt, 'lastAttemptAt'), nowMs)
+    at = Math.max(at, attempt + MIN_REFRESH_INTERVAL_MS)
   }
   return new Date(at)
 }
 
 /** True when nextRefreshAt has arrived. */
 export function shouldRefresh(
-  snapshot: Pick<SnapshotTimes, 'nextUpdateAt'> | null | undefined,
+  snapshot: SnapshotTimes | null | undefined,
   lastAttemptAt: Date | null | undefined,
   now: Date,
 ): boolean {
