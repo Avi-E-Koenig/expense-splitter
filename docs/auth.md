@@ -4,25 +4,35 @@ How app code talks to Supabase Auth. Production settings are in [m0-checklist.md
 
 ## Clients
 
-Both use the publishable key only, so RLS applies. The session lives in cookies (`sb-<ref>-auth-token`), shared by browser and server.
+All use the publishable key, so RLS applies: **RLS is the security boundary**, not the app code. The session lives in cookies (`sb-<ref>-auth-token`), shared by browser and server. Create server clients per request.
 
-| Where                                             | Import                                              | Notes                                                                                   |
-| ------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Client Components                                 | `createClient()` from `@/lib/supabase/browser`      | One instance per page                                                                   |
-| Server Components, Server Actions, Route Handlers | `await createClient()` from `@/lib/supabase/server` | One per request. Server Components can read but not write cookies (the proxy refreshes) |
+| Where             | Import (`@/lib/supabase/...`)              | Cookie writes                                                                 |
+| ----------------- | ------------------------------------------ | ----------------------------------------------------------------------------- |
+| Client Components | `createClient()` from `browser`            | Browser cookies                                                               |
+| Server Components | `createReadOnlyClient()` from `server`     | Dropped (the proxy refreshes before render)                                   |
+| Server Actions    | `createActionClient()` from `server`       | Via next/headers; a failure throws                                            |
+| Route Handlers    | `createRouteClient(request)` from `server` | Queued: return `apply(response)` to copy cookies and no-store headers onto it |
 
-Who is signed in: `const { data } = await supabase.auth.getClaims()`; `data?.claims.sub` is the user id. Use `getClaims()` (verifies the JWT), never `getSession()` on the server.
+Who is signed in:
+
+- Navigation and display: `(await supabase.auth.getClaims()).data?.claims` (`sub` is the user id). It verifies the JWT locally. Never `getSession()` on the server: it trusts the cookie.
+- Anything that deletes data, converts a guest or relies on a verified identity: `supabase.auth.getUser()` (asks Auth, so a deleted or banned user fails) or a database check under RLS.
 
 Calling a database function: `const { data, error } = await supabase.rpc('function_name', { arg: value })`.
 
 ## CAPTCHA (Turnstile)
 
-`<Turnstile onToken={setToken} action="guest" ref={turnstileRef} />` from `@/components/turnstile`. Pass the token to Auth, then reset (a token is single-use):
+`<Turnstile onToken={setToken} action="guest" ref={turnstileRef} />` from `@/components/turnstile`. Pass the token to Auth. Disable the submit button while the request runs, and reset in `finally`, success or not (a token is single-use):
 
 ```ts
-await supabase.auth.signInAnonymously({ options: { captchaToken: token } })
-turnstileRef.current?.reset()
+try {
+  await supabase.auth.signInAnonymously({ options: { captchaToken: token } })
+} finally {
+  turnstileRef.current?.reset()
+}
 ```
+
+The widget reports `null` when its token expires, errors or unmounts, and shows its own load error.
 
 Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in CI the site key is Cloudflare's always-pass test key (`.env.example`) and the stack's secret is the matching test secret; any API test can send the token `XXXX.DUMMY.TOKEN.XXXX`.
 
@@ -32,15 +42,15 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 - Protected routes: add the prefix to `PROTECTED_PREFIXES` in `lib/auth/redirect.ts`. Signed-out visitors go to `/sign-in?next=<path>`.
 - After sign-in, redirect with `safeNext(next)`: only a same-origin path passes, anything else becomes `/`.
 
-## Email links: `/auth/callback`
+## Email links: `/auth/callback` and `/auth/confirm`
 
-The only redirect URL on the production allow-list. It accepts:
+`/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
-- `?code=…`: OAuth and PKCE email links opened in the same browser.
-- `?token_hash=…&type=…`: email links that work on any device (`verifyOtp`).
-- `?error=…`: Supabase reports a failure.
+- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
+- `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in.
+- Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
 
-On success it redirects to `next` (recovery always goes to `/update-password`); on failure to `/sign-in?error=link`, never echoing Supabase's message.
+A verified link goes to `next` (made safe), and a password reset always to `/update-password`. A caller's `type` counts only when `verifyOtp` checks it with the token. Production redirects use the canonical origin `https://split.avi-koenig.dev`, not the request's Host.
 
 ## Tests
 
