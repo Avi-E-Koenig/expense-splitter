@@ -14,7 +14,7 @@ import { ProductShot } from './_landing/product-shot'
 export const metadata: Metadata = {
   title: 'Expense Splitter: split expenses, settle up, stay friends',
   description:
-    'Track shared costs in any currency, split them exactly, and settle up in the fewest payments. Try it as a guest, no sign-up needed.',
+    'Track shared costs in multiple currencies, split them exactly, and settle up in fewer payments. Try it as a guest, no sign-up needed.',
 }
 
 type Feature = { icon: LucideIcon; title: string; body: string }
@@ -22,23 +22,23 @@ type Feature = { icon: LucideIcon; title: string; body: string }
 const FEATURES: Feature[] = [
   {
     icon: Globe,
-    title: 'Every currency, one balance',
+    title: 'Multiple currencies, one balance',
     body: 'Log a ryokan in yen and a rail pass in dollars. Each expense keeps its original amount and shows what it is in your group’s currency.',
   },
   {
     icon: Split,
-    title: 'Splits that add up to the cent',
+    title: 'Splits that add up exactly',
     body: 'Equal, exact, percentage or shares. Remainders go somewhere predictable, and the form tells you before you save if the split is off.',
   },
   {
     icon: Coins,
     title: 'Settle up in fewer payments',
-    body: 'See who owes whom, then the shortest set of transfers that clears the group. Record a full or partial payment in any currency.',
+    body: 'See who owes whom, then suggested settlements that clear the group in fewer payments. Record a full or partial payment.',
   },
   {
     icon: UserRound,
-    title: 'Try it first, keep it later',
-    body: 'Explore five sample groups as a guest. If you like it, create an account and everything you changed comes with you.',
+    title: 'Try it with sample data',
+    body: 'Explore five sample groups as a guest, from a trip abroad to a shared flat. No email address needed.',
   },
 ]
 
@@ -72,8 +72,8 @@ export default function Home() {
             </h1>
             <p className="mt-5 max-w-content text-lg font-regular text-text-secondary">
               Track who paid for what across trips, flats and team lunches, in
-              any currency. Expense Splitter keeps every balance exact and shows
-              the fewest payments that settle the group.
+              multiple currencies. Expense Splitter keeps every balance exact
+              and suggests settlements that clear the group in fewer payments.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link
@@ -148,8 +148,9 @@ export default function Home() {
               Your data, plainly
             </h2>
             <p className="mt-2 max-w-content text-text-secondary">
-              No ads, no tracking, no selling data. You can delete your account
-              whenever you like; we explain exactly what is kept and why.
+              No ads, no advertising or behavioural analytics, and we don&apos;t
+              sell your data. The privacy page sets out what we store, who
+              processes it and how to reach us.
             </p>
             <Link
               href="/privacy"

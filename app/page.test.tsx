@@ -39,3 +39,25 @@ it('keeps the decorative product shot out of the accessibility tree', () => {
   const shot = container.querySelector('[data-product-shot]')
   expect(shot).toHaveAttribute('aria-hidden', 'true')
 })
+
+// Review (#46): claims must match shipped behaviour. The settle-up
+// algorithm is greedy (fewer payments, not the fewest), currencies are a
+// supported list, and guest conversion and account deletion aren't live.
+it.each([
+  /fewest/i,
+  /shortest/i,
+  /any currency/i,
+  /every currency/i,
+  /to the cent/i,
+  /comes with you/i,
+  /delete your account/i,
+  /no tracking/i,
+])('makes no claim matching %s', (claim) => {
+  const { container } = render(<Home />)
+  expect(container).not.toHaveTextContent(claim)
+})
+
+it('labels the product shot as an illustrative preview', () => {
+  render(<Home />)
+  expect(screen.getByText('Illustrative preview')).toBeVisible()
+})
