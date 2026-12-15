@@ -21,10 +21,12 @@ import { homedir } from 'node:os'
 import { connect } from 'node:tls'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { EXCHANGE_RATE_API_BASE } from '../lib/fx/endpoint.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 export const SMTP_HOST = 'smtp.forwardemail.net'
-export const CURRENCY_BASE = 'https://v6.exchangerate-api.com/v6'
+// One origin for the app and this check (lib/fx/endpoint.mjs), not an env var.
+export const CURRENCY_BASE = EXCHANGE_RATE_API_BASE
 const POOLER_HOST = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/
 
 /** A failure whose message is safe to print. Anything else is hidden. */
@@ -206,11 +208,9 @@ export async function runChecks({
       },
     },
     {
-      name: 'Exchange rates (CURRENCY_API_BASE_URL, CURRENCY_API_KEY)',
+      name: 'Exchange rates (CURRENCY_API_KEY)',
       async run() {
-        need('CURRENCY_API_BASE_URL', 'CURRENCY_API_KEY')
-        if (env.CURRENCY_API_BASE_URL !== CURRENCY_BASE)
-          throw new CheckError(`CURRENCY_API_BASE_URL is not ${CURRENCY_BASE}`)
+        need('CURRENCY_API_KEY')
         if (!/^[A-Za-z0-9]+$/.test(env.CURRENCY_API_KEY))
           throw new CheckError('CURRENCY_API_KEY is not alphanumeric')
         const body = await json(
