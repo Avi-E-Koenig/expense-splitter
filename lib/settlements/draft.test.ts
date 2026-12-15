@@ -2,6 +2,7 @@ import fc from 'fast-check'
 import {
   defaultSettleDraft,
   firstSettleError,
+  paymentCap,
   settleCap,
   settleFingerprint,
   settleShortcuts,
@@ -77,6 +78,27 @@ describe('defaultSettleDraft', () => {
       ],
     }
     expect(defaultSettleDraft(big, ME, ALEX).amount).toBe('9999999999999.99')
+  })
+
+  it('never prefills more than one payment can carry', () => {
+    // Balances aggregate many expenses: they can pass the RPC's 15 digits.
+    const huge: SettleContext = {
+      ...ctx,
+      members: [
+        member(1, 'You', -5_000_000_000_000_000n),
+        member(2, 'Alex', 5_000_000_000_000_000n),
+      ],
+    }
+    expect(settleCap(huge, ME, ALEX)).toBe(5_000_000_000_000_000n)
+    expect(paymentCap(huge, ME, ALEX)).toBe(999_999_999_999_999n)
+    const draft = defaultSettleDraft(huge, ME, ALEX)
+    expect(draft.amount).toBe('9999999999999.99')
+    expect(validateSettleDraft(draft, huge)).toEqual({})
+    expect(
+      validateSettleDraft({ ...draft, amount: '10000000000000' }, huge).amount,
+    ).toBe(
+      'At most $9,999,999,999,999.99 in one payment: record a larger balance as several payments.',
+    )
   })
 })
 
@@ -259,7 +281,7 @@ describe('toSettleRequest', () => {
 describe('the prefill, on any balanced group', () => {
   // Nets that sum to zero, as the ledger guarantees.
   const group = fc
-    .array(fc.bigInt({ min: -(10n ** 15n), max: 10n ** 15n }), {
+    .array(fc.bigInt({ min: -(10n ** 17n), max: 10n ** 17n }), {
       minLength: 1,
       maxLength: 8,
     })
@@ -283,11 +305,11 @@ describe('the prefill, on any balanced group', () => {
           return
         }
         const draft = defaultSettleDraft(g, from.id, to.id)
-        // In range of the RPC (1 .. 999,999,999,999,999) only.
-        fc.pre(cap <= 999_999_999_999_999n)
         expect(validateSettleDraft(draft, g)).toEqual({})
         const sent = BigInt(toSettleRequest(draft, g, id(7)).p_amount_minor)
-        expect(sent).toBe(cap)
+        // The cap, or the most one payment can carry.
+        expect(sent).toBe(paymentCap(g, from.id, to.id))
+        expect(sent <= cap && sent <= 999_999_999_999_999n).toBe(true)
         const fromAfter = from.net + sent
         const toAfter = to.net - sent
         expect(fromAfter <= 0n && fromAfter > from.net).toBe(true)

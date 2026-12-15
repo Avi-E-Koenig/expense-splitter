@@ -6,7 +6,11 @@
  * re-checks everything after taking the group lock (it is the authority).
  * Money stays in bigint minor units throughout: never a float.
  */
-import { amountToString, parseAmount } from '@/lib/money/decimal'
+import {
+  amountToString,
+  MAX_ABS_AMOUNT_MINOR,
+  parseAmount,
+} from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
 import { formatMoney } from '@/lib/money/format'
 import type {
@@ -39,13 +43,28 @@ export function settleCap(
   return owes < to.net ? owes : to.net
 }
 
-/** A draft for one pair, its amount prefilled with the cap. */
+/**
+ * The most ONE payment from `from` to `to` can be: the net cap, but never
+ * more than a single transaction may hold (record_settlement's 15 digits).
+ * Balances aggregate many expenses and can be larger: those take several
+ * payments.
+ */
+export function paymentCap(
+  ctx: SettleContext,
+  fromId: string,
+  toId: string,
+): bigint {
+  const cap = settleCap(ctx, fromId, toId)
+  return cap > MAX_ABS_AMOUNT_MINOR ? MAX_ABS_AMOUNT_MINOR : cap
+}
+
+/** A draft for one pair, its amount prefilled with what one payment can be. */
 export function defaultSettleDraft(
   ctx: SettleContext,
   fromId: string,
   toId: string,
 ): SettleDraft {
-  const cap = settleCap(ctx, fromId, toId)
+  const cap = paymentCap(ctx, fromId, toId)
   return {
     fromId,
     toId,
@@ -202,10 +221,18 @@ export function validateSettleDraft(
         : `${subject(ctx, to)} isn't owed anything.`
   }
 
+  const pairOk = Boolean(from && to && !errors.fromId && !errors.toId)
+  const cap = pairOk ? settleCap(ctx, draft.fromId, draft.toId) : 0n
+  const tooLargeForOne = `At most ${formatMoney(MAX_ABS_AMOUNT_MINOR, ctx.currency)} in one payment: record a larger balance as several payments.`
   const amount = amountMessage(draft.amount.trim(), ctx)
-  if (amount) errors.amount = amount
-  else if (from && to && !errors.fromId && !errors.toId) {
-    const cap = settleCap(ctx, from.id, to.id)
+  if (amount) {
+    // Past one transaction's limit on a balance that is larger still:
+    // say how to settle it, not just "too large".
+    errors.amount =
+      amount === 'That amount is too large.' && cap > MAX_ABS_AMOUNT_MINOR
+        ? tooLargeForOne
+        : amount
+  } else if (from && to && pairOk) {
     const minor = settleAmountMinor(draft, ctx)
     if (minor !== null && minor > cap) {
       errors.amount = `At most ${formatMoney(cap, ctx.currency)}: ${capReason(ctx, from, to)}.`

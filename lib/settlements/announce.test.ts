@@ -61,6 +61,17 @@ describe('settledMessage', () => {
     )
   })
 
+  it('a replay confirms the payment, with no claim about balances now', () => {
+    // A replay returns the nets the first call left, not today's.
+    const replay = {
+      ...result(1, 2, '4500', '0', '-1500', '0'),
+      replayed: true,
+    }
+    expect(settledMessage(replay, ctx)).toBe(
+      'Settlement recorded: you paid Alex $45.00. It had already gone through; the balances show where things stand now.',
+    )
+  })
+
   it('works without a member of your own', () => {
     expect(
       settledMessage(result(1, 2, '1000', '-3500', '2000', '2000'), {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef } from 'react'
-import { settleCap } from '@/lib/settlements/draft'
+import { paymentCap, settleCap } from '@/lib/settlements/draft'
 import type { SettleField, SettleMember } from '@/lib/settlements/types'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
@@ -134,7 +134,8 @@ export function SettleForm() {
     const tags = [you && 'you', m.removed && 'removed'].filter(Boolean)
     return `${m.name}${tags.length ? ` (${tags.join(', ')})` : ''}: ${standing(m, ctx.currency, you)}`
   }
-  const cap = settleCap(ctx, draft.fromId, draft.toId)
+  const balance = settleCap(ctx, draft.fromId, draft.toId)
+  const cap = paymentCap(ctx, draft.fromId, draft.toId)
   const retry = Boolean(s.unconfirmed)
 
   return (
@@ -198,8 +199,9 @@ export function SettleForm() {
             id={`${fid('amount')}-cap`}
             className="text-sm text-text-secondary"
           >
-            Up to {formatMoney(cap, ctx.currency)}. Less records a partial
-            payment.
+            {balance > cap
+              ? `Up to ${formatMoney(cap, ctx.currency)} in one payment: this balance is larger, so it takes several.`
+              : `Up to ${formatMoney(cap, ctx.currency)}. Less records a partial payment.`}
           </p>
         )}
         <FieldError id={`${fid('amount')}-error`} text={errors.amount} />
