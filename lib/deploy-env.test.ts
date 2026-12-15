@@ -363,15 +363,45 @@ describe('deployEnvProblems', () => {
     }
   })
 
-  it('accepts a test site key outside production', () => {
+  it.each(['production', 'preview'])(
+    '%s: a site key must have the live format',
+    (VERCEL_ENV) => {
+      const env = {
+        VERCEL_ENV,
+        NEXT_PUBLIC_SUPABASE_URL:
+          VERCEL_ENV === 'production' ? PROD_URL : STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }
+      for (const bad of [
+        '0x4short',
+        '0xAAAAAAAAAAAAAAAA',
+        'sitekey-123456789',
+      ]) {
+        expect(
+          deployEnvProblems({ ...env, NEXT_PUBLIC_TURNSTILE_SITE_KEY: bad }),
+        ).toEqual([
+          'NEXT_PUBLIC_TURNSTILE_SITE_KEY is not a live site key (0x4…)',
+        ])
+      }
+      expect(
+        deployEnvProblems({ ...env, NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY }),
+      ).toEqual([])
+    },
+  )
+
+  it('a preview rejects a test site key but may have none', () => {
+    const preview = {
+      VERCEL_ENV: 'preview',
+      NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+    }
+    expect(deployEnvProblems(preview)).toEqual([])
     expect(
       deployEnvProblems({
-        VERCEL_ENV: 'preview',
-        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
-        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        ...preview,
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
       }),
-    ).toEqual([])
+    ).toEqual(['NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key'])
   })
 
   it('allows server credentials in production', () => {

@@ -36,6 +36,8 @@ const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
 const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
 
 const TURNSTILE_TEST_KEY = /^[123]x0+[A-F]{2}$/
+// A live site key: "0x4" then base64url-ish characters.
+const TURNSTILE_LIVE_KEY = /^0x4[\w-]{10,}$/
 const HOSTED_SUPABASE_HOST = /^([a-z0-9]{20})\.supabase\.co$/
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 
@@ -213,14 +215,21 @@ export function deployEnvProblems(env: Env): string[] {
   if (vercelEnv === 'unknown') return ['Unknown Vercel environment', ...leak]
   if (vercelEnv !== 'production' && vercelEnv !== 'preview') return leak
   const problems = publicConfigProblems(env)
-  if (vercelEnv === 'production') {
-    const siteKey = env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''
-    if (!siteKey) problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY missing')
-    // Cloudflare's test keys ([123]x000…AA/BB/FF) always pass or fail:
-    // production Auth would reject every token they produce.
-    else if (TURNSTILE_TEST_KEY.test(siteKey)) {
-      problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key')
+  // Production needs a live site key. A preview may go without (staging
+  // Auth has CAPTCHA off), but a key it has must be live too. Cloudflare's
+  // test keys ([123]x000…AA/BB/FF) always pass or fail: hosted Auth, with
+  // the live secret, rejects every token they produce.
+  const siteKey = env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''
+  if (!siteKey) {
+    if (vercelEnv === 'production') {
+      problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY missing')
     }
+  } else if (TURNSTILE_TEST_KEY.test(siteKey)) {
+    problems.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key')
+  } else if (!TURNSTILE_LIVE_KEY.test(siteKey)) {
+    problems.push(
+      'NEXT_PUBLIC_TURNSTILE_SITE_KEY is not a live site key (0x4…)',
+    )
   }
   if (vercelEnv === 'preview') {
     const names = credentialNames(env)
