@@ -160,6 +160,7 @@ describe('LedgerProblem', () => {
 // An equal split of ¥2,400 three ways: ¥800 each; $16.08 → $5.36 each.
 const expense: ExpenseItem = {
   kind: 'expense',
+  version: 1,
   id: 'e1',
   description: 'Osaka Castle entry',
   payerId: 'jordan',

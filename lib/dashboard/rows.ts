@@ -9,8 +9,8 @@
  * Pure: no Supabase, no React. The page and the tests share it.
  */
 import { parseCurrency, type CurrencyCode } from '@/lib/money/currencies'
+import { snapshotVersion } from '@/lib/ledger/edit-contract'
 import { parseMinor } from '@/lib/money/decimal'
-
 export interface Group {
   id: string
   name: string
@@ -66,6 +66,11 @@ export interface ExpenseItem {
   notes: string | null
   category: { name: string; icon: string }
   splits: Split[]
+  /**
+   * For optimistic edits (#11): the version an update or delete expects.
+   * Null until the snapshot carries it (lib/ledger/edit-contract.ts).
+   */
+  version: number | null
 }
 
 export interface SettlementItem {
@@ -191,6 +196,7 @@ export function parseExpenseRow(value: unknown): ExpenseItem {
     notes: optionalText(row, 'notes'),
     category: { name: text(category, 'name'), icon: text(category, 'icon') },
     splits: [],
+    version: snapshotVersion(row),
   }
 }
 

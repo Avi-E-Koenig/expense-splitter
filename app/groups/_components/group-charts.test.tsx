@@ -40,6 +40,7 @@ function expense(
 ): ExpenseItem {
   return {
     kind: 'expense',
+    version: 1,
     id,
     description: id,
     payerId: 'alex',

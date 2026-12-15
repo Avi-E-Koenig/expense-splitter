@@ -18,6 +18,10 @@ export interface RpcError {
 
 type Rejection = Extract<SaveOutcome, { status: 'rejected' }>
 
+/** What a refusal we have no message for says (edits word their own). */
+export const UNRECOGNISED_REFUSAL =
+  "The expense couldn't be saved. Check the form and try again."
+
 const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
   INVALID_AMOUNT: { field: 'amount', message: 'Enter an amount like 12.50.' },
   UNSUPPORTED_CURRENCY: {
@@ -107,7 +111,7 @@ export function outcomeOfError(
     return {
       status: 'rejected',
       code: code || `HTTP_${status}`,
-      message: "The expense couldn't be saved. Check the form and try again.",
+      message: UNRECOGNISED_REFUSAL,
     }
   }
   return { status: 'unknown' }
