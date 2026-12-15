@@ -8,11 +8,13 @@ import { MAX_ABS_AMOUNT_MINOR } from '@/lib/money/decimal'
 import type { Debt } from '@/lib/money/settle-types'
 import {
   comparison,
+  paymentsFor,
   settlePlan,
   SMALL_BALANCE_MINOR,
   type SettlePlan,
   type Suggestion,
 } from '@/lib/settlements/suggest'
+import { graphLayout } from '@/lib/settlements/graph'
 import { useSettleIfAny } from './settle-provider'
 
 /**
@@ -226,7 +228,8 @@ function Comparison({
   /** Members in the group's order: both pictures place them alike. */
   order: readonly string[]
 }) {
-  const { direct, suggested, fewer } = comparison(plan)
+  const { direct, planned, fewer } = comparison(plan)
+  const payments = (n: number) => `${n} ${n === 1 ? 'payment' : 'payments'}`
   const after = [...plan.suggestions, ...plan.small]
   const involved = new Set(
     [...plan.direct, ...after].flatMap((d) => [d.from, d.to]),
@@ -237,15 +240,16 @@ function Comparison({
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Compared with direct debts</h3>
       <p className="text-sm">
-        Direct debts after netting and cycle cancellation: {direct} → suggested
-        settlements: {suggested}.{' '}
+        Direct debts after netting and cycle cancellation: {payments(direct)} →
+        complete settlement plan: {payments(planned)}
+        {plan.small.length > 0 && ' (small balances included)'}.{' '}
         {fewer
-          ? `${direct - suggested} fewer ${direct - suggested === 1 ? 'payment' : 'payments'}.`
+          ? `${payments(direct - planned)} fewer.`
           : 'No fewer payments than paying directly.'}
       </p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
         <DebtPanel
-          title={`Direct debts (${direct})`}
+          title={`Direct debts: ${payments(direct)}`}
           debts={plan.direct}
           name={name}
           group={group}
@@ -253,7 +257,7 @@ function Comparison({
           nodes={nodes}
         />
         <DebtPanel
-          title={`Suggested (${suggested})`}
+          title={`Complete settlement plan: ${payments(planned)}`}
           debts={after}
           name={name}
           group={group}
@@ -301,6 +305,8 @@ function DebtPanel({
               <span className="font-mono tabular-nums">
                 {money(d.amount, group.currency)}
               </span>
+              {paymentsFor(d.amount) > 1 &&
+                ` (${paymentsFor(d.amount)} payments)`}
             </li>
           ))}
         </ul>
@@ -327,21 +333,19 @@ function DebtGraph({
   nodes: readonly string[]
 }) {
   const markerId = useId()
-  const ids = nodes
-  if (debts.length === 0 || ids.length === 0) return null
-  const R = 70
-  const at = (id: string) => {
-    const i = ids.indexOf(id)
-    const a = (2 * Math.PI * i) / ids.length - Math.PI / 2
-    return { x: 100 + R * Math.cos(a), y: 100 + R * Math.sin(a) }
-  }
+  if (debts.length === 0 || nodes.length === 0) return null
+  // Scaled to the closest two members: a full group (20) keeps its
+  // circles apart and every arrow forward (lib/settlements/graph.ts).
+  const g = graphLayout(nodes.length)
+  const index = (id: string) => nodes.indexOf(id)
+  const stroke = 1.5
   return (
     <svg
-      viewBox="0 0 200 200"
+      viewBox={`0 0 ${g.size} ${g.size}`}
       role="img"
       aria-label="Who pays whom, as arrows"
       aria-describedby={describedBy}
-      className="mx-auto my-2 h-auto w-full max-w-48 text-text-secondary"
+      className="mx-auto my-2 h-auto w-full max-w-64 text-text-secondary"
     >
       <defs>
         <marker
@@ -349,49 +353,46 @@ function DebtGraph({
           viewBox="0 0 10 10"
           refX="10"
           refY="5"
-          markerWidth="6"
-          markerHeight="6"
+          markerWidth={g.arrow / stroke}
+          markerHeight={g.arrow / stroke}
           orient="auto-start-reverse"
         >
           <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
         </marker>
       </defs>
       {debts.map((d) => {
-        const a = at(d.from)
-        const b = at(d.to)
-        // Stop short of the circles at both ends.
-        const dx = b.x - a.x
-        const dy = b.y - a.y
-        const len = Math.hypot(dx, dy) || 1
-        const k = 14 / len
+        const { from, to } = g.edge(index(d.from), index(d.to))
         return (
           <line
             key={`${d.from}-${d.to}`}
-            x1={a.x + dx * k}
-            y1={a.y + dy * k}
-            x2={b.x - dx * k}
-            y2={b.y - dy * k}
+            data-from={d.from}
+            data-to={d.to}
+            x1={from.x}
+            y1={from.y}
+            x2={to.x}
+            y2={to.y}
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth={stroke}
             markerEnd={`url(#${markerId})`}
           />
         )
       })}
-      {ids.map((id) => {
-        const p = at(id)
+      {nodes.map((id, i) => {
+        const p = g.at(i)
         return (
           <g key={id}>
             <circle
               cx={p.x}
               cy={p.y}
-              r="12"
+              r={g.r}
               className="fill-surface stroke-current"
             />
             <text
               x={p.x}
-              y={p.y + 4}
+              y={p.y + g.font * 0.35}
               textAnchor="middle"
-              className="fill-text-primary text-[10px] font-semibold"
+              fontSize={g.font}
+              className="fill-text-primary font-semibold"
             >
               {initials(name(id))}
             </text>

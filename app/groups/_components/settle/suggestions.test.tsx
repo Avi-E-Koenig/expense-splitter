@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type {
@@ -198,7 +199,7 @@ describe('settle-up suggestions', () => {
   it('compares with direct debts, with the text beside the picture', () => {
     render(<Page activity={chain} />)
     expect(section()).toHaveTextContent(
-      'Direct debts after netting and cycle cancellation: 2 → suggested settlements: 2. No fewer payments than paying directly.',
+      'Direct debts after netting and cycle cancellation: 2 payments → complete settlement plan: 2 payments (small balances included). No fewer payments than paying directly.',
     )
     const pictures = within(section()).getAllByRole('img', {
       name: 'Who pays whom, as arrows',
@@ -211,7 +212,7 @@ describe('settle-up suggestions', () => {
     const plain = chain.slice(0, 2)
     render(<Page activity={plain} />)
     expect(section()).toHaveTextContent(
-      'Direct debts after netting and cycle cancellation: 2 → suggested settlements: 1. 1 fewer payment.',
+      'Direct debts after netting and cycle cancellation: 2 payments → complete settlement plan: 1 payment. 1 payment fewer.',
     )
   })
 
@@ -292,5 +293,79 @@ describe('the settleAmount prefill', () => {
       />,
     )
     expect(screen.getByLabelText('Amount')).toHaveValue('4.00')
+  })
+})
+
+describe('the pictures at a full group', () => {
+  it('20 members: circles apart, every arrow pointing from payer to payee', () => {
+    const many: Member[] = Array.from({ length: 20 }, (_, i) => ({
+      id: id(i + 1),
+      name: `Member ${String.fromCharCode(65 + i)}`,
+      color: '#000',
+      sortOrder: i,
+      removed: false,
+      isYou: i === 0,
+    }))
+    // Everyone owes their neighbour: arrows between the closest nodes.
+    const activity: ActivityItem[] = many.map((m, i) =>
+      expense(i, many[(i + 1) % 20]!.id, { [m.id]: 1000n + BigInt(i) }),
+    )
+    const balances = new Map<string, Balance>(
+      many.map((m) => [
+        m.id,
+        {
+          memberId: m.id,
+          paid: 0n,
+          owed: 0n,
+          settledOut: 0n,
+          settledIn: 0n,
+          net: 0n,
+        },
+      ]),
+    )
+    for (const item of activity) {
+      if (item.kind !== 'expense') continue
+      balances.get(item.payerId)!.paid += item.groupAmount
+      for (const sp of item.splits) balances.get(sp.memberId)!.owed += sp.owed
+    }
+    for (const b of balances.values()) b.net = b.paid - b.owed
+    const { container } = render(
+      <SettleSuggestions
+        group={group}
+        members={many}
+        balances={balances}
+        activity={activity}
+      />,
+    )
+    const svg = container.querySelector('svg[role="img"]')!
+    const circles = [...svg.querySelectorAll('circle')].map((c) => ({
+      x: Number(c.getAttribute('cx')),
+      y: Number(c.getAttribute('cy')),
+      r: Number(c.getAttribute('r')),
+    }))
+    expect(circles).toHaveLength(20)
+    for (const a of circles)
+      for (const b of circles)
+        if (a !== b)
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r)
+    const at = (memberId: string) =>
+      circles[many.findIndex((m) => m.id === memberId)]!
+    const lines = [...svg.querySelectorAll('line')]
+    // The ring is a cycle: cancellation drops its smallest debt.
+    expect(lines).toHaveLength(19)
+    for (const l of lines) {
+      const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((k) =>
+        Number(l.getAttribute(k)),
+      )
+      const a = at(l.getAttribute('data-from')!)
+      const b = at(l.getAttribute('data-to')!)
+      expect(
+        (x2! - x1!) * (b.x - a.x) + (y2! - y1!) * (b.y - a.y),
+      ).toBeGreaterThan(0)
+    }
+    // For the visual check: the rendered picture.
+    if (process.env.DUMP_SVG) {
+      writeFileSync(process.env.DUMP_SVG, svg.outerHTML)
+    }
   })
 })
