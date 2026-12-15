@@ -42,6 +42,14 @@ function compareMembers(a: SettleMember, b: SettleMember): number {
 
 const abs = (x: bigint) => (x < 0n ? -x : x)
 
+/**
+ * A broken internal invariant: a bug, never bad input (bad input is a
+ * SimplifyError). Turns would-be hangs or wrong answers into a loud error.
+ */
+function invariant(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(`settle-up invariant: ${message}`)
+}
+
 /** Reject a non-bigint amount before any bigint arithmetic touches it. */
 function checkAmountType(amount: unknown) {
   if (typeof amount !== 'bigint') {
@@ -77,8 +85,12 @@ export const simplify: Simplify = (nets) => {
       ? abs(a.net) > abs(b.net)
       : compareMembers(a, b) < 0
 
+  // Each step zeroes at least one member, so the loop is bounded by
+  // (non-zero members − 1); balances left after that would be a bug.
+  let nonZero = 0
+  for (const m of live) if (m.net !== 0n) nonZero++
   const payments: Debt[] = []
-  for (;;) {
+  for (let step = 0; step < nonZero - 1; step++) {
     let creditor: Live | undefined
     let debtor: Live | undefined
     for (const m of live) {
@@ -86,13 +98,18 @@ export const simplify: Simplify = (nets) => {
       if (m.net < 0n && (!debtor || ranksFirst(m, debtor))) debtor = m
     }
     // The nets sum to 0n, so a creditor exists exactly when a debtor does.
-    if (!creditor || !debtor) return payments
+    if (!creditor || !debtor) break
 
     const amount = creditor.net < -debtor.net ? creditor.net : -debtor.net
     payments.push({ from: debtor.id, to: creditor.id, amount })
     creditor.net -= amount
     debtor.net += amount
   }
+  invariant(
+    live.every((m) => m.net === 0n),
+    'simplify: balances remain after n − 1 payments',
+  )
+  return payments
 }
 
 /**
@@ -129,9 +146,10 @@ export const directDebts: DirectDebts = (members, edges) => {
   }
 
   // 2. Cycle cancellation: each pass removes at least one edge, so there
-  //    are at most as many passes as edges. The budget turns a broken
+  //    are at most as many passes as edges. Three guards turn a broken
   //    invariant (e.g. a 0n edge left in the graph, which would close a
-  //    min-0 cycle forever) into an immediate error, not a hang.
+  //    min-0 cycle forever) into an immediate error, not a hang: the pass
+  //    budget, min > 0n, and "this pass removed an edge".
   const sorted = [...members].sort(compareMembers)
   let budget = 0
   for (const out of graph.values()) budget += out.size
@@ -140,21 +158,24 @@ export const directDebts: DirectDebts = (members, edges) => {
     cycle;
     cycle = findCycle(sorted, graph)
   ) {
-    if (budget-- === 0) {
-      throw new Error('directDebts: cycle cancellation made no progress')
-    }
+    invariant(budget-- > 0, 'directDebts: more passes than edges')
     let min = graph.get(cycle[0])!.get(cycle[1])!
     for (let i = 1; i < cycle.length; i++) {
       const amount = graph.get(cycle[i])!.get(cycle[(i + 1) % cycle.length])!
       if (amount < min) min = amount
     }
+    invariant(min > 0n, 'directDebts: a cycle edge is not > 0n')
+    let removed = 0
     for (let i = 0; i < cycle.length; i++) {
       const out = graph.get(cycle[i])!
       const to = cycle[(i + 1) % cycle.length]
       const left = out.get(to)! - min
-      if (left === 0n) out.delete(to)
-      else out.set(to, left)
+      if (left === 0n) {
+        out.delete(to)
+        removed++
+      } else out.set(to, left)
     }
+    invariant(removed > 0, 'directDebts: a pass removed no edge')
   }
 
   // 3. Output in (from, to) member order.
