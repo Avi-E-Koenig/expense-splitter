@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef } from 'react'
 import { ExpenseForm } from './expense-form'
+import { useSettleIfAny } from '../settle/settle-provider'
 import { ADD_BUTTON_ID, useEntry } from './entry-provider'
 
 /**
@@ -91,16 +92,19 @@ export function AddExpenseButton({
   id?: string
   className?: string
   /**
-   * For a copy the open sheet covers (the sticky mobile one): out of the
-   * tab order and the accessibility tree while the form is open.
+   * For a copy an open sheet covers (the sticky mobile one): out of the
+   * tab order and the accessibility tree while either form (add expense,
+   * record a payment) is open.
    */
   inertWhileOpen?: boolean
 }) {
   const e = useEntry()
+  // Either sheet covers it below lg: the settle sheet too.
+  const settleOpen = useSettleIfAny()?.isOpen ?? false
   return (
     <button
       id={id}
-      inert={inertWhileOpen && e.isOpen}
+      inert={inertWhileOpen && (e.isOpen || settleOpen)}
       type="button"
       aria-expanded={e.isOpen}
       onClick={(ev) => (e.isOpen ? e.close() : e.open(ev.currentTarget))}

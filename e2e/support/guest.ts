@@ -21,6 +21,8 @@ export interface DashboardGuests {
    * nothing they save shows up in the read-only specs' groups.
    */
   writers: Guest[]
+  /** The same for the settle spec (#9): one per test. */
+  settlers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

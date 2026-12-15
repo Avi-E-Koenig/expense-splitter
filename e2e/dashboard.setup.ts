@@ -29,10 +29,13 @@ setup('seed the dashboard guests', async () => {
   const extreme = await addExtremeGroup(owner.userId)
   const writers = []
   for (let i = 0; i < WRITERS; i++) writers.push(await seededGuest())
+  const settlers = []
+  for (let i = 0; i < SETTLERS; i++) settlers.push(await seededGuest())
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
     stranger,
     writers,
+    settlers,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -46,6 +49,8 @@ setup('seed the dashboard guests', async () => {
 
 /** One per test in dashboard-add-expense.spec.ts. */
 const WRITERS = 7
+/** One per test in dashboard-settle.spec.ts. */
+const SETTLERS = 3
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)

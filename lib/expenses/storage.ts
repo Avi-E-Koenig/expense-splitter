@@ -11,31 +11,15 @@
  * trusted. A storage failure (private mode, quota) only loses the
  * convenience, never the save.
  */
+import {
+  readStored as read,
+  storageKey as key,
+  unconfirmedStore,
+  UUID,
+  writeStored as write,
+  type Unconfirmed,
+} from '@/lib/ledger/requests'
 import type { EntryCategory, SaveExpenseArgs } from './types'
-
-const PREFIX = 'expense-splitter'
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-const key = (kind: string, userId: string, groupId: string) =>
-  `${PREFIX}:${kind}:${userId}:${groupId}`
-
-function read(k: string): unknown {
-  try {
-    const raw = globalThis.localStorage?.getItem(k)
-    return raw ? (JSON.parse(raw) as unknown) : null
-  } catch {
-    return null
-  }
-}
-
-function write(k: string, value: unknown | null): void {
-  try {
-    if (value === null) globalThis.localStorage?.removeItem(k)
-    else globalThis.localStorage?.setItem(k, JSON.stringify(value))
-  } catch {
-    // Storage unavailable: the default/recovery is lost, the save isn't.
-  }
-}
 
 /** The last category used here, if it still exists in the group. */
 export function readLastCategory(
@@ -57,12 +41,7 @@ export function writeLastCategory(
   write(key('last-category', userId, groupId), categoryId)
 }
 
-export interface UnconfirmedSave {
-  /** Who sent it and where: checked again on read. */
-  userId: string
-  args: SaveExpenseArgs
-  sentAt: string
-}
+export type UnconfirmedSave = Unconfirmed<SaveExpenseArgs>
 
 const isString = (v: unknown): v is string => typeof v === 'string'
 
@@ -86,24 +65,9 @@ function isArgs(v: unknown, groupId: string): v is SaveExpenseArgs {
   )
 }
 
-const unconfirmedPrefix = (userId: string, groupId: string) =>
-  `${key('unconfirmed', userId, groupId)}:`
-
-function isUnconfirmed(
-  v: unknown,
-  userId: string,
-  groupId: string,
-  requestId: string,
-): v is UnconfirmedSave {
-  if (!v || typeof v !== 'object') return false
-  const u = v as UnconfirmedSave
-  return (
-    u.userId === userId &&
-    isString(u.sentAt) &&
-    isArgs(u.args, groupId) &&
-    u.args.p_request_id === requestId
-  )
-}
+// The key space is "unconfirmed" (as before the settle form shared this
+// code): records written by an earlier version are still found.
+const store = unconfirmedStore('unconfirmed', isArgs)
 
 /**
  * The most recent unconfirmed save for this user and group, or null.
@@ -115,26 +79,11 @@ export function readUnconfirmed(
   userId: string,
   groupId: string,
 ): UnconfirmedSave | null {
-  const prefix = unconfirmedPrefix(userId, groupId)
-  let newest: UnconfirmedSave | null = null
-  for (const k of storageKeys()) {
-    if (!k.startsWith(prefix)) continue
-    const stored = read(k)
-    if (!isUnconfirmed(stored, userId, groupId, k.slice(prefix.length))) {
-      write(k, null) // malformed or tampered: drop it
-      continue
-    }
-    if (!newest || stored.sentAt > newest.sentAt) newest = stored
-  }
-  return newest
+  return store.read(userId, groupId)
 }
 
 export function writeUnconfirmed(save: UnconfirmedSave): void {
-  write(
-    unconfirmedPrefix(save.userId, save.args.p_group_id) +
-      save.args.p_request_id,
-    save,
-  )
+  store.write(save)
 }
 
 /** Forget one request (its outcome is known, or the user gave it up). */
@@ -143,19 +92,5 @@ export function clearUnconfirmed(
   groupId: string,
   requestId: string,
 ): void {
-  write(unconfirmedPrefix(userId, groupId) + requestId, null)
-}
-
-function storageKeys(): string[] {
-  try {
-    const store = globalThis.localStorage
-    if (!store) return []
-    // Copied first: dropping a malformed record while iterating would
-    // shift the indexes.
-    return Array.from({ length: store.length }, (_, i) => store.key(i)).filter(
-      (k): k is string => k !== null,
-    )
-  } catch {
-    return []
-  }
+  store.clear(userId, groupId, requestId)
 }
