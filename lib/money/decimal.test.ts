@@ -1,0 +1,120 @@
+import fc from 'fast-check'
+import { SUPPORTED_CURRENCIES } from './currencies'
+import {
+  MAX_ABS_AMOUNT_MINOR,
+  amountToString,
+  decimalToString,
+  parseAmount,
+  parseDecimal,
+  parseMinor,
+} from './decimal'
+import { MoneyInputError, type MoneyInputErrorCode } from './errors'
+
+function codeOf(fn: () => unknown): MoneyInputErrorCode | undefined {
+  try {
+    fn()
+  } catch (error) {
+    if (error instanceof MoneyInputError) return error.code
+    throw error
+  }
+  return undefined
+}
+
+describe('parseDecimal', () => {
+  const strict = { maxScale: 4, allowNegative: true }
+
+  it.each([
+    ['0', 0n, 0],
+    ['12.34', 1234n, 2],
+    ['-0.5', -5n, 1],
+    ['007', 7n, 0],
+  ])('%s → %s / 10^%s', (input, coefficient, scale) => {
+    expect(parseDecimal(input, strict)).toEqual({ coefficient, scale })
+  })
+
+  it.each(['', '.5', '5.', '+5', '1e3', ' 5', '5 ', '1,5', '1_000', '--1'])(
+    'rejects %j',
+    (input) => {
+      expect(codeOf(() => parseDecimal(input, strict))).toBe('INVALID_DECIMAL')
+    },
+  )
+
+  it('rejects too many decimals, too long, and negatives when not allowed', () => {
+    expect(codeOf(() => parseDecimal('1.23456', strict))).toBe(
+      'TOO_MANY_DECIMALS',
+    )
+    expect(codeOf(() => parseDecimal('1'.repeat(41), strict))).toBe('TOO_LONG')
+    expect(
+      codeOf(() => parseDecimal('-1', { maxScale: 2, allowNegative: false })),
+    ).toBe('NEGATIVE_NOT_ALLOWED')
+  })
+
+  it('treats "-0" as zero even when negatives are not allowed', () => {
+    expect(parseDecimal('-0', { maxScale: 2, allowNegative: false })).toEqual({
+      coefficient: 0n,
+      scale: 0,
+    })
+  })
+})
+
+describe('decimalToString', () => {
+  it.each([
+    [0n, 2, '0.00'],
+    [5n, 2, '0.05'],
+    [-5n, 3, '-0.005'],
+    [4850n, 0, '4850'],
+    [123456789012345678901234567890n, 2, '1234567890123456789012345678.90'],
+  ])('(%s, %s) → %s', (coefficient, scale, text) => {
+    expect(decimalToString(coefficient, scale)).toBe(text)
+  })
+})
+
+describe('parseAmount / amountToString', () => {
+  it('uses each currency’s minor units', () => {
+    expect(parseAmount('24.5', 'USD')).toBe(2450n)
+    expect(parseAmount('4850', 'JPY')).toBe(4850n)
+    expect(parseAmount('1.005', 'KWD')).toBe(1005n)
+    expect(amountToString(2450n, 'USD')).toBe('24.50')
+    expect(amountToString(-1005n, 'KWD')).toBe('-1.005')
+  })
+
+  it('rejects more decimals than the currency has, instead of rounding', () => {
+    expect(codeOf(() => parseAmount('1.5', 'JPY'))).toBe('TOO_MANY_DECIMALS')
+    expect(codeOf(() => parseAmount('0.125', 'USD'))).toBe('TOO_MANY_DECIMALS')
+  })
+
+  it('rejects negatives unless allowed, and out-of-range amounts', () => {
+    expect(codeOf(() => parseAmount('-1', 'USD'))).toBe('NEGATIVE_NOT_ALLOWED')
+    expect(parseAmount('-1', 'USD', { allowNegative: true })).toBe(-100n)
+    expect(codeOf(() => parseAmount('10000000000000', 'USD'))).toBe(
+      'AMOUNT_OUT_OF_RANGE',
+    )
+    expect(parseAmount('9999999999999.99', 'USD')).toBe(MAX_ABS_AMOUNT_MINOR)
+  })
+
+  it('round-trips every in-range amount in every currency', () => {
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: -MAX_ABS_AMOUNT_MINOR, max: MAX_ABS_AMOUNT_MINOR }),
+        fc.constantFrom(...SUPPORTED_CURRENCIES),
+        (minor, currency) => {
+          const text = amountToString(minor, currency)
+          expect(parseAmount(text, currency, { allowNegative: true })).toBe(
+            minor,
+          )
+        },
+      ),
+    )
+  })
+})
+
+describe('parseMinor', () => {
+  it('parses integer minor units sent as strings', () => {
+    expect(parseMinor('2450')).toBe(2450n)
+    expect(parseMinor('-1')).toBe(-1n)
+    expect(codeOf(() => parseMinor('24.50'))).toBe('TOO_MANY_DECIMALS')
+    expect(codeOf(() => parseMinor('1000000000000000'))).toBe(
+      'AMOUNT_OUT_OF_RANGE',
+    )
+  })
+})
