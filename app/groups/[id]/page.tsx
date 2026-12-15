@@ -1,9 +1,23 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
+import {
+  applyFilters,
+  canonicalSearch,
+  DEFAULT_FILTERS,
+  describeFilters,
+  effectiveFilters,
+  filterChips,
+  isFiltering,
+  parseFilters,
+  toChartFilters,
+  withFilters,
+} from '@/lib/dashboard/filters'
+import { money } from '@/lib/dashboard/present'
+import type { ExpenseItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
 import { isUuid } from '@/lib/uuid'
 import { ActivityList } from '../_components/activity-list'
@@ -17,10 +31,12 @@ import {
 } from '../_components/add-expense/expense-sheet'
 import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
 import { BalanceCard } from '../_components/balance-card'
+import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
+import { SpendingBreakdown } from '../_components/spending-breakdown'
 
 const FALLBACK_TITLE = 'Group · Expense Splitter'
 
@@ -40,13 +56,16 @@ export async function generateMetadata({
   }
 }
 
-export default function GroupPage({ params }: PageProps<'/groups/[id]'>) {
+export default function GroupPage({
+  params,
+  searchParams,
+}: PageProps<'/groups/[id]'>) {
   return (
     <main>
       <Suspense
         fallback={<p className="text-text-secondary">Loading the group…</p>}
       >
-        <Dashboard params={params} />
+        <Dashboard params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   )
@@ -54,7 +73,8 @@ export default function GroupPage({ params }: PageProps<'/groups/[id]'>) {
 
 async function Dashboard({
   params,
-}: Pick<PageProps<'/groups/[id]'>, 'params'>) {
+  searchParams,
+}: Pick<PageProps<'/groups/[id]'>, 'params' | 'searchParams'>) {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
   // A UUID in any case names the same group; ids compare in lower case.
@@ -70,6 +90,25 @@ async function Dashboard({
   ])
   if (!dashboard || !userId) notFound()
   const { group, members, balances, activity } = dashboard
+
+  // Filters (#14) narrow the activity list and the breakdown, never the
+  // balances: those come only from the snapshot's balances, as unfiltered.
+  const rawParams = await searchParams
+  const query = toSearch(rawParams)
+  const parsed = parseFilters(rawParams, {
+    categories: dashboard.categories.map((c) => c.name),
+    memberIds: members.map((m) => m.id),
+  })
+  const canonical = canonicalSearch(query.toString(), parsed.filters)
+  if (canonical !== null) redirect(`/groups/${id}${canonical}`)
+  const filters = effectiveFilters(parsed)
+  const filtering = isFiltering(filters)
+  const shown = filtering ? applyFilters(activity, filters) : activity
+  const shownExpenses = shown.filter(
+    (item): item is ExpenseItem => item.kind === 'expense',
+  )
+  const emptyMessage = filtering ? 'Nothing matches these filters.' : undefined
+  const memberNames = new Map(members.map((m) => [m.id, m.name]))
   const you = members.find((m) => m.isYou)
   const yourBalance = you && balances?.get(you.id)
   const ctx = you && entryContext(dashboard, userId, you.id)
@@ -108,9 +147,53 @@ async function Dashboard({
           )}
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
+          <section aria-labelledby="filters" className="space-y-2">
+            <h2 id="filters" className="sr-only">
+              Filters
+            </h2>
+            <FilterPanel
+              categories={dashboard.categories.map((c) => c.name)}
+              members={members.map((m) => ({
+                id: m.id,
+                name: memberLabel(m),
+              }))}
+              filters={parsed.filters}
+              rangeError={parsed.rangeError}
+              chips={filterChips(filters, memberNames).map((chip) => ({
+                key: chip.key,
+                label: chip.label,
+                href: `/groups/${id}${withFilters(query.toString(), chip.without)}`,
+              }))}
+              clearHref={
+                filtering || parsed.rangeError
+                  ? `/groups/${id}${withFilters(query.toString(), DEFAULT_FILTERS)}`
+                  : null
+              }
+              message={resultMessage(
+                shownExpenses,
+                group.currency,
+                filtering ? describeFilters(filters, memberNames) : null,
+              )}
+            />
+          </section>
           {ctx && <PendingExpenses />}
-          <ActivityList group={group} members={members} activity={activity} />
-          <GroupCharts group={group} members={members} activity={activity} />
+          <ActivityList
+            group={group}
+            members={members}
+            activity={shown}
+            emptyMessage={emptyMessage}
+          />
+          <GroupCharts
+            group={group}
+            members={members}
+            activity={activity}
+            filters={toChartFilters(filters)}
+          />
+          <SpendingBreakdown
+            group={group}
+            expenses={shownExpenses}
+            emptyMessage={emptyMessage ?? 'No expenses yet.'}
+          />
         </div>
       </div>
       {ctx && (
@@ -165,4 +248,40 @@ function entryContext(
     })),
     categories: dashboard.categories,
   }
+}
+
+/** The request's query, repeated params kept (parseFilters drops them). */
+function toSearch(
+  params: Record<string, string | string[] | undefined>,
+): URLSearchParams {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    for (const v of Array.isArray(value) ? value : [value]) {
+      if (v !== undefined) query.append(key, v)
+    }
+  }
+  return query
+}
+
+function memberLabel(m: DashboardData['members'][number]): string {
+  if (m.isYou) return `${m.name} (you)`
+  if (m.removed) return `${m.name} (removed)`
+  return m.name
+}
+
+/** "3 expenses, $123.45 · Food & Drink · paid by Alex" */
+function resultMessage(
+  expenses: readonly ExpenseItem[],
+  currency: DashboardData['group']['currency'],
+  description: string | null,
+): string {
+  const n = expenses.length
+  const count = `${n} expense${n === 1 ? '' : 's'}`
+  const total = money(
+    expenses.reduce((sum, e) => sum + e.groupAmount, 0n),
+    currency,
+  )
+  return description === null
+    ? `All ${count}, ${total}`
+    : `${count}, ${total} · ${description}`
 }

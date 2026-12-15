@@ -20,7 +20,7 @@ export function chartExpenses(
   items: readonly ChartActivity[],
   filters: ChartFilters = {},
 ): ChartExpense[] {
-  const { from, to, categories, memberIds } = filters
+  const { from, to, categories, memberIds, memberRole = 'any' } = filters
   const categorySet = categories?.length ? new Set(categories) : null
   const memberSet = memberIds?.length ? new Set(memberIds) : null
   return items.filter(
@@ -30,8 +30,9 @@ export function chartExpenses(
       (!to || item.occurredOn <= to) &&
       (!categorySet || categorySet.has(item.category.name)) &&
       (!memberSet ||
-        memberSet.has(item.payerId) ||
-        item.splits.some((s) => memberSet.has(s.memberId))),
+        (memberRole !== 'participant' && memberSet.has(item.payerId)) ||
+        (memberRole !== 'payer' &&
+          item.splits.some((s) => memberSet.has(s.memberId)))),
   )
 }
 
@@ -153,6 +154,9 @@ export function spendingOverTime(
   expenses: readonly ChartExpense[],
   range: Pick<ChartFilters, 'from' | 'to'> = {},
 ): SpendingSeries {
+  // Nothing matched: no series, so the chart shows its empty message
+  // instead of a zero line across an explicit range.
+  if (expenses.length === 0) return { granularity: 'day', buckets: [] }
   const days = expenses.map((e) => e.occurredOn).sort()
   const from = range.from ?? days[0]
   const to = range.to ?? days.at(-1)
