@@ -256,7 +256,7 @@ describe('post-migrate checks', () => {
     [
       'receipts readable',
       'grant select on public.ledger_receipts to authenticated',
-      /ledger_receipts column grants/,
+      /column grants are wrong/,
     ],
     [
       'a policy on ledger_receipts',
@@ -338,6 +338,61 @@ describe('post-migrate checks', () => {
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /record_settlement accepted a stranger/,
+    ],
+    // #16: group and member writes.
+    [
+      'actor_receipts readable',
+      'grant select on public.actor_receipts to authenticated',
+      /column grants are wrong/,
+    ],
+    [
+      'actor_receipts with RLS off',
+      'alter table public.actor_receipts disable row level security',
+      /RLS off/,
+    ],
+    [
+      'add_member for anon',
+      'grant execute on function public.add_member(uuid, uuid, text, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a group-write helper callable by authenticated',
+      'grant execute on function public.authorize_group(uuid, uuid, boolean) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'a STABLE delete_group',
+      'alter function public.delete_group(uuid, uuid, text) stable',
+      /group writes: volatility/,
+    ],
+    [
+      'an old add_member overload left behind',
+      `create function public.add_member(p_group_id uuid) returns jsonb
+       language sql volatile security invoker set search_path = '' as $$ select null::jsonb $$;
+       revoke all on function public.add_member(uuid) from public, anon, authenticated, service_role`,
+      /group writes: .* overloads/,
+    ],
+    [
+      'actor_receipts cascading from groups',
+      `alter table public.actor_receipts add column group_id uuid
+         references public.groups (id) on delete cascade`,
+      /actor_receipts references groups/,
+    ],
+    [
+      'seed_guest back on its own lock',
+      `create or replace function public.seed_guest()
+       returns table (group_id uuid, sample_id text) language plpgsql volatile
+       security definer set search_path = '' as $$ begin
+         perform pg_advisory_xact_lock(1); return; end $$`,
+      /seed_guest is not on the owned-groups lock/,
+    ],
+    [
+      'remove_member accepting a stranger',
+      `create or replace function public.remove_member(
+         p_group_id uuid, p_request_id uuid, p_member_id uuid)
+       returns jsonb language sql volatile security definer
+       set search_path = '' as $$ select '{}'::jsonb $$`,
+      /a group write accepted a stranger/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()

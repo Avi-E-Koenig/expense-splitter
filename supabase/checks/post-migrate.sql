@@ -112,8 +112,8 @@ $$;
 do $$
 declare
   tables constant text[] := array[
-    'categories', 'expense_splits', 'expenses', 'groups', 'guest_seeds',
-    'ledger_receipts', 'members', 'settlements'
+    'actor_receipts', 'categories', 'expense_splits', 'expenses', 'groups',
+    'guest_seeds', 'ledger_receipts', 'members', 'settlements'
   ];
   readable constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'groups', 'settlements'
@@ -162,7 +162,8 @@ begin
   end if;
 
   -- Policies: exactly the expected ones (table, name, SELECT, role,
-  -- permissive, predicate); none on guest_seeds or ledger_receipts.
+  -- permissive, predicate); none on guest_seeds, ledger_receipts or
+  -- actor_receipts.
   select array_agg(format('%s|%s|%s|%s|%s|%s', c.relname, p.polname, p.polcmd,
                           (select array_agg(r::regrole::text order by r)
                              from unnest(p.polroles) r),
@@ -207,8 +208,9 @@ begin
   if has_column_privilege('authenticated', 'public.members', 'email', 'SELECT')
      or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
-     or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT') then
-    raise exception 'ledger: members/guest_seeds/ledger_receipts column grants are wrong';
+     or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT')
+     or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT') then
+    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts column grants are wrong';
   end if;
 
   -- The view runs as the caller, so the tables' RLS applies.
@@ -241,11 +243,12 @@ begin
 
   -- Functions: owned by the migrating role, search_path pinned. The
   -- definers (is_group_member, seed_guest, save_expense,
-  -- record_settlement), ledger_amount
+  -- record_settlement, and #16's create/update/delete_group and
+  -- add/restore/rename/remove_member), ledger_amount
   -- (the view calls it as the caller), get_group_snapshot and
   -- get_group_list (invokers):
   -- EXECUTE for authenticated only. Trigger, seed and lock internals
-  -- (lock_group_ledger): nobody.
+  -- (lock_group_ledger, lock_owned_groups) and #16's helpers: nobody.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
     from pg_catalog.pg_proc p
    where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
@@ -262,7 +265,14 @@ begin
             'public.is_group_member(uuid)'::regprocedure,
             'public.seed_guest()'::regprocedure,
             'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
-            'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure))
+            'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
+            'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
+            'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
+            'public.delete_group(uuid, uuid, text)'::regprocedure,
+            'public.add_member(uuid, uuid, text, text)'::regprocedure,
+            'public.restore_member(uuid, uuid, uuid)'::regprocedure,
+            'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
+            'public.remove_member(uuid, uuid, uuid)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -270,6 +280,13 @@ begin
                'public.ledger_amount(numeric)'::regprocedure,
                'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
                'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
+               'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
+               'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
+               'public.delete_group(uuid, uuid, text)'::regprocedure,
+               'public.add_member(uuid, uuid, text, text)'::regprocedure,
+               'public.restore_member(uuid, uuid, uuid)'::regprocedure,
+               'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
+               'public.remove_member(uuid, uuid, uuid)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -372,6 +389,56 @@ begin
 end
 $$;
 
+-- #16: group and member writes. Owner, search_path, definer flags and
+-- EXECUTE grants are in the ledger block above; this adds one overload
+-- each, volatility, the actor_receipts key, and seed_guest on the
+-- owned-groups lock (so the 20-group limit covers seeding).
+do $$
+declare
+  writes constant text[] := array[
+    'add_member', 'create_group', 'delete_group', 'lock_owned_groups',
+    'remove_member', 'rename_member', 'restore_member', 'update_group'
+  ];
+  n integer;
+  bad text;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = any (writes);
+  if n <> cardinality(writes) then
+    raise exception 'group writes: % overloads of %, expected %', n, writes,
+      cardinality(writes);
+  end if;
+  select string_agg(p.proname, ', ') into bad
+    from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = any (writes)
+     and (p.provolatile <> 'v'
+          or p.prosecdef is distinct from (p.proname <> 'lock_owned_groups'));
+  if bad is not null then
+    raise exception 'group writes: volatility or security mode changed: %', bad;
+  end if;
+  if not exists (
+    select 1 from pg_catalog.pg_constraint c
+     where c.conrelid = 'public.actor_receipts'::regclass and c.contype = 'p'
+       and pg_catalog.pg_get_constraintdef(c.oid) = 'PRIMARY KEY (actor, request_id)'
+  ) then
+    raise exception 'group writes: actor_receipts primary key changed';
+  end if;
+  -- Not cascading from groups: a create/delete receipt outlives its group.
+  if exists (
+    select 1 from pg_catalog.pg_constraint c
+     where c.conrelid = 'public.actor_receipts'::regclass and c.contype = 'f'
+       and c.confrelid = 'public.groups'::regclass
+  ) then
+    raise exception 'group writes: actor_receipts references groups';
+  end if;
+  if pg_catalog.pg_get_functiondef('public.seed_guest()'::regprocedure)
+     not like '%public.lock_owned_groups(uid)%' then
+    raise exception 'group writes: seed_guest is not on the owned-groups lock';
+  end if;
+  raise notice 'group writes: 7 RPCs, owned-groups lock, actor receipts OK';
+end
+$$;
+
 -- #7 behavioural smoke, as a real API caller would run it: role
 -- authenticated with a JWT for a user who exists nowhere. They must not be
 -- a member of an existing group, and every RLS'd table and the balance
@@ -441,6 +508,30 @@ begin
     if sqlerrm <> 'NOT_A_MEMBER' then
       raise exception 'ledger smoke: record_settlement said %, expected NOT_A_MEMBER', sqlerrm;
     end if;
+  end;
+  -- #16: every group-scoped write refuses a stranger (create_group is
+  -- left out: it writes for anyone, and this transaction is read-only).
+  declare
+    g constant uuid := current_setting('post_migrate.group')::uuid;
+    call_sql text;
+  begin
+    foreach call_sql in array array[
+      'select public.update_group($1, gen_random_uuid(), ''x'', null, ''USD'')',
+      'select public.delete_group($1, gen_random_uuid(), ''0'')',
+      'select public.add_member($1, gen_random_uuid(), ''x'', ''#000000'')',
+      'select public.restore_member($1, gen_random_uuid(), gen_random_uuid())',
+      'select public.rename_member($1, gen_random_uuid(), gen_random_uuid(), ''x'')',
+      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())'
+    ] loop
+      begin
+        execute call_sql using g;
+        raise exception 'ledger smoke: a group write accepted a stranger: %', call_sql;
+      exception when insufficient_privilege then
+        if sqlerrm <> 'NOT_A_MEMBER' then
+          raise exception 'ledger smoke: % said %, expected NOT_A_MEMBER', call_sql, sqlerrm;
+        end if;
+      end;
+    end loop;
   end;
   raise notice 'ledger smoke: a stranger sees nothing and writes nothing';
 end
