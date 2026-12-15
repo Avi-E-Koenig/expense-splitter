@@ -14,9 +14,12 @@
  * DB_URL). It does not stop deliberate forwarding, e.g. an SSH tunnel or
  * port-forward on 127.0.0.1:54322 to a remote database.
  */
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-const MIN_PORT = 54300
-const MAX_PORT = 54999
+import {
+  LOCAL_HOSTS,
+  MAX_PORT,
+  MIN_PORT,
+  isLocalStackPort,
+} from '../local-stack'
 
 export function assertLocalDbUrl(raw: string | undefined): string {
   if (!raw) {
@@ -38,13 +41,10 @@ export function assertLocalDbUrl(raw: string | undefined): string {
     throw new Error('DB_URL is not a URL')
   }
   // Never echo the URL: it may hold a password.
-  const port = Number(url.port)
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !LOCAL_HOSTS.has(url.hostname) ||
-    !Number.isInteger(port) ||
-    port < MIN_PORT ||
-    port > MAX_PORT
+    !isLocalStackPort(url.port)
   ) {
     throw new Error(
       `DB_URL must point at a local Supabase stack (127.0.0.1/localhost/::1, port ${MIN_PORT}–${MAX_PORT}); refusing to connect`,

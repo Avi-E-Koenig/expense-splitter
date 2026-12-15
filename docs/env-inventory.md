@@ -18,8 +18,9 @@ Rules:
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (no guest entry) | #3, #7 |
 | `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                | #7     |
 | `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
-| `CURRENCY_API_BASE_URL`                | Server | ExchangeRate-API base URL                                           | Placeholder                 | Set                | Not set                  | #11    |
 | `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
+
+Test-only (never in an app deployment): `E2E_SUPABASE=1` and `MAILPIT_URL` let the auth e2e specs run against a local stack ([auth.md](auth.md#tests)).
 
 ## Supabase dashboard (hosted project, set by Avi)
 
@@ -32,7 +33,7 @@ Supabase reads these itself: they are never app variables.
 | Turnstile secret key (`TURNSTILE_SECRET_KEY`)                                                                | Auth → Bot protection     | CAPTCHA on sign-up and anonymous sign-in            | #4     |
 | Site URL + redirect allow-list                                                                               | Auth → URL configuration  | OAuth and email link redirects                      | #4     |
 
-Locally, `supabase/config.jsonc` holds the equivalent settings and Mailpit catches every email (no SMTP credentials).
+Locally, `supabase/config.jsonc` holds the equivalent settings (CAPTCHA with Cloudflare's public always-pass test secret, never a real one) and Mailpit catches every email (no SMTP credentials). See [auth.md](auth.md).
 
 ## Staging Supabase project (set by Avi)
 

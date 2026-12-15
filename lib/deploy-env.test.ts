@@ -9,6 +9,7 @@ vi.mock('../supabase/targets.json', () => ({
 }))
 
 const {
+  browserSupabaseConfig,
   canUsePrivileged,
   credentialNames,
   deployEnvProblems,
@@ -22,6 +23,7 @@ const {
 const PROD_URL = 'https://prodprodprodprodprod.supabase.co'
 const STAGING_URL = 'https://stagstagstagstagstag.supabase.co'
 const KEY = 'sb_publishable_x'
+const SITE_KEY = '0x4AAAAAAAexample'
 
 describe('supabaseRefOf', () => {
   it('reads the ref of a hosted project, "local" for a local stack', () => {
@@ -283,6 +285,40 @@ describe('supabasePublicConfig', () => {
   })
 })
 
+describe('browserSupabaseConfig', () => {
+  // The browser bundle sees only NEXT_PUBLIC_* values, not VERCEL_ENV, so
+  // it checks shape; which project a deployment uses is the build guard's
+  // and the server's job.
+  it('returns the pair for a hosted or local URL', () => {
+    for (const url of [PROD_URL, STAGING_URL, 'http://127.0.0.1:54621']) {
+      expect(
+        browserSupabaseConfig({
+          NEXT_PUBLIC_SUPABASE_URL: url,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        }),
+      ).toEqual({ url, key: KEY })
+    }
+  })
+
+  it('rejects a bad URL or anything but a publishable key', () => {
+    const cases = [
+      { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY },
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://evil.example',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      },
+      { NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      {
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_x',
+      },
+    ]
+    for (const env of cases) {
+      expect(() => browserSupabaseConfig(env)).toThrow(/NEXT_PUBLIC_SUPABASE/)
+    }
+  })
+})
+
 describe('deployEnvProblems', () => {
   it('passes a clean preview', () => {
     expect(
@@ -305,12 +341,76 @@ describe('deployEnvProblems', () => {
     ).toEqual(['Credentials in a preview: VERCEL_AUTOMATION_BYPASS_SECRET'])
   })
 
+  it('fails production without a real Turnstile site key', () => {
+    const base = {
+      VERCEL_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+    }
+    expect(deployEnvProblems(base)).toEqual([
+      'NEXT_PUBLIC_TURNSTILE_SITE_KEY missing',
+    ])
+    for (const testKey of [
+      '1x00000000000000000000AA',
+      '2x00000000000000000000AB',
+      '1x00000000000000000000BB',
+      '2x00000000000000000000BB',
+      '3x00000000000000000000FF',
+    ]) {
+      expect(
+        deployEnvProblems({ ...base, NEXT_PUBLIC_TURNSTILE_SITE_KEY: testKey }),
+      ).toEqual(['NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key'])
+    }
+  })
+
+  it.each(['production', 'preview'])(
+    '%s: a site key must have the live format',
+    (VERCEL_ENV) => {
+      const env = {
+        VERCEL_ENV,
+        NEXT_PUBLIC_SUPABASE_URL:
+          VERCEL_ENV === 'production' ? PROD_URL : STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      }
+      for (const bad of [
+        '0x4short',
+        '0xAAAAAAAAAAAAAAAA',
+        'sitekey-123456789',
+      ]) {
+        expect(
+          deployEnvProblems({ ...env, NEXT_PUBLIC_TURNSTILE_SITE_KEY: bad }),
+        ).toEqual([
+          'NEXT_PUBLIC_TURNSTILE_SITE_KEY is not a live site key (0x4…)',
+        ])
+      }
+      expect(
+        deployEnvProblems({ ...env, NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY }),
+      ).toEqual([])
+    },
+  )
+
+  it('a preview rejects a test site key but may have none', () => {
+    const preview = {
+      VERCEL_ENV: 'preview',
+      NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+    }
+    expect(deployEnvProblems(preview)).toEqual([])
+    expect(
+      deployEnvProblems({
+        ...preview,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
+      }),
+    ).toEqual(['NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key'])
+  })
+
   it('allows server credentials in production', () => {
     expect(
       deployEnvProblems({
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
     ).toEqual([])
@@ -337,6 +437,7 @@ describe('health', () => {
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
     ).toEqual({ status: 200, body: { ok: true } })
