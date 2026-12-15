@@ -4,13 +4,16 @@
 # env file and are never printed: the PATCH response (which can echo them) is
 # discarded, and the follow-up GET compares secrets without showing them.
 #
-# Usage: scripts/configure-prod-auth.sh <A|B|C> [env-file]
+# Usage: scripts/configure-prod-auth.sh <A|B|C|D> [env-file]
 #   A  Site URL https://split.avi-koenig.dev, redirect allow-list
 #      (/auth/callback only), Forward Email SMTP sending as
 #      noreply@avi-koenig.dev ("Expense Splitter")
 #   B  Google provider on (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET)
 #   C  CAPTCHA on with Turnstile (TURNSTILE_SECRET_KEY), anonymous sign-in on,
 #      manual identity linking on (guest conversion with linkIdentity)
+#   D  Email templates from supabase/templates/ (sign-up confirmation,
+#      password reset, email change: token_hash links to /auth/callback, #17)
+#      and the email rate limit raised to 30 an hour. No secrets.
 # Default env file: ~/.config/expense-splitter/.env (chmod 600).
 # Needs the Supabase CLI login (~/.supabase/access-token).
 # Run without CONFIRM for a preflight that changes nothing. Confirm by typing
@@ -19,13 +22,13 @@
 set -euo pipefail
 set +x # never trace: the commands below handle secret values
 
-batch="${1:?usage: configure-prod-auth.sh <A|B|C> [env-file]}"
+batch="${1:?usage: configure-prod-auth.sh <A|B|C|D> [env-file]}"
 env_file="${2:-$HOME/.config/expense-splitter/.env}"
 token_file="$HOME/.supabase/access-token"
 site="https://split.avi-koenig.dev"
 fail() { echo "configure-prod-auth: $*" >&2; exit 1; }
 
-[[ "$batch" =~ ^[ABC]$ ]] || fail "unknown batch: $batch (A, B or C)"
+[[ "$batch" =~ ^[ABCD]$ ]] || fail "unknown batch: $batch (A, B, C or D)"
 [[ -f "$env_file" ]] || fail "no such file: $env_file"
 [[ "$(stat -c %a "$env_file")" == 600 ]] || fail "$env_file must be chmod 600"
 [[ -s "$token_file" ]] || fail "no Supabase CLI login ($token_file)"
@@ -98,6 +101,32 @@ case "$batch" in
     expect='{"security_captcha_enabled":true,"security_captcha_provider":"turnstile","external_anonymous_users_enabled":true,"security_manual_linking_enabled":true}'
     secrets="security_captcha_secret:TURNSTILE_SECRET"
     ;;
+  D)
+    plan="email templates confirmation, recovery, email_change from supabase/templates/ (token_hash links); rate_limit_email_sent=30"
+    # Each template must link to the callback with its own type, and
+    # nothing else (no {{ .ConfirmationURL }}, which skips /auth/confirm).
+    for pair in confirmation:signup recovery:recovery email_change:email_change; do
+      file="supabase/templates/${pair%%:*}.html"
+      [[ -s "$file" ]] || fail "missing template: $file"
+      link='href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type='"${pair#*:}"'"'
+      [[ "$(grep -o 'href="[^"]*"' "$file")" == "$link" ]] ||
+        fail "$file must have exactly one link, $link"
+    done
+    build='(() => {
+      const read = (n) => require("node:fs").readFileSync(`supabase/templates/${n}.html`, "utf8")
+      return {
+        mailer_subjects_confirmation: "Confirm your email address",
+        mailer_templates_confirmation_content: read("confirmation"),
+        mailer_subjects_recovery: "Reset your password",
+        mailer_templates_recovery_content: read("recovery"),
+        mailer_subjects_email_change: "Confirm your new email address",
+        mailer_templates_email_change_content: read("email_change"),
+        rate_limit_email_sent: 30,
+      }
+    })()'
+    expect="$(node -e "process.stdout.write(JSON.stringify($build))")"
+    secrets=""
+    ;;
 esac
 
 # Sends the token from a file descriptor, never argv.
@@ -146,7 +175,7 @@ EXPECT="$expect" SECRETS="$secrets" node -e '
     if (!ok) bad++
     console.log(`  ${ok ? "OK  " : "DIFF"} ${k}${ok ? "" : " (differs from the expected value)"}`)
   }
-  for (const pair of process.env.SECRETS.split(" ")) {
+  for (const pair of process.env.SECRETS.split(" ").filter(Boolean)) {
     const [k, local] = pair.split(":")
     const got = d[k]
     const mine = process.env[local]

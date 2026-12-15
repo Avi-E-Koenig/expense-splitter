@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const PROD = 'xzgnpsbtdyifmckzbkjz'
@@ -97,9 +98,11 @@ function runScript(
   home: string,
   env: Record<string, string> = {},
   routes: Record<string, Route> = {},
+  cwd?: string,
 ) {
   const log = join(home, 'curl.log')
-  const r = spawnSync('bash', [script, ...args], {
+  const r = spawnSync('bash', [resolve(script), ...args], {
+    cwd,
     env: {
       PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
       HOME: home,
@@ -197,13 +200,16 @@ describe('configure-prod-auth.sh', () => {
     expect(calls).toEqual([])
   })
 
-  it.each(['A', 'B', 'C'])('batch %s stops without CONFIRM=<ref>', (batch) => {
-    const { status, out, calls } = configure(batch, {}, { confirm: '' })
-    expect(status).toBe(1)
-    expect(out).toContain('Preflight OK')
-    expect(out).toContain('not confirmed; nothing changed')
-    expect(calls).toEqual([])
-  })
+  it.each(['A', 'B', 'C', 'D'])(
+    'batch %s stops without CONFIRM=<ref>',
+    (batch) => {
+      const { status, out, calls } = configure(batch, {}, { confirm: '' })
+      expect(status).toBe(1)
+      expect(out).toContain('Preflight OK')
+      expect(out).toContain('not confirmed; nothing changed')
+      expect(calls).toEqual([])
+    },
+  )
 
   it('stops on a CONFIRM for the wrong project', () => {
     const { status, out, calls } = configure(
@@ -231,6 +237,67 @@ describe('configure-prod-auth.sh', () => {
     const verify = out.slice(out.indexOf('OK   site_url'))
     expect(verify).not.toContain('split.avi-koenig.dev')
     expect(verify).not.toContain('Expense Splitter')
+  })
+
+  it('applies batch D: the repo templates, their subjects and the rate', () => {
+    const template = (n: string) =>
+      readFileSync(`supabase/templates/${n}.html`, 'utf8')
+    const applied = {
+      mailer_subjects_confirmation: 'Confirm your email address',
+      mailer_templates_confirmation_content: template('confirmation'),
+      mailer_subjects_recovery: 'Reset your password',
+      mailer_templates_recovery_content: template('recovery'),
+      mailer_subjects_email_change: 'Confirm your new email address',
+      mailer_templates_email_change_content: template('email_change'),
+      rate_limit_email_sent: 30,
+    }
+    // Batch D needs no env entries.
+    const { status, out, calls } = configure(
+      'D',
+      {
+        [`PATCH ${API}`]: { status: 200 },
+        [`GET ${API}`]: { status: 200, body: applied },
+      },
+      { entries: {} },
+    )
+    expect(status).toBe(0)
+    expect(JSON.parse(calls[0].stdin)).toEqual(applied)
+    expect(out).toContain('OK   mailer_templates_recovery_content')
+    expect(out).toContain('Batch applied and verified.')
+  })
+
+  it.each([
+    ['a Supabase verify link', '{{ .ConfirmationURL }}'],
+    [
+      'the wrong type',
+      '{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=signup',
+    ],
+  ])('batch D refuses a recovery template with %s', (_, href) => {
+    // A copy of the repo files the script reads, with one template changed.
+    const root = mkdtempSync(join(tmpdir(), 'auth-templates-'))
+    cpSync('supabase/targets.json', join(root, 'supabase/targets.json'))
+    cpSync('supabase/templates', join(root, 'supabase/templates'), {
+      recursive: true,
+    })
+    const file = join(root, 'supabase/templates/recovery.html')
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace(/href="[^"]*"/, `href="${href}"`),
+    )
+    const { home, envFile } = sandbox({})
+    const { status, out, calls } = runScript(
+      'scripts/configure-prod-auth.sh',
+      ['D', envFile],
+      home,
+      { CONFIRM: PROD },
+      {},
+      root,
+    )
+    expect(status).toBe(1)
+    expect(out).toContain(
+      'supabase/templates/recovery.html must have exactly one link',
+    )
+    expect(calls).toEqual([])
   })
 
   it('reports a mismatch without the value', () => {
