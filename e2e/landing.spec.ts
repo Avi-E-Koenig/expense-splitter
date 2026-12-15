@@ -150,8 +150,11 @@ test('the preview image, robots.txt, sitemap.xml and favicon.ico are served', as
   expect(og.headers()['content-type']).toBe('image/png')
   const robots = await request.get('/robots.txt')
   expect(robots.status()).toBe(200)
-  // A local or CI build is not production: everything is disallowed.
-  expect(await robots.text()).toContain('Disallow: /')
+  // A local or CI build is not production: everything is disallowed and
+  // the production sitemap line is absent.
+  const robotsText = await robots.text()
+  expect(robotsText).toMatch(/^Disallow: \/$/m)
+  expect(robotsText).not.toMatch(/^Sitemap:/m)
   const sitemap = await request.get('/sitemap.xml')
   expect(sitemap.status()).toBe(200)
   expect(await sitemap.text()).not.toContain('/guest')
