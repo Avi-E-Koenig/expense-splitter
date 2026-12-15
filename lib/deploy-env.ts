@@ -147,6 +147,25 @@ export function supabasePublicConfig(env: Env): { url: string; key: string } {
   }
 }
 
+/**
+ * The same pair for the browser client. The browser bundle carries only
+ * NEXT_PUBLIC_* values (not VERCEL_ENV), so this checks their shape; the
+ * build guard and supabasePublicConfig on the server already pinned which
+ * project this deployment may use.
+ */
+export function browserSupabaseConfig(env: Env): { url: string; key: string } {
+  if (!supabaseRefOf(env)) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL missing or invalid')
+  }
+  const key = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? ''
+  if (!PUBLISHABLE_KEY.test(key)) {
+    throw new Error(
+      'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY missing or not a publishable key',
+    )
+  }
+  return { url: env.NEXT_PUBLIC_SUPABASE_URL!, key }
+}
+
 // Messages name variables and environments, never a value.
 function supabaseConfigProblem(env: Env): string | null {
   const vercelEnv = vercelEnvOf(env)

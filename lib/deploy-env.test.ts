@@ -9,6 +9,7 @@ vi.mock('../supabase/targets.json', () => ({
 }))
 
 const {
+  browserSupabaseConfig,
   canUsePrivileged,
   credentialNames,
   deployEnvProblems,
@@ -280,6 +281,40 @@ describe('supabasePublicConfig', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
       }),
     ).toThrow(/staging/)
+  })
+})
+
+describe('browserSupabaseConfig', () => {
+  // The browser bundle sees only NEXT_PUBLIC_* values, not VERCEL_ENV, so
+  // it checks shape; which project a deployment uses is the build guard's
+  // and the server's job.
+  it('returns the pair for a hosted or local URL', () => {
+    for (const url of [PROD_URL, STAGING_URL, 'http://127.0.0.1:54621']) {
+      expect(
+        browserSupabaseConfig({
+          NEXT_PUBLIC_SUPABASE_URL: url,
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        }),
+      ).toEqual({ url, key: KEY })
+    }
+  })
+
+  it('rejects a bad URL or anything but a publishable key', () => {
+    const cases = [
+      { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY },
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://evil.example',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      },
+      { NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      {
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_x',
+      },
+    ]
+    for (const env of cases) {
+      expect(() => browserSupabaseConfig(env)).toThrow(/NEXT_PUBLIC_SUPABASE/)
+    }
   })
 })
 
