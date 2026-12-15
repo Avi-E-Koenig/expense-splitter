@@ -27,9 +27,10 @@ const NOUN: Record<Exclude<SplitType, 'equal'>, string> = {
 
 const input =
   'min-h-11 w-28 rounded-md border border-border bg-surface px-3 text-right text-text-primary tabular-nums aria-invalid:border-error'
-// Wraps to two columns when narrow (320px, 200% text) instead of clipping.
+// The group is an auto-fit grid of 8rem columns: as text grows (200%) or
+// the sheet narrows (320px) it drops to fewer columns instead of clipping.
 const segment =
-  'inline-flex min-h-11 items-center justify-center rounded px-2 text-center text-sm font-semibold has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-focus dark:has-checked:text-bg-primary'
+  'inline-flex min-h-11 items-center justify-center rounded px-1 text-center hyphens-auto [overflow-wrap:anywhere] text-sm font-semibold has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-focus dark:has-checked:text-bg-primary'
 
 /**
  * How the expense is split (#10). "Split equally ▾" discloses a segmented
@@ -74,7 +75,7 @@ export function SplitMethod({ errorId }: { errorId: string }) {
         <div
           role="radiogroup"
           aria-label="Split method"
-          className="grid grid-cols-2 gap-1 rounded-md border border-border p-1 sm:grid-cols-4"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-1 rounded-md border border-border p-1"
         >
           {methods.map((m) => (
             <label key={m} className={segment}>
