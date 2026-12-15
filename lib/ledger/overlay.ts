@@ -1,0 +1,175 @@
+/**
+ * Optimistic edits and deletes (#11), as an overlay on the server's
+ * snapshot: the list and the balances are always DERIVED from the
+ * snapshot plus the pending mutations, never patched in place. Rolling a
+ * change back is just dropping its mutation: the row and the balances
+ * both return to the snapshot's, exactly.
+ *
+ * A mutation leaves once the snapshot has caught up with it: the server
+ * returned the ledger revision its write produced, and the page's
+ * snapshot is at or past that revision.
+ */
+import type { ActivityItem, Balance, ExpenseItem } from '@/lib/dashboard/rows'
+
+export type Mutation =
+  | {
+      kind: 'edit'
+      /** The request id: one mutation per request. */
+      key: string
+      expenseId: string
+      next: ExpenseItem
+      revision?: string
+    }
+  | {
+      kind: 'delete-expense'
+      key: string
+      expenseId: string
+      revision?: string
+    }
+  | {
+      kind: 'delete-settlement'
+      key: string
+      settlementId: string
+      revision?: string
+    }
+
+const targetOf = (m: Mutation) =>
+  m.kind === 'delete-settlement'
+    ? `settlement:${m.settlementId}`
+    : `expense:${m.expenseId}`
+
+const keyOf = (item: ActivityItem) => `${item.kind}:${item.id}`
+
+/** The latest mutation per item wins (a second edit replaces the first). */
+function latestByTarget(mutations: readonly Mutation[]) {
+  const byTarget = new Map<string, Mutation>()
+  for (const m of mutations) byTarget.set(targetOf(m), m)
+  return byTarget
+}
+
+/** The list as it will be: edits replace their row, deletes remove it. */
+export function overlayActivity(
+  items: readonly ActivityItem[],
+  mutations: readonly Mutation[],
+): ActivityItem[] {
+  if (mutations.length === 0) return [...items]
+  const byTarget = latestByTarget(mutations)
+  const out: ActivityItem[] = []
+  for (const item of items) {
+    const m = byTarget.get(keyOf(item))
+    if (!m) out.push(item)
+    else if (m.kind === 'edit') out.push(m.next)
+  }
+  return out
+}
+
+type Totals = Pick<Balance, 'paid' | 'owed' | 'settledOut' | 'settledIn'>
+
+function addItem(
+  totals: Map<string, Totals>,
+  item: ActivityItem,
+  sign: 1n | -1n,
+) {
+  const at = (id: string) => totals.get(id)
+  if (item.kind === 'expense') {
+    const payer = at(item.payerId)
+    if (payer) payer.paid += sign * item.groupAmount
+    for (const s of item.splits) {
+      const t = at(s.memberId)
+      if (t) t.owed += sign * s.owed
+    }
+  } else {
+    const from = at(item.from)
+    const to = at(item.to)
+    if (from) from.settledOut += sign * item.groupAmount
+    if (to) to.settledIn += sign * item.groupAmount
+  }
+}
+
+/**
+ * The balances as they will be: each mutated item's own contribution is
+ * taken out (from the snapshot's version of it) and the edit's put in.
+ * `snapshot` must be the UNFILTERED activity: balances are the group's.
+ */
+export function overlayBalances(
+  balances: ReadonlyMap<string, Balance>,
+  snapshot: readonly ActivityItem[],
+  mutations: readonly Mutation[],
+): Map<string, Balance> {
+  if (mutations.length === 0) return new Map(balances)
+  const totals = new Map<string, Totals>()
+  for (const [id, b] of balances) {
+    totals.set(id, {
+      paid: b.paid,
+      owed: b.owed,
+      settledOut: b.settledOut,
+      settledIn: b.settledIn,
+    })
+  }
+  const byKey = new Map(snapshot.map((item) => [keyOf(item), item]))
+  for (const [target, m] of latestByTarget(mutations)) {
+    const original = byKey.get(target)
+    // Not in the snapshot (deleted elsewhere already): nothing to undo.
+    if (!original) continue
+    addItem(totals, original, -1n)
+    if (m.kind === 'edit') addItem(totals, m.next, 1n)
+  }
+  const out = new Map<string, Balance>()
+  for (const [id, b] of balances) {
+    const t = totals.get(id)!
+    out.set(id, {
+      memberId: b.memberId,
+      ...t,
+      net: t.paid - t.owed + t.settledOut - t.settledIn,
+    })
+  }
+  return out
+}
+
+/** Whether the snapshot (at `revision`) already includes this write. */
+export function caughtUp(m: Mutation, snapshotRevision: bigint | null) {
+  return (
+    m.revision !== undefined &&
+    snapshotRevision !== null &&
+    snapshotRevision >= BigInt(m.revision)
+  )
+}
+
+/**
+ * The expense as an edit will leave it, for the optimistic row: the
+ * group's currency (the only one an edit takes until #12), equal shares.
+ */
+export function editedExpense(
+  original: ExpenseItem,
+  edit: {
+    /** The group's currency: what the edit was entered in. */
+    currency: ExpenseItem['currency']
+    amount: bigint
+    description: string
+    payerId: string
+    occurredOn: string
+    category: ExpenseItem['category']
+    notes: string | null
+    shares: readonly { memberId: string; minor: bigint }[]
+  },
+): ExpenseItem {
+  return {
+    ...original,
+    description: edit.description,
+    payerId: edit.payerId,
+    occurredOn: edit.occurredOn,
+    amount: edit.amount,
+    currency: edit.currency,
+    groupAmount: edit.amount,
+    fxRate: '1',
+    splitType: 'equal',
+    notes: edit.notes,
+    category: edit.category,
+    splits: edit.shares.map((s) => ({
+      expenseId: original.id,
+      memberId: s.memberId,
+      share: s.minor,
+      owed: s.minor,
+    })),
+  }
+}
