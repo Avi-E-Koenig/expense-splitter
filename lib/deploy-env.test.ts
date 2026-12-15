@@ -23,6 +23,7 @@ const {
 const PROD_URL = 'https://prodprodprodprodprod.supabase.co'
 const STAGING_URL = 'https://stagstagstagstagstag.supabase.co'
 const KEY = 'sb_publishable_x'
+const SITE_KEY = '0x4AAAAAAAexample'
 
 describe('supabaseRefOf', () => {
   it('reads the ref of a hosted project, "local" for a local stack', () => {
@@ -340,12 +341,46 @@ describe('deployEnvProblems', () => {
     ).toEqual(['Credentials in a preview: VERCEL_AUTOMATION_BYPASS_SECRET'])
   })
 
+  it('fails production without a real Turnstile site key', () => {
+    const base = {
+      VERCEL_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+    }
+    expect(deployEnvProblems(base)).toEqual([
+      'NEXT_PUBLIC_TURNSTILE_SITE_KEY missing',
+    ])
+    for (const testKey of [
+      '1x00000000000000000000AA',
+      '2x00000000000000000000AB',
+      '1x00000000000000000000BB',
+      '2x00000000000000000000BB',
+      '3x00000000000000000000FF',
+    ]) {
+      expect(
+        deployEnvProblems({ ...base, NEXT_PUBLIC_TURNSTILE_SITE_KEY: testKey }),
+      ).toEqual(['NEXT_PUBLIC_TURNSTILE_SITE_KEY is a Cloudflare test key'])
+    }
+  })
+
+  it('accepts a test site key outside production', () => {
+    expect(
+      deployEnvProblems({
+        VERCEL_ENV: 'preview',
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
+      }),
+    ).toEqual([])
+  })
+
   it('allows server credentials in production', () => {
     expect(
       deployEnvProblems({
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
     ).toEqual([])
@@ -372,6 +407,7 @@ describe('health', () => {
         VERCEL_ENV: 'production',
         NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
       }),
     ).toEqual({ status: 200, body: { ok: true } })
