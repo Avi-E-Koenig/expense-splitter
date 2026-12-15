@@ -148,11 +148,30 @@ describe('comparison', () => {
     // A cycle-free chain: C owes B, B owes A → 2 direct; greedy: C pays A.
     const chain = [expense(1, A, { [B]: 1000n }), expense(2, B, { [C]: 1000n })]
     const p1 = settlePlan(netsOf([A, B, C], chain), chain, 'USD')!
-    expect(comparison(p1)).toEqual({ direct: 2, suggested: 1, fewer: true })
+    expect(comparison(p1)).toEqual({ direct: 2, planned: 1, fewer: true })
     // One debt each way already: nothing to gain.
     const one = [expense(1, A, { [B]: 1000n })]
     const p2 = settlePlan(netsOf([A, B], one), one, 'USD')!
-    expect(comparison(p2)).toEqual({ direct: 1, suggested: 1, fewer: false })
+    expect(comparison(p2)).toEqual({ direct: 1, planned: 1, fewer: false })
+  })
+})
+
+describe('comparison counts payments, not debts', () => {
+  it('two debtors × two creditors at 60% of the limit: no fewer payments', () => {
+    const big = (MAX_ABS_AMOUNT_MINOR * 6n) / 10n
+    // C1, C2 paid; D1, D2 each owe each of them `big`: 4 direct debts.
+    const activity = [
+      expense(1, C, { [A]: big }),
+      expense(2, C, { [B]: big }),
+      expense(3, D, { [A]: big }),
+      expense(4, D, { [B]: big }),
+    ]
+    const plan = settlePlan(netsOf([A, B, C, D], activity), activity, 'USD')!
+    expect(plan.direct).toHaveLength(4)
+    // Simplified: 2 debts of 1.2× the limit, each 2 payments.
+    expect([...plan.suggestions, ...plan.small]).toHaveLength(2)
+    expect(plan.suggestions.every((s) => s.payments === 2)).toBe(true)
+    expect(comparison(plan)).toEqual({ direct: 4, planned: 4, fewer: false })
   })
 })
 

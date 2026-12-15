@@ -63,7 +63,8 @@ export interface SettlePlan {
   settled: boolean
 }
 
-const paymentsFor = (amount: bigint) =>
+/** How many payments a debt takes (one holds at most a transaction's limit). */
+export const paymentsFor = (amount: bigint) =>
   Number((amount + MAX_ABS_AMOUNT_MINOR - 1n) / MAX_ABS_AMOUNT_MINOR)
 
 /** The ledger as debts: a split owes its payer; a payment is owed back. */
@@ -116,19 +117,21 @@ export function settlePlan(
 }
 
 /**
- * "Direct debts after netting and cycle cancellation: N → suggested: M":
- * a reduction is claimed only when there is one (greedy isn't minimal,
- * and the direct view can have fewer payments).
+ * "Direct debts after netting and cycle cancellation: N payments →
+ * complete settlement plan: M payments". Counted in PAYMENTS, not debts:
+ * a debt over one transaction's limit takes several either way. The plan
+ * includes small balances (they still need paying to square up). A
+ * reduction is claimed only when there is one: greedy isn't minimal, and
+ * the direct view can need fewer.
  */
 export function comparison(plan: SettlePlan): {
   direct: number
-  suggested: number
+  planned: number
   fewer: boolean
 } {
-  const suggested = plan.suggestions.length + plan.small.length
-  return {
-    direct: plan.direct.length,
-    suggested,
-    fewer: suggested < plan.direct.length,
-  }
+  const count = (debts: readonly Debt[]) =>
+    debts.reduce((n, d) => n + paymentsFor(d.amount), 0)
+  const direct = count(plan.direct)
+  const planned = count([...plan.suggestions, ...plan.small])
+  return { direct, planned, fewer: planned < direct }
 }
