@@ -199,26 +199,80 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#28): rewrite as current behaviour once it ships. */}
+      {/* TODO-verify(#28): rewrite as current behaviour once it ships. Until
+          then, no promised outcome: groups.owner_id and
+          ledger_receipts.created_by are non-null references to auth.users. */}
       <Section id="delete" title="Deleting your account">
         <p>
           <strong>Deleting your account from settings is planned.</strong> Until
-          it&apos;s available, email <Mail /> from your account&apos;s address
-          and we&apos;ll delete it.
+          it&apos;s available, deletion is on request: email <Mail /> from your
+          account&apos;s address. We handle each request by hand, and we&apos;ll
+          tell you what we deleted and anything we had to keep, and why.
         </p>
         <p>
-          Expenses and settlements you shared with a group also belong to its
-          other members, so they stay in the group after your account is
-          deleted, with your name but no email address or link to an account.
+          Expenses and settlements you shared with a group are also part of the
+          other members&apos; records, so deleting them can affect those
+          members. We&apos;ll explain the options for your groups when you
+          write.
         </p>
       </Section>
 
-      <Section id="requests" title="Your requests">
+      <Section id="bases" title="Why we use your data (legal bases)">
+        <ul>
+          <li>
+            <strong>To run the service you asked for</strong> (your account,
+            guest demo, groups and records, sign-in and account emails):
+            performance of our contract with you.
+          </li>
+          <li>
+            <strong>To keep the service secure and working</strong> (bot
+            protection, request logs, preventing abuse): our legitimate
+            interests in protecting the service and its users.
+          </li>
+          <li>
+            <strong>To answer your requests</strong> and meet legal obligations:
+            our legal obligations, or our legitimate interest in answering you.
+          </li>
+        </ul>
+      </Section>
+
+      <Section id="retention" title="How long we keep it">
+        <ul>
+          <li>
+            <strong>Your account:</strong> until it&apos;s deleted (see above).
+          </li>
+          <li>
+            <strong>Guest accounts:</strong> no automatic deletion yet; until
+            you ask us to delete one. We plan to set a retention period.
+          </li>
+          <li>
+            <strong>Shared records:</strong> for as long as the group exists,
+            because they&apos;re part of every member&apos;s record of the
+            group.
+          </li>
+          <li>
+            <strong>Request logs:</strong> for as long as our hosting and
+            sign-in providers keep them, under their own retention policies.
+          </li>
+          <li>
+            <strong>Emails you send us:</strong> as long as needed to handle
+            your request.
+          </li>
+        </ul>
+      </Section>
+
+      <Section id="requests" title="Your requests and rights">
         <p>
-          To see, correct or delete your data, email <Mail />. That includes a
-          guest account you&apos;ve lost access to: tell us roughly when you
-          used it and what you entered. Guest accounts have no email address, so
-          we may not be able to find yours.
+          You can ask to access, correct or delete your data, to restrict how we
+          use it, to object to our use of it based on legitimate interests, and
+          to receive the data you gave us in a portable format. Email <Mail />.
+          That includes a guest account you&apos;ve lost access to: tell us
+          roughly when you used it and what you entered. Guest accounts have no
+          email address, so we may not be able to find yours.
+        </p>
+        <p>
+          You can also complain to a data protection supervisory authority, for
+          example the one where you live or work.
         </p>
       </Section>
 
@@ -251,8 +305,9 @@ export default function Privacy() {
 
       <Section id="contact" title="Contact">
         <p>
-          Expense Splitter is run by {OPERATOR}. Email <Mail /> about anything
-          on this page.
+          Expense Splitter is run by {OPERATOR}, who decides how your data is
+          used (the data controller). Email <Mail /> about anything on this
+          page.
         </p>
       </Section>
 

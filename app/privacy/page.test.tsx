@@ -51,10 +51,49 @@ it('names the operator and gives a private contact address', () => {
 
 it('marks account deletion as planned, not live', () => {
   render(<Privacy />)
-  const section = screen
-    .getByRole('heading', { level: 2, name: /deleting your account/i })
-    .closest('section')!
-  expect(section).toHaveTextContent(/planned/i)
+  expect(section(/deleting your account/i)).toHaveTextContent(/planned/i)
+})
+
+// The schema can't yet guarantee an outcome (non-null FKs to auth.users):
+// deletion is on request and handled by hand until #28.
+it('makes deletion on request, with no promised outcome', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/on request/i)
+  expect(del).toHaveTextContent(/by hand/i)
+  expect(del).toHaveTextContent(CONTACT)
+  expect(del).not.toHaveTextContent(/stay in the group/i)
+})
+
+// GDPR Art. 13: legal bases, retention, rights, complaint.
+it('gives a legal basis for each purpose', () => {
+  render(<Privacy />)
+  const bases = section(/legal bases/i)
+  expect(bases).toHaveTextContent(/contract/i)
+  expect(bases).toHaveTextContent(/legitimate interests/i)
+})
+
+it('says how long each kind of data is kept', () => {
+  render(<Privacy />)
+  const keep = section(/how long we keep/i)
+  for (const kind of [/account/i, /guest/i, /shared records/i, /logs/i])
+    expect(keep).toHaveTextContent(kind)
+})
+
+it('lists every data-subject right and the right to complain', () => {
+  render(<Privacy />)
+  const rights = section(/your requests/i)
+  for (const right of [
+    /access/i,
+    /correct/i,
+    /delet/i,
+    /restrict/i,
+    /object/i,
+    /portab/i,
+    /complain/i,
+    /supervisory authority/i,
+  ])
+    expect(rights).toHaveTextContent(right)
 })
 
 it('warns guests not to enter real financial information', () => {
