@@ -108,8 +108,10 @@ describe('isProtected', () => {
     expect(isProtected(path, prefixes)).toBe(expected)
   })
 
-  it('protects nothing by default until group routes exist', () => {
-    expect(isProtected('/groups/abc')).toBe(false)
+  it('protects the group routes by default', () => {
+    expect(isProtected('/groups/abc')).toBe(true)
+    expect(isProtected('/guest')).toBe(false)
+    expect(isProtected('/')).toBe(false)
   })
 })
 
