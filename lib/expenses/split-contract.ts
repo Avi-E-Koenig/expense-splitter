@@ -94,6 +94,28 @@ export function splitArgsShape(a: Record<string, unknown>): 0 | 2 | null {
     : null
 }
 
+/**
+ * The split part of the canonical request hash: (participant, value) PAIRS
+ * sorted together by participant UUID, then the two aligned arrays.
+ * save_expense already hashes its participants sorted; sorting the values
+ * on their own order (or leaving them unsorted) would let a reordering
+ * that moves amounts between people hash the same as the original. Plain
+ * code-unit order equals Postgres uuid order for canonical lowercase
+ * UUIDs (see lib/money/types.ts).
+ */
+export function canonicalSplit(
+  participantIds: readonly string[],
+  values: readonly string[],
+): { participants: string[]; split_values: string[] } {
+  const pairs = participantIds
+    .map((id, i) => [id, values[i]!] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return {
+    participants: pairs.map(([id]) => id),
+    split_values: pairs.map(([, v]) => v),
+  }
+}
+
 /** The refusals the split adds (22023, before the replay lookup). */
 export const SPLIT_ERRORS = [
   'SPLIT_TYPE_INVALID',

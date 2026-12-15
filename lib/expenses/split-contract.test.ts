@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { allocate } from '@/lib/money/allocate'
 import {
   SHARES_MAX,
+  canonicalSplit,
   isSplitType,
   splitArgs,
   splitArgsShape,
@@ -126,6 +127,28 @@ describe('splitTypesOf: the gate', () => {
     ])
     expect(splitTypesOf({ capabilities: { split_types: ['shares'] } })).toEqual(
       ['equal'],
+    )
+  })
+})
+
+describe('canonicalSplit: what the request hash covers', () => {
+  const [A, B, C] = [id(1), id(2), id(3)]
+  it('an equivalent reordering (each value moves with its member) is the same', () => {
+    expect(canonicalSplit([C, A, B], ['3', '1', '2'])).toEqual(
+      canonicalSplit([A, B, C], ['1', '2', '3']),
+    )
+    expect(canonicalSplit([B, C, A], ['2', '3', '1'])).toEqual({
+      participants: [A, B, C],
+      split_values: ['1', '2', '3'],
+    })
+  })
+  it('moving values between members is different, even with the same multiset', () => {
+    expect(canonicalSplit([A, B, C], ['2', '1', '3'])).not.toEqual(
+      canonicalSplit([A, B, C], ['1', '2', '3']),
+    )
+    // Reordered ids with the values left in place: a swap, not the same.
+    expect(canonicalSplit([B, A, C], ['1', '2', '3'])).not.toEqual(
+      canonicalSplit([A, B, C], ['1', '2', '3']),
     )
   })
 })

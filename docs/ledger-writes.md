@@ -108,7 +108,12 @@ All of these are 22023 shape checks. They run with the other input checks, befor
 | `shares`     | the count                                                                                               |
 | `equal`      | NULL                                                                                                    |
 
-**Hash.** For `equal` the canonical request jsonb is **unchanged** (no new keys, `v` stays 1). A pre-deploy unconfirmed retry must still replay. Add a test that an equal request hashes byte-identically to today's. Otherwise add `'split_type'` and `'split_values'` (`to_jsonb(text[])`) to it. Old receipts are all equal splits, so nothing collides.
+**Hash.**
+
+- For `equal`, the canonical request jsonb is **unchanged**: no new keys, and `v` stays 1. A pre-deploy unconfirmed retry must still replay. Add a test that an equal request hashes byte-identically to today's.
+- Otherwise, sort the (participant, value) **pairs together** by participant uuid. Then hash both aligned arrays: `'participants'` (as today, the sorted ids) and `'split_values'` (`to_jsonb(text[])`, in the same order), plus `'split_type'`. Sorting the ids alone while hashing the values in their sent order would let a reordering that moves amounts between members hash the same as the original. `canonicalSplit` in `split-contract.ts` is the reference.
+- Required tests: an equivalent reordering, where each value moves with its member, hashes the same (a replay). A swap, where the same ids and the same values are paired differently, hashes differently (`IDEMPOTENCY_CONFLICT` under one request id).
+- Old receipts are all equal splits, so nothing collides.
 
 **Snapshot.** `get_group_snapshot` adds `input_value` (text or NULL) to each split. The split types `save_expense` accepts go in the root `capabilities` object, next to #11's `ledger_edit`: `"capabilities": {"split_types": ["equal","exact","percentage","shares"]}`. If the key is absent, it means `["equal"]`. The client shows the method selector only when the list has more than `equal`. The flag sits at the root because a group with no expenses has no splits to look at.
 

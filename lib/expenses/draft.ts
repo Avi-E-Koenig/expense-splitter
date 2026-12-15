@@ -7,7 +7,7 @@
  */
 import { amountToString, parseAmount } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
-import { splitArgs } from './split-contract'
+import { canonicalSplit, splitArgs } from './split-contract'
 import { participantsInOrder, splitState } from './split-draft'
 import type { Draft, DraftField, EntryContext, SaveExpenseArgs } from './types'
 
@@ -178,15 +178,16 @@ export function toRequest(
  * same fingerprint are the same save. Used to tell "retry" from "changed".
  */
 export function fingerprint(args: SaveExpenseArgs): string {
-  // Values travel with their participant, so sorting keeps the pairs.
-  const pairs = args.p_participant_ids
-    .map((id, i) => [id, args.p_split_values?.[i] ?? null] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  // The same canonical form as the server's hash: pairs sorted together.
+  const split = canonicalSplit(
+    args.p_participant_ids,
+    args.p_split_values ?? args.p_participant_ids.map(() => ''),
+  )
   return JSON.stringify({
     ...args,
     p_request_id: null,
-    p_participant_ids: pairs.map(([id]) => id),
-    p_split_values: args.p_split_values ? pairs.map(([, v]) => v) : null,
+    p_participant_ids: split.participants,
+    p_split_values: args.p_split_values ? split.split_values : null,
   })
 }
 
