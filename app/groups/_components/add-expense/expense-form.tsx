@@ -47,7 +47,6 @@ export function ExpenseForm() {
       ?.focus()
   }, [e.focusRequest])
 
-  const active = ctx.members.filter((m) => m.active)
   // A restored unconfirmed save can name members removed since: they stay
   // listed (and chosen), marked, so the form shows what Try again sends.
   const shown = ctx.members.filter(
@@ -152,7 +151,7 @@ export function ExpenseForm() {
         <summary className="flex min-h-11 cursor-pointer items-center px-3 font-semibold">
           Details: {name(draft.payerId)} paid,{' '}
           {METHOD_LABEL[draft.splitType].toLowerCase()}, {selected} of{' '}
-          {active.length}
+          {shown.length}
         </summary>
         <div className="flex flex-col gap-4 p-3">
           <fieldset
@@ -198,7 +197,7 @@ export function ExpenseForm() {
               aria-live="polite"
               className="text-sm text-text-secondary"
             >
-              {selected} of {active.length} selected
+              {selected} of {shown.length} selected
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {shown.map((m, i) => (

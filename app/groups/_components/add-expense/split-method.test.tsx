@@ -222,6 +222,9 @@ describe('split method (#10)', () => {
     await user.click(screen.getByText(/^Details:/))
     // Ben stays the payer and a participant, shown as removed.
     expect(screen.getByText(/^Details:/)).toHaveTextContent('Ben paid')
+    // Counted against everyone listed, Ben included: never "3 of 2".
+    expect(screen.getByText(/^Details:/)).toHaveTextContent('3 of 3')
+    expect(screen.getByText('3 of 3 selected')).toBeInTheDocument()
     expect(
       screen.getByRole('radio', { name: 'Ben (no longer in the group)' }),
     ).toBeChecked()
