@@ -1,3 +1,5 @@
+import { unansweredStatus } from './unanswered'
+
 /**
  * The auth forms' checks and messages (#17), as pure functions: what a
  * Supabase Auth error means for the visitor. Supabase's own message text
@@ -54,6 +56,35 @@ export function checkNewPassword(password: string): string | null {
 // No answer from Auth (network) or a server fault: not the visitor's doing.
 const isOutage = (e: AuthErrorLike) =>
   e.name === 'AuthRetryableFetchError' || (e.status ?? 0) >= 500
+
+/**
+ * Worth retrying: Auth unreachable, failing or rate-limiting. Says nothing
+ * about the session, so it must never authorise anyone, nor sign them out.
+ */
+export function isRetryable(e: AuthErrorLike) {
+  return e.name === 'AuthRetryableFetchError' || unansweredStatus(e.status)
+}
+
+/**
+ * The session itself is gone (missing, expired, revoked, a bad token), as
+ * opposed to Auth being unreachable, failing or rate-limiting: only then
+ * is there nothing to retry.
+ */
+export function isSessionGone(e: AuthErrorLike) {
+  return (
+    e.name === 'AuthSessionMissingError' ||
+    e.status === 401 ||
+    e.status === 403 ||
+    SESSION_GONE.has(e.code ?? '')
+  )
+}
+const SESSION_GONE = new Set([
+  'session_not_found',
+  'session_expired',
+  'refresh_token_not_found',
+  'bad_jwt',
+  'user_not_found',
+])
 
 /** Sign-up: "sent" for a new address and an existing one alike. */
 export function signUpOutcome(

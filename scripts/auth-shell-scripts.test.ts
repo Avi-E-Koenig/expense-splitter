@@ -38,7 +38,8 @@ const good = {
   TURNSTILE_SECRET_KEY: SECRETS[2],
 }
 
-// The stub: routes come from STUB_ROUTES ({"METHOD URL": {status, body}}),
+// The stub: routes come from the file STUB_ROUTES names ({"METHOD URL":
+// {status, body}}; a file, so a large body fits),
 // every call is logged to STUB_LOG, an unknown route exits 99.
 const STUB = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -58,11 +59,18 @@ for (let i = 0; i < args.length; i++) {
   } else if (/^https?:/.test(a)) url = a
 }
 method ??= data === undefined ? 'GET' : 'POST'
-const stdin = data === '@-' ? fs.readFileSync(0, 'utf8') : ''
+// The request body: stdin (@-) or a named file (@path), as curl reads it.
+const stdin = data === '@-' ? fs.readFileSync(0, 'utf8')
+  : data?.startsWith('@') ? fs.readFileSync(data.slice(1), 'utf8') : ''
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ method, url, args, stdin }) + '\\n')
+// What this child inherited: the lower-case (internal) names and the size.
+if (process.env.STUB_ENV_LOG) fs.appendFileSync(process.env.STUB_ENV_LOG, JSON.stringify({
+  names: Object.keys(process.env).filter((k) => /^[a-z][a-z_]*$/.test(k)), // not bash's _
+  bytes: Object.entries(process.env).reduce((n, [k, v]) => n + k.length + v.length + 2, 0),
+}) + '\\n')
 // A route may list several responses: the nth call gets the nth (the last
 // repeats), counted from the log, which already holds this call.
-let route = JSON.parse(process.env.STUB_ROUTES || '{}')[method + ' ' + url]
+let route = JSON.parse(fs.readFileSync(process.env.STUB_ROUTES, 'utf8'))[method + ' ' + url]
 if (Array.isArray(route)) {
   const seen = fs.readFileSync(process.env.STUB_LOG, 'utf8').trim().split('\\n')
     .map((l) => JSON.parse(l)).filter((c) => c.method === method && c.url === url).length
@@ -111,13 +119,15 @@ function runScript(
   cwd?: string,
 ) {
   const log = join(home, 'curl.log')
+  const routesFile = join(home, 'routes.json')
+  writeFileSync(routesFile, JSON.stringify(routes))
   const r = spawnSync('bash', [resolve(script), ...args], {
     cwd,
     env: {
       PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
       HOME: home,
       STUB_LOG: log,
-      STUB_ROUTES: JSON.stringify(routes),
+      STUB_ROUTES: routesFile,
       ...env,
     } as unknown as NodeJS.ProcessEnv,
     encoding: 'utf8',
@@ -272,8 +282,13 @@ describe('configure-prod-auth.sh', () => {
       security_captcha_provider: 'turnstile',
       security_captcha_secret: 'b'.repeat(64),
     }
+    // Production before D: every field set (D refuses nulls by default).
     const previous = {
-      ...Object.fromEntries(Object.keys(applied).map((k) => [k, null])),
+      ...Object.fromEntries(
+        Object.keys(applied)
+          .slice(0, 6)
+          .map((k) => [k, `old ${k}`]),
+      ),
       rate_limit_email_sent: 2,
       password_min_length: 6,
       security_update_password_require_reauthentication: false,
@@ -401,6 +416,289 @@ describe('configure-prod-auth.sh', () => {
       expect(backups(home)).toEqual([])
     })
 
+    it('ignores an inherited BACKUP_FILE: it checks the GET it just made', () => {
+      // A valid backup named by a stray environment variable must not stand
+      // in for production's response, which here lacks a field.
+      const { home } = sandbox({})
+      const stray = writeBackup(home, previous)
+      const current: Record<string, unknown> = { ...settled, ...previous }
+      delete current.password_min_length
+      const { status, out, calls } = run(
+        'D',
+        { [`GET ${API}`]: { status: 200, body: current } },
+        { CONFIRM: PROD, BACKUP_FILE: stray },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('MISSING OR INVALID password_min_length')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('a rollback reads BACKUP, never an inherited BACKUP_FILE', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const stray = join(home, 'stray.json')
+      writeFileSync(
+        stray,
+        JSON.stringify({ ...previous, mailer_subjects_recovery: 'STRAY' }),
+      )
+      chmodSync(stray, 0o600)
+      const { status, calls } = run(
+        'D-rollback-templates',
+        {
+          [`PATCH ${API}`]: { status: 200 },
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...applied, ...pick(previous, TEMPLATE_KEYS) },
+          },
+        },
+        { CONFIRM: PROD, BACKUP: backup, BACKUP_FILE: stray },
+        home,
+      )
+      expect(status).toBe(0)
+      expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
+    })
+
+    it('every Management API call runs curl with -q first (no ~/.curlrc)', () => {
+      const { calls } = run('D', applyRoutes)
+      expect(calls.length).toBeGreaterThan(0)
+      for (const call of calls) expect(call.args[0]).toBe('-q')
+    })
+
+    it('an unset (null) field stops D before any write, unless ALLOW_NULL_BACKUP=1', () => {
+      const unset = { ...previous, mailer_subjects_recovery: null }
+      const routes = {
+        [`GET ${API}`]: [
+          { status: 200, body: { ...settled, ...unset } },
+          { status: 200, body: { ...settled, ...applied } },
+        ],
+        [`PATCH ${API}`]: { status: 200 },
+      }
+      const refused = run('D', routes)
+      expect(refused.status).toBe(1)
+      expect(refused.out).toContain(
+        'NULL (unset; see ALLOW_NULL_BACKUP) mailer_subjects_recovery',
+      )
+      expect(refused.calls.map((c) => c.method)).toEqual(['GET'])
+      expect(backups(refused.home)).toEqual([])
+
+      const allowed = run('D', routes, {
+        CONFIRM: PROD,
+        ALLOW_NULL_BACKUP: '1',
+      })
+      expect(allowed.status).toBe(0)
+      const saved = /Previous values saved to (\S+)/.exec(allowed.out)![1]
+      expect(JSON.parse(readFileSync(saved, 'utf8'))).toEqual(unset)
+    })
+
+    it('a rollback refuses a backup holding null, unless ALLOW_NULL_BACKUP=1', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, {
+        ...previous,
+        mailer_subjects_recovery: null,
+      })
+      const routes = {
+        [`PATCH ${API}`]: { status: 200 },
+        [`GET ${API}`]: {
+          status: 200,
+          body: {
+            ...applied,
+            ...pick(previous, TEMPLATE_KEYS),
+            mailer_subjects_recovery: null,
+          },
+        },
+      }
+      const refused = run(
+        'D-rollback-templates',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(refused.status).toBe(1)
+      expect(refused.calls).toEqual([])
+      const allowed = run(
+        'D-rollback-templates',
+        routes,
+        { CONFIRM: PROD, BACKUP: backup, ALLOW_NULL_BACKUP: '1' },
+        home,
+      )
+      expect(allowed.status).toBe(0)
+    })
+
+    it('a malformed backup is refused without printing its content', () => {
+      const { home } = sandbox({})
+      const backup = join(home, 'auth-backup-D-x.json')
+      writeFileSync(
+        backup,
+        '{"mailer_subjects_recovery": "SECRET-MARKER", oops',
+      )
+      chmodSync(backup, 0o600)
+      const { status, out, calls } = run(
+        'D-rollback-templates',
+        {},
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('content hidden')
+      expect(out).not.toContain('SECRET-MARKER')
+      expect(calls).toEqual([])
+    })
+
+    // Every internal variable, set in the caller's environment as an
+    // attacker or a stale shell would: none may stand in for the script's.
+    const contaminated = (home: string) => {
+      const empty = join(home, 'empty.json')
+      writeFileSync(empty, '{}')
+      const garbage = join(home, 'garbage.json')
+      writeFileSync(garbage, 'LEAK-MARKER not json')
+      return {
+        expect_file: empty,
+        payload_file: garbage,
+        backup_file: join(home, 'stray-backup.json'),
+        backup: join(home, 'stray-backup.json'),
+        require: '{}',
+        build: '({})',
+        expect: '{}',
+        keys: 'site_url',
+        plan: 'nothing',
+        secrets: '',
+        pre: garbage,
+        body: empty,
+        saved: '{}',
+        nulls: 'allow-null',
+        verify_only: '1',
+      }
+    }
+
+    it('D-verify ignores inherited internal variables: it still checks', () => {
+      const { home } = sandbox({})
+      const { status, out, calls } = run(
+        'D-verify',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } } },
+        contaminated(home),
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('DIFF password_min_length')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(out).not.toContain('LEAK-MARKER')
+    })
+
+    it('D ignores inherited internal variables: preconditions and nulls still hold', () => {
+      const { home } = sandbox({})
+      const drifted = run(
+        'D',
+        {
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...settled, ...previous, mailer_autoconfirm: true },
+          },
+        },
+        { CONFIRM: PROD, ...contaminated(home) },
+        home,
+      )
+      expect(drifted.status).toBe(1)
+      expect(drifted.out).toContain('production is not as batch D expects')
+      expect(drifted.calls.map((c) => c.method)).toEqual(['GET'])
+
+      const other = sandbox({}).home
+      const unset = run(
+        'D',
+        {
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...settled, ...previous, mailer_subjects_recovery: null },
+          },
+        },
+        { CONFIRM: PROD, ...contaminated(other) },
+        other,
+      )
+      expect(unset.status).toBe(1)
+      expect(unset.out).toContain('NULL (unset; see ALLOW_NULL_BACKUP)')
+      expect(unset.calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('inherited exported names reach no child, even with an oversized backup', () => {
+      const { home } = sandbox({})
+      const tmp = join(home, 'tmp')
+      mkdirSync(tmp)
+      const envLog = join(home, 'env.log')
+      // A previous template well over exec's 128 KiB per-entry limit.
+      const big = 'x'.repeat(200 * 1024)
+      const { status, out, calls } = run(
+        'D',
+        {
+          [`GET ${API}`]: [
+            {
+              status: 200,
+              body: {
+                ...settled,
+                ...previous,
+                mailer_templates_recovery_content: big,
+              },
+            },
+            { status: 200, body: { ...settled, ...applied } },
+          ],
+          [`PATCH ${API}`]: { status: 200 },
+        },
+        {
+          CONFIRM: PROD,
+          TMPDIR: tmp,
+          STUB_ENV_LOG: envLog,
+          ...contaminated(home),
+        },
+        home,
+      )
+      expect(out).toContain('Batch applied and verified.')
+      expect(status).toBe(0)
+      expect(calls.map((c) => c.method)).toEqual(['GET', 'PATCH', 'GET'])
+      const children = readFileSync(envLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as { names: string[]; bytes: number })
+      expect(children).toHaveLength(3)
+      for (const c of children) {
+        expect(c.names).toEqual([])
+        expect(c.bytes).toBeLessThan(64 * 1024)
+      }
+      // The EXIT trap ran: no private temp file is left.
+      expect(readdirSync(tmp)).toEqual([])
+    })
+
+    it('D-inspect: one GET, null/set/missing per field, no values', () => {
+      const current: Record<string, unknown> = {
+        ...settled,
+        ...applied,
+        mailer_subjects_recovery: null,
+      }
+      delete current.rate_limit_email_sent
+      const { status, out, calls } = run(
+        'D-inspect',
+        { [`GET ${API}`]: { status: 200, body: current } },
+        {},
+      )
+      // Any unset field: exit 1, so a script or person can't miss it.
+      expect(status).toBe(1)
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(out).toMatch(/null\s+mailer_subjects_recovery/)
+      expect(out).toMatch(/MISSING\s+rate_limit_email_sent/)
+      expect(out).toMatch(/set\s+password_min_length/)
+      expect(out).toContain('2 field(s) not set')
+      // Field names and states only: no template, subject or secret.
+      expect(out).not.toContain('Confirm your email address')
+      expect(out).not.toContain('token_hash')
+      expect(out).not.toContain(settled.security_captcha_secret)
+
+      const all = run(
+        'D-inspect',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...applied } } },
+        {},
+      )
+      expect(all.status).toBe(0)
+      expect(all.out).toContain('Every batch D field holds a value')
+    })
+
     it('after a failed final GET, points to the read-only D-verify', () => {
       const { status, out } = run('D', {
         [`GET ${API}`]: [
@@ -502,6 +800,48 @@ describe('configure-prod-auth.sh', () => {
       expect(status).toBe(1)
       expect(out).toContain('is not a batch D backup')
       expect(calls).toEqual([])
+    })
+
+    it('names no unexpected field of a backup, only counts them', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, {
+        ...previous,
+        'evil\u001b[31mkey': 1,
+        another: 2,
+      })
+      const { status, out } = run(
+        'D-rollback-templates',
+        {},
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('2 unexpected field(s)')
+      expect(out).not.toContain('evil')
+      expect(out).not.toContain('another')
+    })
+
+    it('a rollback sends its payload from a private file, not the environment', () => {
+      const { home } = sandbox({})
+      const backup = writeBackup(home, previous)
+      const { status, calls } = run(
+        'D-rollback-templates',
+        {
+          [`PATCH ${API}`]: { status: 200 },
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...applied, ...pick(previous, TEMPLATE_KEYS) },
+          },
+        },
+        { CONFIRM: PROD, BACKUP: backup },
+        home,
+      )
+      expect(status).toBe(0)
+      const body = calls[0].args[calls[0].args.indexOf('--data-binary') + 1]
+      expect(body).toMatch(/^@\//)
+      expect(JSON.parse(calls[0].stdin)).toEqual(pick(previous, TEMPLATE_KEYS))
+      // Removed on exit.
+      expect(existsSync(body.slice(1))).toBe(false)
     })
   })
 

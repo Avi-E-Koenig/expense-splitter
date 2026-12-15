@@ -63,7 +63,7 @@ A verified link goes to `next` (made safe), and a password reset always to `/upd
 - CAPTCHA forms (sign-up, sign-in, reset: Auth requires a token for all three) use `useCaptchaAction` (`components/auth/`).
 - New passwords: 8 characters minimum, counted in code points as Auth counts them (`minimum_password_length` 8 locally, `password_min_length` 8 in batch D), 72 UTF-8 bytes maximum (bcrypt ignores the rest).
 - `/update-password` is bound to the account it showed: hidden `user` and `session` fields, which the action compares with the verified claims before anything changes (a guest is refused). `secure_password_change` is on (batch D: `security_update_password_require_reauthentication`): a session older than Auth's window (24 hours) gets `reauthentication_needed`, so the action calls `reauthenticate()` (Auth emails a 6-digit code) and the form asks for it and sends it as `nonce`. A fresh recovery session needs no code. The code step stays through recoverable errors; "Send a new code" emails another (Auth rate-limits it per user, and the button waits 60 s). Typed passwords are cleared after a save and when the account shown is gone.
-- Sign-up and the reset request also pass `emailRedirectTo` / `redirectTo` (the callback, on the canonical origin in production). Our templates ignore it; Supabase's default templates use it, so rolling back batch D (`D-rollback`) keeps both flows working. A PKCE code from a reset (supabase-js marks it `recovery`) lands on `/update-password`.
+- Sign-up and the reset request also pass `emailRedirectTo` / `redirectTo` (the callback, on the canonical origin in production). Our templates ignore it; Supabase's default templates use it, so rolling back batch D's templates keeps both flows working. A PKCE code from a reset (supabase-js marks it `recovery`) lands on `/update-password`.
 - Rate limits: the actions call Auth from the server, so every visitor shares the server's IP bucket for Auth's per-IP limits (sign-in, sign-up, verify, token refresh). Fine at this scale; per-IP limiting of our own would need the client IP (`x-forwarded-for`) and a store.
 - A sign-in without `next` lands on `landingPath()` (`/` until groups exist).
 - `currentClaims()` (`lib/auth/session.ts`) skips Supabase when there is no `sb-` cookie.
@@ -72,7 +72,20 @@ A verified link goes to `next` (made safe), and a password reset always to `/upd
 
 ## Hosted acceptance (#17)
 
-#17 is done only when these pass on production, after Avi runs batch D (`scripts/configure-prod-auth.sh D`, then the read-only `D-verify`). Real email addresses; delete each test user afterwards with `scripts/smoke-auth-user.mjs delete <email>` and GET-verify it is gone.
+#17 is done only when these pass on production. Batch D, which Avi runs:
+
+1. `scripts/configure-prod-auth.sh D-inspect` (read-only). It exits 1 if any field is `null` or `MISSING`: then stop, because restoring an unset field by writing null is unproven on hosted Auth. D and both rollbacks refuse nulls too. `ALLOW_NULL_BACKUP=1` overrides that, and only after the staging null-probe (#17, step 1) shows that writing null restores the default.
+2. `scripts/configure-prod-auth.sh D` (it saves a backup and prints the rollback commands), then `D-verify` (read-only).
+3. If emails go wrong, roll back with `D-rollback-templates`: it restores only the subjects and templates and keeps the password policy. Use the full `D-rollback` (with `ALLOW_SECURITY_DOWNGRADE=1`) only to undo the password policy on purpose.
+
+Test users: real addresses, signed up through the app. Afterwards delete each one. Users made in the UI aren't marked as smoke accounts, so authorise them by email at run time:
+
+```sh
+node scripts/smoke-auth-user.mjs find <email>    # prints the user id
+SMOKE_EMAILS=<email> CONFIRM=xzgnpsbtdyifmckzbkjz node scripts/smoke-auth-user.mjs delete <user-id>
+```
+
+`delete` takes the id, not the email, refuses without `CONFIRM` (the production ref) and a smoke authorisation, and GET-verifies the user is gone (404).
 
 - [ ] Sign-up: the confirmation email arrives (SMTP delivery from `noreply@avi-koenig.dev`), its link goes through `/auth/callback` → `/auth/confirm`, and confirming signs the account in. Before confirming, a password sign-in is refused (email confirmation is on).
 - [ ] Duplicate sign-up: record what hosted Auth answers (obfuscated or `user_already_exists`) here; the UI shows "Check your inbox" either way.
