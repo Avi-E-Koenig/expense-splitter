@@ -9,6 +9,7 @@ import {
   parseSettlementRow,
   parseSplitRow,
   sortGroups,
+  timestampMicros,
 } from './rows'
 
 const expenseRow = {
@@ -255,5 +256,47 @@ describe('sortGroups', () => {
         g('camping', '2024-03-01T12:00:00+00:00'),
       ]).map((x) => x.id),
     ).toEqual(['japan', 'z', 'camping', 'apt'])
+  })
+})
+
+describe('microsecond timestamps', () => {
+  it('keeps every microsecond, whatever the offset', () => {
+    expect(timestampMicros('2024-03-18T14:00:00.1231+00:00')).toBe(
+      1710770400123100n,
+    )
+    expect(timestampMicros('2024-03-18T14:00:00.123900+00:00')).toBe(
+      1710770400123900n,
+    )
+    expect(timestampMicros('2024-03-18T16:00:00+02:00')).toBe(1710770400000000n)
+    expect(timestampMicros('2024-03-18T14:00:00Z')).toBe(1710770400000000n)
+  })
+
+  it('rejects anything that is not a timestamp', () => {
+    expect(() => timestampMicros('yesterday')).toThrow()
+  })
+
+  it('orders two entries in the same millisecond by microsecond, not id', () => {
+    const at = (id: string, created_at: string) =>
+      parseSettlementRow({ ...settlementRow, id, created_at })
+    const items = buildActivity(
+      [],
+      [
+        // "a" sorts first by id, but "z" is later by 800 microseconds.
+        at('a', '2024-03-24T21:00:00.1231+00:00'),
+        at('z', '2024-03-24T21:00:00.1239+00:00'),
+      ],
+      [],
+      [],
+    )
+    expect(items.map((i) => i.id)).toEqual(['z', 'a'])
+  })
+
+  it('orders groups created in the same millisecond by microsecond', () => {
+    expect(
+      sortGroups([
+        { id: 'a', createdAt: '2024-03-15T09:00:00.000100+00:00' },
+        { id: 'z', createdAt: '2024-03-15T09:00:00.000900+00:00' },
+      ]).map((g) => g.id),
+    ).toEqual(['z', 'a'])
   })
 })

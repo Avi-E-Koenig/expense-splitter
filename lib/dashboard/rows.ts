@@ -219,13 +219,30 @@ function newestFirst(
 ): number {
   return (
     compare(b.occurredOn, a.occurredOn) ||
-    compare(Date.parse(b.createdAt), Date.parse(a.createdAt)) ||
+    compare(timestampMicros(b.createdAt), timestampMicros(a.createdAt)) ||
     compare(a.id, b.id)
   )
 }
 
+/**
+ * A Postgres timestamptz ("2024-03-18T14:00:00.1231+00:00") as bigint
+ * microseconds since the epoch. Date.parse keeps only milliseconds, so two
+ * entries in the same millisecond would fall through to id order and
+ * could read out of sequence.
+ */
+export function timestampMicros(value: string): bigint {
+  const match = /^([^.]+?)(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$/.exec(value)
+  const seconds = match ? Date.parse(match[1] + match[3]) : NaN
+  if (!match || Number.isNaN(seconds)) fail('timestamp')
+  const fraction = (match[2] ?? '').padEnd(6, '0').slice(0, 6)
+  return BigInt(seconds) * 1000n + BigInt(fraction)
+}
+
 /** A three-way comparison: -1, 0 or 1 (0 for equal values). */
-export function compare<T extends string | number>(a: T, b: T): number {
+export function compare<T extends string | number | bigint>(
+  a: T,
+  b: T,
+): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
@@ -304,7 +321,7 @@ export function sortGroups<T extends { id: string; createdAt: string }>(
 ): T[] {
   return [...groups].sort(
     (a, b) =>
-      compare(Date.parse(b.createdAt), Date.parse(a.createdAt)) ||
+      compare(timestampMicros(b.createdAt), timestampMicros(a.createdAt)) ||
       compare(a.id, b.id),
   )
 }
