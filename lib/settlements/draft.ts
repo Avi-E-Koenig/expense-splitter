@@ -1,0 +1,282 @@
+/**
+ * The settle form's draft: the net cap, the prefill, the row shortcuts,
+ * client-side checks and the RPC request.
+ *
+ * The client checks only to give fast, specific messages; record_settlement
+ * re-checks everything after taking the group lock (it is the authority).
+ * Money stays in bigint minor units throughout: never a float.
+ */
+import { amountToString, parseAmount } from '@/lib/money/decimal'
+import { MoneyInputError } from '@/lib/money/errors'
+import { formatMoney } from '@/lib/money/format'
+import type {
+  RecordSettlementArgs,
+  SettleContext,
+  SettleDraft,
+  SettleField,
+  SettleMember,
+} from './types'
+
+export const NOTE_MAX = 500
+
+const find = (ctx: SettleContext, id: string) =>
+  ctx.members.find((m) => m.id === id)
+
+/**
+ * The net-position cap: the most `from` can pay `to`, min(what `from`
+ * owes, what `to` is owed). 0n when the pair can't settle at all.
+ */
+export function settleCap(
+  ctx: SettleContext,
+  fromId: string,
+  toId: string,
+): bigint {
+  const from = find(ctx, fromId)
+  const to = find(ctx, toId)
+  if (!from || !to || from.id === to.id) return 0n
+  if (from.net >= 0n || to.net <= 0n) return 0n
+  const owes = -from.net
+  return owes < to.net ? owes : to.net
+}
+
+/** A draft for one pair, its amount prefilled with the cap. */
+export function defaultSettleDraft(
+  ctx: SettleContext,
+  fromId: string,
+  toId: string,
+): SettleDraft {
+  const cap = settleCap(ctx, fromId, toId)
+  return {
+    fromId,
+    toId,
+    amount: cap > 0n ? amountToString(cap, ctx.currency) : '',
+    occurredOn: ctx.today,
+    note: '',
+  }
+}
+
+export interface Shortcut {
+  fromId: string
+  toId: string
+  /** The button's text: "Pay Alex", "Alex paid you", "Record payment". */
+  label: string
+}
+
+/**
+ * Member balances' per-row shortcuts, by the row's member id. With a
+ * member of your own: rows that can settle with you ("Pay Alex" when you
+ * owe and Alex is owed; "Alex paid you" the other way round). Without one
+ * (you aren't linked to a member): each row paired with the largest
+ * balance on the other side, debtor to creditor, with no "you" wording.
+ */
+export function settleShortcuts(ctx: SettleContext): Map<string, Shortcut> {
+  const shortcuts = new Map<string, Shortcut>()
+  const me = ctx.meId ? find(ctx, ctx.meId) : undefined
+  if (me) {
+    for (const m of ctx.members) {
+      if (m.id === me.id) continue
+      if (settleCap(ctx, me.id, m.id) > 0n) {
+        shortcuts.set(m.id, {
+          fromId: me.id,
+          toId: m.id,
+          label: `Pay ${m.name}`,
+        })
+      } else if (settleCap(ctx, m.id, me.id) > 0n) {
+        shortcuts.set(m.id, {
+          fromId: m.id,
+          toId: me.id,
+          label: `${m.name} paid you`,
+        })
+      }
+    }
+    return shortcuts
+  }
+  if (ctx.meId) return shortcuts // your member isn't in this snapshot
+  const largest = (owed: boolean) =>
+    ctx.members
+      .filter((m) => (owed ? m.net > 0n : m.net < 0n))
+      .reduce<SettleMember | undefined>((best, m) => {
+        if (!best) return m
+        const a = owed ? m.net : -m.net
+        const b = owed ? best.net : -best.net
+        return a > b ? m : best
+      }, undefined)
+  const creditor = largest(true)
+  const debtor = largest(false)
+  for (const m of ctx.members) {
+    if (m.net > 0n && debtor) {
+      shortcuts.set(m.id, {
+        fromId: debtor.id,
+        toId: m.id,
+        label: 'Record payment',
+      })
+    } else if (m.net < 0n && creditor) {
+      shortcuts.set(m.id, {
+        fromId: m.id,
+        toId: creditor.id,
+        label: 'Record payment',
+      })
+    }
+  }
+  return shortcuts
+}
+
+/** Amount text → minor units, or null while it isn't a valid amount. */
+export function settleAmountMinor(
+  draft: SettleDraft,
+  ctx: SettleContext,
+): bigint | null {
+  try {
+    const minor = parseAmount(draft.amount.trim(), ctx.currency)
+    return minor > 0n ? minor : null
+  } catch (error) {
+    if (error instanceof MoneyInputError) return null
+    throw error
+  }
+}
+
+function amountMessage(text: string, ctx: SettleContext): string | null {
+  if (text === '') return 'Enter an amount.'
+  try {
+    const minor = parseAmount(text, ctx.currency)
+    return minor > 0n ? null : 'The amount must be more than zero.'
+  } catch (error) {
+    if (!(error instanceof MoneyInputError)) throw error
+    switch (error.code) {
+      case 'TOO_MANY_DECIMALS':
+        return ctx.currency === 'JPY' || ctx.currency === 'KRW'
+          ? `${ctx.currency} has no decimals.`
+          : 'Too many decimal places.'
+      case 'AMOUNT_OUT_OF_RANGE':
+        return 'That amount is too large.'
+      case 'NEGATIVE_NOT_ALLOWED':
+        return 'The amount must be more than zero.'
+      default:
+        return 'Enter an amount like 12.50.'
+    }
+  }
+}
+
+/** "You" for your own member, otherwise the name. */
+function subject(ctx: SettleContext, m: SettleMember): string {
+  return m.id === ctx.meId ? 'You' : m.name
+}
+
+/** "you owe" / "Jo owes"; "you're owed" / "Alex is owed". */
+function capReason(ctx: SettleContext, from: SettleMember, to: SettleMember) {
+  if (-from.net <= to.net) {
+    return from.id === ctx.meId ? 'what you owe' : `what ${from.name} owes`
+  }
+  return to.id === ctx.meId ? "what you're owed" : `what ${to.name} is owed`
+}
+
+export type SettleErrors = Partial<Record<SettleField, string>>
+
+/**
+ * Every problem the client can see, by field; empty when it can send. The
+ * net-position rule is spelled out: who isn't owed, who owes nothing, and
+ * the most this pair can settle.
+ */
+export function validateSettleDraft(
+  draft: SettleDraft,
+  ctx: SettleContext,
+): SettleErrors {
+  const errors: SettleErrors = {}
+  const from = find(ctx, draft.fromId)
+  const to = find(ctx, draft.toId)
+
+  if (!from) errors.fromId = 'Choose who paid.'
+  else if (from.net >= 0n) {
+    errors.fromId =
+      from.id === ctx.meId
+        ? "You don't owe anything."
+        : `${from.name} doesn't owe anything.`
+  }
+  if (!to) errors.toId = 'Choose who was paid.'
+  else if (from && to.id === from.id) {
+    errors.toId = 'Choose someone other than the payer.'
+  } else if (to.net <= 0n) {
+    errors.toId =
+      to.id === ctx.meId
+        ? "You aren't owed anything."
+        : `${subject(ctx, to)} isn't owed anything.`
+  }
+
+  const amount = amountMessage(draft.amount.trim(), ctx)
+  if (amount) errors.amount = amount
+  else if (from && to && !errors.fromId && !errors.toId) {
+    const cap = settleCap(ctx, from.id, to.id)
+    const minor = settleAmountMinor(draft, ctx)
+    if (minor !== null && minor > cap) {
+      errors.amount = `At most ${formatMoney(cap, ctx.currency)}: ${capReason(ctx, from, to)}.`
+    }
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.occurredOn)) {
+    errors.occurredOn = 'Choose a date.'
+  } else if (draft.occurredOn < '0001-01-01' || draft.occurredOn > ctx.today) {
+    errors.occurredOn = "The date can't be in the future."
+  }
+  if (draft.note.trim().length > NOTE_MAX) {
+    errors.note = `Keep the note under ${NOTE_MAX + 1} characters.`
+  }
+  return errors
+}
+
+/** The fields in the order the form shows them: first error gets focus. */
+export const SETTLE_FIELD_ORDER: SettleField[] = [
+  'fromId',
+  'toId',
+  'amount',
+  'occurredOn',
+  'note',
+]
+
+export function firstSettleError(errors: SettleErrors): SettleField | null {
+  return SETTLE_FIELD_ORDER.find((f) => errors[f]) ?? null
+}
+
+/** The RPC request for a valid draft. */
+export function toSettleRequest(
+  draft: SettleDraft,
+  ctx: SettleContext,
+  requestId: string,
+): RecordSettlementArgs {
+  const minor = settleAmountMinor(draft, ctx)
+  if (minor === null) {
+    throw new Error('toSettleRequest: the draft has no valid amount')
+  }
+  const note = draft.note.trim()
+  return {
+    p_group_id: ctx.groupId,
+    p_request_id: requestId,
+    p_from_member: draft.fromId,
+    p_to_member: draft.toId,
+    p_amount_minor: minor.toString(),
+    p_currency: ctx.currency,
+    p_occurred_on: draft.occurredOn,
+    p_note: note === '' ? null : note,
+  }
+}
+
+/**
+ * The payload without its request id, as one string: two requests with the
+ * same fingerprint are the same settlement. Tells "retry" from "changed".
+ */
+export function settleFingerprint(args: RecordSettlementArgs): string {
+  return JSON.stringify({ ...args, p_request_id: null })
+}
+
+/** The draft a stored request came from (to restore an unconfirmed one). */
+export function settleDraftFromRequest(
+  args: RecordSettlementArgs,
+  ctx: SettleContext,
+): SettleDraft {
+  return {
+    fromId: args.p_from_member,
+    toId: args.p_to_member,
+    amount: amountToString(BigInt(args.p_amount_minor), ctx.currency),
+    occurredOn: args.p_occurred_on,
+    note: args.p_note ?? '',
+  }
+}
