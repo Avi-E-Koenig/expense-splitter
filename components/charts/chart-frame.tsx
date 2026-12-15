@@ -1,0 +1,152 @@
+'use client'
+
+import { useId, useState, type ReactNode } from 'react'
+import { SERIES_VARS } from './palette'
+
+interface ChartFrameProps {
+  title: string
+  /** The chart's point in one sentence: its text equivalent. */
+  summary: string
+  /** The same data as a table: the chart's full text alternative. */
+  table: ReactNode
+  children: ReactNode
+  empty?: boolean
+}
+
+/**
+ * A chart as a <figure>: the title and a one-line summary as its caption,
+ * the drawing, and a button that shows the same data as a table.
+ */
+export function ChartFrame({
+  title,
+  summary,
+  table,
+  children,
+  empty = false,
+}: ChartFrameProps) {
+  const [open, setOpen] = useState(false)
+  const titleId = useId()
+  const tableId = useId()
+  return (
+    <figure
+      aria-labelledby={titleId}
+      className={`${SERIES_VARS} rounded-lg border border-border bg-surface p-4`}
+    >
+      <figcaption className="mb-3">
+        <h3 id={titleId} className="text-base font-semibold">
+          {title}
+        </h3>
+        <p className="text-sm text-text-secondary">{summary}</p>
+      </figcaption>
+      {empty ? (
+        <p className="py-8 text-center text-sm text-text-secondary">
+          No expenses match these filters.
+        </p>
+      ) : (
+        <>
+          {children}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={tableId}
+            onClick={() => setOpen((o) => !o)}
+            className="mt-3 min-h-11 rounded-md px-2 text-sm font-medium text-accent hover:bg-bg-tertiary"
+          >
+            {open ? 'Hide table' : 'Show as table'}
+          </button>
+          <div id={tableId} hidden={!open} className="mt-2 overflow-x-auto">
+            {table}
+          </div>
+        </>
+      )}
+    </figure>
+  )
+}
+
+/** A plain data table with a caption, numbers right-aligned in tabular figures. */
+export function DataTable({
+  caption,
+  columns,
+  rows,
+}: {
+  caption: string
+  columns: readonly string[]
+  rows: readonly (readonly string[])[]
+}) {
+  return (
+    <table className="w-full text-sm">
+      <caption className="sr-only">{caption}</caption>
+      <thead>
+        <tr className="border-b border-border text-text-secondary">
+          {columns.map((column, i) => (
+            <th
+              key={column}
+              scope="col"
+              className={`py-1.5 font-medium ${i === 0 ? 'text-left' : 'text-right'}`}
+            >
+              {column}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row[0]} className="border-b border-border-subtle">
+            {row.map((cell, i) =>
+              i === 0 ? (
+                <th
+                  key={i}
+                  scope="row"
+                  className="py-1.5 text-left font-normal"
+                >
+                  {cell}
+                </th>
+              ) : (
+                <td
+                  key={i}
+                  className="py-1.5 text-right font-mono tabular-nums"
+                >
+                  {cell}
+                </td>
+              ),
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/**
+ * The tooltip: a visual copy of the focused or hovered mark's accessible
+ * name, so it is hidden from assistive tech (they read the name itself).
+ * Positioned in the chart's own pixels; it never takes layout space.
+ */
+export function Tooltip({
+  x,
+  y,
+  width,
+  lines,
+}: {
+  x: number
+  y: number
+  width: number
+  lines: readonly string[]
+}) {
+  // Keep a ~160px box inside the chart.
+  const left = Math.max(80, Math.min(width - 80, x))
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-border bg-surface px-2 py-1 text-sm whitespace-nowrap shadow-md"
+      style={{ left, top: y - 8 }}
+    >
+      <div className="font-medium">{lines[0]}</div>
+      {lines.slice(1).map((line, i) => (
+        <div key={i} className="font-mono text-text-secondary tabular-nums">
+          {line}
+        </div>
+      ))}
+    </div>
+  )
+}

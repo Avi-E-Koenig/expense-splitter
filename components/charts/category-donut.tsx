@@ -1,0 +1,159 @@
+'use client'
+
+import { expenseCount, money, percent } from '@/lib/charts/format'
+import { arcPath, sliceAngles } from '@/lib/charts/scale'
+import type { CategoryBreakdown } from '@/lib/charts/shape'
+import type { CurrencyCode } from '@/lib/money/currencies'
+import { ChartFrame, DataTable, Tooltip } from './chart-frame'
+import { categoryColor } from './palette'
+import { useDataPoints } from './use-data-points'
+
+const SIZE = 220
+const C = SIZE / 2
+const OUTER = 100
+const INNER = 64
+
+/**
+ * Spending by category as a donut, with a legend that names every slice and
+ * its amount: the slices' colours are never the only way to tell them apart.
+ */
+export function CategoryDonut({
+  breakdown,
+  currency,
+  colorOrder,
+}: {
+  breakdown: CategoryBreakdown
+  currency: CurrencyCode
+  /** Category names in colour-slot order; pass the unfiltered order so a
+   * filter never repaints a category. Defaults to this breakdown's order. */
+  colorOrder?: readonly string[]
+}) {
+  const { slices, total } = breakdown
+  const order = colorOrder ?? slices.map((s) => s.name)
+  const { props, shown, focused } = useDataPoints(slices.length)
+
+  const label = (i: number) => {
+    const s = slices[i]
+    return [
+      s.name,
+      `${money(s.total, currency)} · ${percent(s.fraction)} · ${expenseCount(s.count)}`,
+    ]
+  }
+
+  const arcs = sliceAngles(slices.map((s) => s.fraction))
+
+  const top = slices[0]
+  const summary = top
+    ? `${money(total, currency)} in ${slices.length} ${slices.length === 1 ? 'category' : 'categories'}. Largest: ${top.name}, ${percent(top.fraction)}.`
+    : 'No spending in this range.'
+
+  return (
+    <ChartFrame
+      title="Spending by category"
+      summary={summary}
+      empty={slices.length === 0}
+      table={
+        <DataTable
+          caption="Spending by category"
+          columns={['Category', 'Spent', 'Share', 'Expenses']}
+          rows={slices.map((s) => [
+            s.name,
+            money(s.total, currency),
+            percent(s.fraction),
+            String(s.count),
+          ])}
+        />
+      }
+    >
+      <div className="flex flex-wrap items-center gap-6">
+        <div className="relative size-[220px] shrink-0">
+          <svg
+            role="group"
+            aria-label="Categories"
+            width={SIZE}
+            height={SIZE}
+            viewBox={`0 0 ${SIZE} ${SIZE}`}
+            className="block overflow-visible"
+          >
+            {slices.map((s, i) => {
+              const { start, end } = arcs[i]
+              const d = arcPath(C, C, OUTER, INNER, start, end)
+              return (
+                <g
+                  key={s.name}
+                  role="img"
+                  aria-label={label(i).join(', ')}
+                  className="outline-none"
+                  {...props(i)}
+                >
+                  {/* An empty slice still takes focus: a thin hit ring. */}
+                  <path
+                    d={d || arcPath(C, C, OUTER, INNER, start, start + 0.02)}
+                    fill={categoryColor(s.name, order, s.isOther)}
+                    fillRule="evenodd"
+                    // A 2px surface gap between neighbours.
+                    strokeWidth={2}
+                    className="stroke-surface motion-safe:transition-opacity"
+                    opacity={shown === null || shown === i ? 1 : 0.55}
+                  />
+                  {focused === i && (
+                    <path
+                      d={arcPath(C, C, OUTER + 5, OUTER + 2, start, end)}
+                      className="fill-focus"
+                      fillRule="evenodd"
+                    />
+                  )}
+                </g>
+              )
+            })}
+            <text
+              aria-hidden
+              x={C}
+              y={C - 6}
+              textAnchor="middle"
+              className="fill-text-secondary text-xs"
+            >
+              Total
+            </text>
+            <text
+              aria-hidden
+              x={C}
+              y={C + 14}
+              textAnchor="middle"
+              className="fill-text-primary font-mono text-sm font-semibold"
+            >
+              {money(total, currency)}
+            </text>
+          </svg>
+          {shown !== null && arcs[shown] && (
+            <Tooltip
+              x={C + OUTER * Math.sin(arcs[shown].mid)}
+              y={C - OUTER * Math.cos(arcs[shown].mid)}
+              width={SIZE}
+              lines={label(shown)}
+            />
+          )}
+        </div>
+        <ul aria-hidden className="min-w-48 flex-1 space-y-1.5 text-sm">
+          {slices.map((s) => (
+            <li key={s.name} className="flex items-center gap-2">
+              <span
+                className="size-3 shrink-0 rounded-sm"
+                style={{
+                  background: categoryColor(s.name, order, s.isOther),
+                }}
+              />
+              <span className="flex-1">{s.name}</span>
+              <span className="font-mono text-text-secondary tabular-nums">
+                {money(s.total, currency)}
+              </span>
+              <span className="w-12 text-right font-mono text-text-secondary tabular-nums">
+                {percent(s.fraction)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </ChartFrame>
+  )
+}
