@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import type { SplitType } from '@/lib/expenses/split-contract'
 import { participantsInOrder, splitState } from '@/lib/expenses/split-draft'
 import { useEntry } from './entry-provider'
@@ -27,8 +27,9 @@ const NOUN: Record<Exclude<SplitType, 'equal'>, string> = {
 
 const input =
   'min-h-11 w-28 rounded-md border border-border bg-surface px-3 text-right text-text-primary tabular-nums aria-invalid:border-error'
+// Wraps to two columns when narrow (320px, 200% text) instead of clipping.
 const segment =
-  'inline-flex min-h-11 flex-1 items-center justify-center px-3 text-sm font-semibold has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-focus dark:has-checked:text-bg-primary'
+  'inline-flex min-h-11 items-center justify-center rounded px-2 text-center text-sm font-semibold has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-focus dark:has-checked:text-bg-primary'
 
 /**
  * How the expense is split (#10). "Split equally ▾" discloses a segmented
@@ -42,7 +43,6 @@ export function SplitMethod({ errorId }: { errorId: string }) {
   const e = useEntry()
   const { ctx, draft, errors } = e
   const uid = useId()
-  const [open, setOpen] = useState(draft.splitType !== 'equal')
   const methods = ctx.splitTypes ?? ['equal']
   if (methods.length < 2) return null
 
@@ -51,6 +51,11 @@ export function SplitMethod({ errorId }: { errorId: string }) {
   const state = splitState(draft, ctx)
   const type = draft.splitType
   const members = participantsInOrder(draft, ctx)
+  const hasMemberErrors = Object.keys(state.memberErrors).length > 0
+  // A failed save focuses the first input that is wrong (or the first one,
+  // for a totals problem).
+  const focusId =
+    members.find((m) => state.memberErrors[m.id])?.id ?? members[0]?.id
   const suffix =
     type === 'exact' ? ctx.currency : type === 'percentage' ? '%' : 'shares'
 
@@ -58,18 +63,18 @@ export function SplitMethod({ errorId }: { errorId: string }) {
     <div className="flex flex-col gap-3">
       <button
         type="button"
-        aria-expanded={open}
+        aria-expanded={e.splitOpen}
         aria-controls={panelId}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => e.setSplitOpen(!e.splitOpen)}
         className="min-h-11 self-start rounded-md border border-border px-4 font-semibold"
       >
         {METHOD_LABEL[type]} <span aria-hidden="true">▾</span>
       </button>
-      <div id={panelId} hidden={!open} className="flex flex-col gap-3">
+      <div id={panelId} hidden={!e.splitOpen} className="flex flex-col gap-3">
         <div
           role="radiogroup"
           aria-label="Split method"
-          className="flex overflow-hidden rounded-md border border-border"
+          className="grid grid-cols-2 gap-1 rounded-md border border-border p-1 sm:grid-cols-4"
         >
           {methods.map((m) => (
             <label key={m} className={segment}>
@@ -91,11 +96,16 @@ export function SplitMethod({ errorId }: { errorId: string }) {
             <legend className="text-sm font-semibold">
               {OPTION_LABEL[type]} for each person
             </legend>
-            {members.map((m, i) => {
+            {members.map((m) => {
               const id = `${uid}-${m.id}`
               const memberError = errors.split
                 ? state.memberErrors[m.id]
                 : undefined
+              // A value that can't be read marks its own input; a totals
+              // problem (no value is wrong alone) marks them all.
+              const invalid = errors.split
+                ? Boolean(memberError) || !hasMemberErrors
+                : false
               return (
                 <div key={m.id} className="flex flex-col gap-1">
                   <div className="flex items-center gap-2">
@@ -105,7 +115,7 @@ export function SplitMethod({ errorId }: { errorId: string }) {
                     <input
                       id={id}
                       aria-label={`${m.name} ${NOUN[type]}`}
-                      data-field={i === 0 ? 'split' : undefined}
+                      data-field={m.id === focusId ? 'split' : undefined}
                       inputMode={type === 'shares' ? 'numeric' : 'decimal'}
                       autoComplete="off"
                       placeholder="0"
@@ -118,7 +128,7 @@ export function SplitMethod({ errorId }: { errorId: string }) {
                           [m.id]: ev.target.value,
                         })
                       }
-                      aria-invalid={Boolean(memberError || errors.split)}
+                      aria-invalid={invalid}
                       aria-describedby={[
                         memberError && `${id}-error`,
                         readoutId,

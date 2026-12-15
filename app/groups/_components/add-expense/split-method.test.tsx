@@ -59,6 +59,26 @@ beforeEach(() => {
   localStorage.clear()
 })
 
+const storeUnconfirmed = (args: Record<string, unknown>) =>
+  localStorage.setItem(
+    `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}:${args.p_request_id}`,
+    JSON.stringify({ userId: ctx.userId, args, sentAt: 'x' }),
+  )
+const storedSplit = {
+  p_group_id: ctx.groupId,
+  p_request_id: id(77),
+  p_amount_minor: '10000',
+  p_currency: 'USD',
+  p_payer_member_id: BEN,
+  p_participant_ids: [ALEX, BEN, CARA],
+  p_occurred_on: '2026-12-14',
+  p_category_id: id(100),
+  p_description: 'Izakaya',
+  p_notes: null,
+  p_split_type: 'shares',
+  p_split_values: ['2', '1', '1'],
+}
+
 describe('split method (#10)', () => {
   it('is not offered until the group takes split types', async () => {
     const user = userEvent.setup()
@@ -148,6 +168,71 @@ describe('split method (#10)', () => {
     const own = screen.getByText('Use a whole number of shares from 0 to 1000.')
     expect(cara.getAttribute('aria-describedby')).toContain(own.id)
     expect(action).not.toHaveBeenCalled()
+  })
+
+  it('a failed save opens the method panel and focuses the first INVALID input only', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await start(user)
+    const toggle = screen.getByRole('button', { name: 'Split equally' })
+    await user.click(toggle)
+    await user.click(within(methods()).getByRole('radio', { name: 'Shares' }))
+    await user.clear(field('Cara'))
+    await user.type(field('Cara'), '1.5')
+    // Collapse it again, then save.
+    await user.click(screen.getByRole('button', { name: 'Split by shares' }))
+    expect(screen.queryByRole('textbox', { name: 'Cara shares' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    expect(
+      screen.getByRole('button', { name: 'Split by shares' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+    expect(field('Cara')).toHaveFocus()
+    expect(field('Cara')).toHaveAttribute('aria-invalid', 'true')
+    expect(field('Alex')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(field('Ben')).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('a stored split with an unreadable value is not restored (it would throw)', () => {
+    storeUnconfirmed({ ...storedSplit, p_split_values: ['abc', '1', '1'] })
+    render(<Page />)
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    storeUnconfirmed({
+      ...storedSplit,
+      p_request_id: id(78),
+      p_split_type: 'percentage',
+      p_split_values: ['50', '45', '0'],
+    })
+    render(<Page />)
+    expect(screen.queryAllByRole('button', { name: 'Try again' })).toHaveLength(
+      0,
+    )
+  })
+
+  it('a restored split keeps a since-removed payer and participant, marked, until edited', async () => {
+    storeUnconfirmed(storedSplit)
+    const removed = {
+      ...ctx,
+      members: ctx.members.map((m) =>
+        m.id === BEN ? { ...m, active: false } : m,
+      ),
+    }
+    const user = userEvent.setup()
+    render(<Page context={removed} />)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    await user.click(screen.getByText(/^Details:/))
+    // Ben stays the payer and a participant, shown as removed.
+    expect(screen.getByText(/^Details:/)).toHaveTextContent('Ben paid')
+    expect(
+      screen.getByRole('radio', { name: 'Ben (no longer in the group)' }),
+    ).toBeChecked()
+    expect(
+      screen.getByRole('checkbox', { name: 'Ben (no longer in the group)' }),
+    ).toBeChecked()
+    expect(field('Ben')).toHaveValue('1')
+    // An untouched retry sends exactly what was stored.
+    action.mockResolvedValueOnce({ status: 'unknown' })
+    await user.click(retry)
+    expect(action.mock.calls[0][1]).toEqual(storedSplit)
   })
 
   it('exact: $0 allowed; the readout counts down to the total', async () => {
