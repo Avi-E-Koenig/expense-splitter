@@ -1,0 +1,5 @@
+{
+  "$comment": "Hosted Supabase project refs (public: each is the subdomain of its API URL). db-push.sh refuses to migrate a project not listed here for its target.",
+  "production": "xzgnpsbtdyifmckzbkjz",
+  "staging": "yzpbphrkwbdfpdheoold"
+}
