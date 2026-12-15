@@ -9,9 +9,12 @@
 -- Security:
 -- - Schema `money` is not in the API's exposed schemas (config: public,
 --   graphql_public), so PostgREST never serves these as RPCs.
--- - EXECUTE is revoked from PUBLIC, anon and authenticated, and nothing is
---   granted back. The later write RPCs are SECURITY DEFINER, owned by
---   postgres, so they call these as the owner; no client role needs them.
+-- - Owner-only: every privilege on the schema, the type and the functions
+--   is revoked from PUBLIC, anon, authenticated and service_role, and
+--   nothing is granted back. Explicit, so it holds whatever default
+--   privileges a project has. The later write RPCs are SECURITY DEFINER,
+--   owned by the same role, so they call these as the owner; no client
+--   role needs them.
 -- - Every function is IMMUTABLE (pure: same input, same output),
 --   SECURITY INVOKER (no privilege change) and pins search_path = '' (every
 --   name below is schema-qualified; nothing resolves through the caller's
@@ -33,7 +36,7 @@
 -- Re-runnable: create … if not exists / create or replace throughout.
 
 create schema if not exists money;
-revoke all on schema money from public;
+revoke all on schema money from public, anon, authenticated, service_role;
 
 -- One split participant: canonical lowercase UUID text, weight >= 0,
 -- order = the member's sort order (a tie-breaker). Mirrors AllocationPart.
@@ -52,6 +55,9 @@ begin
   end if;
 end
 $$;
+-- Types are usable by PUBLIC by default.
+revoke all on type money.allocation_part
+  from public, anon, authenticated, service_role;
 
 -- NULL_INPUT for null; NOT_AN_INTEGER for NaN, ±Infinity or a fraction.
 -- numeric holds all of these, and a bigint cast would round a fraction
@@ -326,4 +332,5 @@ begin
 end
 $$;
 
-revoke all on all functions in schema money from public, anon, authenticated;
+revoke all on all functions in schema money
+  from public, anon, authenticated, service_role;

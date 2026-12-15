@@ -636,22 +636,42 @@ describe('schema money: functions only the owner can run', () => {
     'money.require_integer(numeric)',
   ]
 
-  it.each(['anon', 'authenticated', 'public'])(
-    'grants %s neither the schema nor any function',
+  it.each(['public', 'anon', 'authenticated', 'service_role'])(
+    'grants %s nothing on the schema, the type or any function',
     async (role) => {
       // 'public' is a pseudo-role: has_*_privilege takes it as such.
-      const { rows } = await pool.query<{ usage: boolean; execute: boolean[] }>(
+      const { rows } = await pool.query(
         `select has_schema_privilege($1, 'money', 'usage') as usage,
+                has_schema_privilege($1, 'money', 'create') as "create",
+                has_type_privilege($1, 'money.allocation_part', 'usage') as type_usage,
                 array(select has_function_privilege($1, f, 'execute')
                         from unnest($2::text[]) as f) as execute`,
         [role, functions],
       )
       expect(rows[0]).toEqual({
         usage: false,
+        create: false,
+        type_usage: false,
         execute: functions.map(() => false),
       })
     },
   )
+
+  it('is owned by the role that ran the migrations', async () => {
+    // Local: postgres. The test connects as the same role.
+    const { rows } = await pool.query<{ owner: string; me: string }>(
+      `select pg_get_userbyid(o.owner) as owner, current_user as me
+         from (select nspowner as owner from pg_namespace where nspname = 'money'
+               union all
+               select typowner from pg_type
+                where oid = 'money.allocation_part'::regtype
+               union all
+               select proowner from pg_proc
+                where pronamespace = 'money'::regnamespace) o`,
+    )
+    expect(rows).toHaveLength(2 + functions.length)
+    for (const row of rows) expect(row.owner).toBe(row.me)
+  })
 
   it('makes every function immutable, security invoker, search_path pinned', async () => {
     const { rows } = await pool.query<{
