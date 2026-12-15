@@ -314,7 +314,9 @@ export default function Privacy() {
       </Section>
 
       {/* Regions: Supabase project eu-west-1; vercel.json "regions": ["dub1"]
-          (Hobby allows one region). Keep both in step with this text. */}
+          (Hobby allows one region). Routing middleware (proxy.ts) isn't bound
+          by the function region (vercel.com/docs/functions/configuring-
+          functions/region). Keep both in step with this text. */}
       <Section id="regions" title="Where your data is">
         <ul>
           <li>
@@ -322,7 +324,13 @@ export default function Privacy() {
             (Ireland).
           </li>
           <li>
-            <strong>Server code:</strong> Vercel, in the EU (Dublin, Ireland).
+            <strong>Application functions</strong> run on Vercel in the EU
+            (Dublin, Ireland).
+          </li>
+          <li>
+            <strong>Request routing:</strong> Vercel&apos;s routing layer, which
+            reads and refreshes your session cookie, runs independently of that
+            region, so it may process your requests outside the EU.
           </li>
           <li>
             <strong>Pages and static files</strong> are served through
@@ -358,12 +366,11 @@ export default function Privacy() {
             .
           </li>
           <li>
-            <strong>Forward Email:</strong> the EEA standard contractual
-            clauses, under its{' '}
+            <strong>Forward Email:</strong> Forward Email&apos;s published{' '}
             <External href="https://forwardemail.net/en/dpa">
               Data Processing Agreement
-            </External>
-            .
+            </External>{' '}
+            provides for the EEA standard contractual clauses.
           </li>
           <li>
             <strong>Cloudflare:</strong> the EU standard contractual clauses and
@@ -374,12 +381,13 @@ export default function Privacy() {
             .
           </li>
           <li>
-            <strong>Google</strong> (sign-in only): may process data in any
-            country where it or its subprocessors have facilities, under its{' '}
-            <External href="https://business.safety.google/processorterms/">
-              processor terms
+            <strong>Google</strong> (sign-in only): Google states it relies on
+            the EU-U.S. Data Privacy Framework and, where required, standard
+            contractual clauses (
+            <External href="https://policies.google.com/privacy/frameworks">
+              Google&apos;s data transfer frameworks
             </External>
-            .
+            ).
           </li>
         </ul>
       </Section>

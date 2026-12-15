@@ -255,7 +255,7 @@ it('names each processor that may transfer data outside the EU, with a linked so
       'https://supabase.com/legal/dpa',
       'https://forwardemail.net/en/dpa',
       'https://www.cloudflare.com/cloudflare-customer-dpa/',
-      'https://business.safety.google/processorterms/',
+      'https://policies.google.com/privacy/frameworks',
     ]),
   )
 })
@@ -265,4 +265,28 @@ it('keeps guest data until a verified deletion request or shutdown', () => {
   const keep = section(/how long we keep/i)
   expect(keep).toHaveTextContent(/shut down/i)
   expect(keep).not.toHaveTextContent(/plan to set a retention period/i)
+})
+
+// Review round 3 wording (#63).
+it('says application functions run in Dublin and the routing layer may not', () => {
+  render(<Privacy />)
+  const where = section(/where your data is/i)
+  expect(where).toHaveTextContent(/application functions run .*dublin/i)
+  expect(where).toHaveTextContent(/session cookie/i)
+  expect(where).toHaveTextContent(/outside the eu/i)
+  expect(where).not.toHaveTextContent(/server code/i)
+})
+
+it('describes Forward Email and Google safeguards as the providers’ own statements', () => {
+  render(<Privacy />)
+  const transfers = section(/transfers outside the eu/i)
+  expect(transfers).toHaveTextContent(
+    /forward email.s published .*provides for/i,
+  )
+  expect(transfers).toHaveTextContent(/google states it relies on/i)
+  const hrefs = [...transfers.querySelectorAll('a')].map((a) =>
+    a.getAttribute('href'),
+  )
+  expect(hrefs).toContain('https://policies.google.com/privacy/frameworks')
+  expect(hrefs).not.toContain('https://business.safety.google/processorterms/')
 })
