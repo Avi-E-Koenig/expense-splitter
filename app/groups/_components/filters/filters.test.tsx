@@ -162,20 +162,17 @@ describe('SpendingBreakdown', () => {
         emptyMessage="No expenses yet."
       />,
     )
-    const table = screen.getByRole('table', {
+    const list = screen.getByRole('list', {
       name: 'Spending by category, in USD',
     })
-    const rows = within(table)
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) =>
-        [...row.querySelectorAll('th, td')].map((c) => c.textContent),
-      )
-    expect(rows).toEqual([
-      ['Food & Drink1 expense', '$30.00', '75%'],
-      ['Visa fees1 expense', '$10.00', '25%'],
-      ['Total', '$40.00', '100%'],
-    ])
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Food & Drink1 expense$30.0075%', 'Visa fees1 expense$10.0025%'])
+    expect(screen.getByText('Total').parentElement).toHaveTextContent(
+      'Total$40.00',
+    )
   })
 
   it('says so when nothing matches', () => {
@@ -187,6 +184,6 @@ describe('SpendingBreakdown', () => {
       />,
     )
     expect(screen.getByText('Nothing matches these filters.')).toBeVisible()
-    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByRole('list')).toBeNull()
   })
 })
