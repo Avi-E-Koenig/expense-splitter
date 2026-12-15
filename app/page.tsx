@@ -5,6 +5,9 @@ export default function Home() {
       <p className="mt-2 text-text-secondary">
         Split expenses. Settle up. Stay friends.
       </p>
+      <p className="mt-6 font-mono text-lg font-medium tabular-nums">
+        $1,284.50
+      </p>
     </main>
   )
 }

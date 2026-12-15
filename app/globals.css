@@ -1,7 +1,19 @@
 /* FM's starter is imported as-is (Tailwind + tokens.css + the @theme
    mapping), so tokens.css stays the single source of colour, type and
-   spacing. Change a value there, never here. */
+   spacing. Change a value there, not here; the one override below only
+   points the font families at the files next/font serves. */
 @import '../starter/tailwind.css';
+
+/* next/font self-hosts both families under generated names and exposes
+   them as --font-manrope / --font-plex-mono. Point the tokens at those,
+   keeping the starter's own fallback stacks. Unlayered on purpose: it must
+   beat tokens.css's :root, which is unlayered too. */
+:root {
+  --font-sans:
+    var(--font-manrope), 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono:
+    var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
+}
 
 @layer base {
   body {
