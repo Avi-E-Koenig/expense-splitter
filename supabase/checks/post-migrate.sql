@@ -439,7 +439,8 @@ begin
 end
 $$;
 
--- #71: the ledger writes trim text with trim_ws (JS trim's whitespace),
+-- #71: the ledger writes, and clean_name (the group and member name
+-- normaliser they call), trim text with trim_ws (JS trim's whitespace),
 -- never btrim (plain spaces only), so a whitespace-only text can't pass.
 do $$
 declare
@@ -449,7 +450,8 @@ begin
     from pg_catalog.pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('save_expense', 'record_settlement', 'create_group',
-                       'update_group', 'add_member', 'rename_member')
+                       'update_group', 'add_member', 'rename_member',
+                       'clean_name')
      and pg_catalog.pg_get_functiondef(p.oid) like '%btrim(%';
   if bad is not null then
     raise exception 'text trim: btrim is back in %', bad;

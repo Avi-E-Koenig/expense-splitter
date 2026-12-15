@@ -409,6 +409,13 @@ describe('post-migrate checks', () => {
       /btrim is back in public.save_expense/,
     ],
     [
+      'clean_name back on btrim',
+      `create or replace function public.clean_name(name text, max_len integer)
+       returns text language plpgsql immutable security invoker
+       set search_path = '' as $$ begin return btrim(name); end $$`,
+      /btrim is back in public.clean_name/,
+    ],
+    [
       'trim_ws reduced to spaces',
       `create or replace function public.trim_ws(t text) returns text
        language sql immutable parallel safe security invoker
