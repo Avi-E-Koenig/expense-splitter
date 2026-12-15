@@ -1,5 +1,6 @@
 import { createBrowserClient } from '@supabase/ssr'
 import { browserSupabaseConfig } from '@/lib/deploy-env'
+import { browserCookieOptions } from './cookie-options'
 
 /**
  * Supabase client for Client Components. Uses the publishable key only
@@ -14,5 +15,7 @@ export function createClient() {
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   })
-  return createBrowserClient(url, key)
+  return createBrowserClient(url, key, {
+    cookieOptions: browserCookieOptions(window.location.protocol),
+  })
 }
