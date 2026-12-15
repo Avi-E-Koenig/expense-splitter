@@ -6,7 +6,7 @@ Rules:
 
 - **Public** variables (`NEXT_PUBLIC_*`) are inlined into the browser bundle: never put a secret in one.
 - Builds, unit tests, e2e tests and Vercel previews never need production credentials. Local development and CI use the local Supabase stack and Cloudflare's Turnstile test keys.
-- Preview deployments use a separate staging Supabase project, never production, and get its URL and publishable key only: no secret key, database password or other credential (#3). `next.config.ts` fails a preview build that breaks this, and `/api/health` reports it (`lib/deploy-env.ts`).
+- Preview deployments use a separate staging Supabase project, never production, and get its URL and publishable key only: no secret key, database password or other credential (#3). `next.config.ts` fails a preview build that breaks this, and `/api/health` answers 503 (`lib/deploy-env.ts`). That guard is defense in depth; the project's Vercel OIDC token is turned off (see [release.md](release.md#previews)).
 - Each variable is introduced, and validated, by the ticket that first uses it.
 
 ## App (Next.js)
