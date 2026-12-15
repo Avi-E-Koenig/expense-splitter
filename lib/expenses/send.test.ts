@@ -1,0 +1,193 @@
+import { defaultDraft, toRequest } from './draft'
+import { outcomeOfError } from './outcome'
+import {
+  clearUnconfirmed,
+  readLastCategory,
+  readUnconfirmed,
+  writeLastCategory,
+  writeUnconfirmed,
+} from './storage'
+import { planNew, planSend, staysUnconfirmed } from './submission'
+import type { Draft, EntryContext } from './types'
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ALEX = id(1)
+const BEN = id(2)
+const CARA = id(3)
+const GONE = id(4)
+const OTHER = id(100)
+const FOOD = id(101)
+
+const ctx: EntryContext = {
+  userId: id(900),
+  groupId: id(800),
+  currency: 'USD',
+  meId: ALEX,
+  today: '2026-12-15',
+  members: [
+    { id: CARA, name: 'Cara', order: 2, active: true },
+    { id: ALEX, name: 'Alex', order: 0, active: true },
+    { id: BEN, name: 'Ben', order: 1, active: true },
+    { id: GONE, name: 'Gone', order: 3, active: false },
+  ],
+  categories: [
+    { id: FOOD, name: 'Food & Drink' },
+    { id: OTHER, name: 'Other' },
+  ],
+}
+
+const draft = (over: Partial<Draft> = {}): Draft => ({
+  ...defaultDraft(ctx, null),
+  amount: '100',
+  description: 'Dinner',
+  ...over,
+})
+
+describe('outcomeOfError', () => {
+  it.each([
+    [0, 'no response'],
+    [502, 'a bad gateway'],
+    [500, 'a server error'],
+  ])('status %i (%s) is unknown: it may have committed', (status) => {
+    expect(outcomeOfError({ message: 'whatever' }, status)).toEqual({
+      status: 'unknown',
+    })
+  })
+
+  it('a known refusal names its field', () => {
+    expect(outcomeOfError({ message: 'DATE_OUT_OF_RANGE' }, 400)).toMatchObject(
+      {
+        status: 'rejected',
+        field: 'occurredOn',
+      },
+    )
+  })
+
+  it('PARTICIPANTS_INVALID: empty vs stale membership vs other', () => {
+    expect(
+      outcomeOfError(
+        { message: 'PARTICIPANTS_INVALID', details: 'count' },
+        400,
+      ),
+    ).toMatchObject({ message: 'Pick at least one person to split with.' })
+    const stale = outcomeOfError(
+      { message: 'PARTICIPANTS_INVALID', details: 'not an active member' },
+      400,
+    )
+    expect(stale).toMatchObject({ stale: true, field: 'participantIds' })
+    expect(
+      outcomeOfError(
+        { message: 'PARTICIPANTS_INVALID', details: 'duplicate' },
+        400,
+      ),
+    ).not.toHaveProperty('stale')
+  })
+
+  it('removed payer and deleted category are stale', () => {
+    expect(outcomeOfError({ message: 'PAYER_NOT_MEMBER' }, 400)).toMatchObject({
+      stale: true,
+    })
+    expect(
+      outcomeOfError({ message: 'CATEGORY_NOT_IN_GROUP' }, 400),
+    ).toMatchObject({
+      stale: true,
+    })
+  })
+
+  it('an unrecognised 4xx is a plain rejection', () => {
+    expect(outcomeOfError({ message: 'PGRST999' }, 404)).toMatchObject({
+      status: 'rejected',
+      code: 'PGRST999',
+    })
+  })
+})
+
+describe('planSend', () => {
+  const ids = () => {
+    let n = 10
+    return () => id(n++)
+  }
+  const build = (d: Draft) => (requestId: string) =>
+    toRequest(d, ctx, requestId)
+
+  it('a fresh draft gets a fresh id', () => {
+    const plan = planSend(build(draft()), null, ids())
+    expect(plan).toMatchObject({ kind: 'send', retry: false })
+    expect(plan.kind === 'send' && plan.args.p_request_id).toBe(id(10))
+  })
+
+  it('an unchanged draft after an unknown outcome retries the same request', () => {
+    const first = toRequest(draft(), ctx, id(5))
+    const plan = planSend(build(draft()), first, ids())
+    expect(plan).toEqual({ kind: 'send', args: first, retry: true })
+  })
+
+  it('a changed draft after an unknown outcome needs confirmation', () => {
+    const first = toRequest(draft(), ctx, id(5))
+    expect(planSend(build(draft({ amount: '101' })), first, ids())).toEqual({
+      kind: 'confirm-new',
+      unconfirmed: first,
+    })
+    const plan = planNew(build(draft({ amount: '101' })), ids())
+    expect(plan.kind === 'send' && plan.args.p_request_id).toBe(id(10))
+  })
+
+  it('only an unknown outcome stays unconfirmed', () => {
+    expect(staysUnconfirmed({ status: 'unknown' })).toBe(true)
+    expect(
+      staysUnconfirmed({ status: 'rejected', code: 'X', message: 'x' }),
+    ).toBe(false)
+  })
+})
+
+describe('storage', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('last category: per user and group, validated', () => {
+    writeLastCategory(ctx.userId, ctx.groupId, FOOD)
+    expect(readLastCategory(ctx.userId, ctx.groupId, ctx.categories)).toBe(FOOD)
+    expect(readLastCategory(id(901), ctx.groupId, ctx.categories)).toBeNull()
+    expect(
+      readLastCategory(ctx.userId, ctx.groupId, [ctx.categories[1]!]),
+    ).toBeNull()
+  })
+
+  it('an unconfirmed save is scoped to its user and group', () => {
+    const args = toRequest(draft(), ctx, id(5))
+    writeUnconfirmed({
+      userId: ctx.userId,
+      args,
+      sentAt: '2026-12-15T10:00:00Z',
+    })
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)?.args).toEqual(args)
+    expect(readUnconfirmed(id(901), ctx.groupId)).toBeNull()
+    expect(readUnconfirmed(ctx.userId, id(801))).toBeNull()
+    clearUnconfirmed(ctx.userId, ctx.groupId)
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
+  })
+
+  it('drops a malformed or tampered entry', () => {
+    const k = `expense-splitter:unconfirmed:${ctx.userId}:${ctx.groupId}`
+    localStorage.setItem(k, '{not json')
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
+    const args = toRequest(draft(), ctx, id(5))
+    localStorage.setItem(
+      k,
+      JSON.stringify({
+        userId: ctx.userId,
+        sentAt: 'x',
+        args: { ...args, p_amount_minor: 100 },
+      }),
+    )
+    expect(readUnconfirmed(ctx.userId, ctx.groupId)).toBeNull()
+    expect(localStorage.getItem(k)).toBeNull()
+  })
+
+  it('survives a storage that throws', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    expect(() => writeLastCategory(ctx.userId, ctx.groupId, FOOD)).not.toThrow()
+  })
+})
