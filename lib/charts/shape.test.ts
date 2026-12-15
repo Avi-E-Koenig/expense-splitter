@@ -148,6 +148,28 @@ describe('spendingOverTime', () => {
     })
   })
 
+  it('keeps expenses in years 0001 and 0099 (no 1900s mapping)', () => {
+    for (const year of ['0001', '0099']) {
+      const got = spendingOverTime([
+        expense(`${year}-01-15`, 100n),
+        expense(`${year}-12-15`, 200n),
+      ])
+      expect(got.granularity).toBe('month')
+      expect(got.buckets).toHaveLength(12)
+      expect(got.buckets[0].start).toBe(`${year}-01-01`)
+      expect(got.buckets[1]).toMatchObject({
+        start: `${year}-02-01`,
+        end: `${year}-02-28`,
+      })
+      expect(got.buckets.at(-1)).toMatchObject({
+        start: `${year}-12-01`,
+        end: `${year}-12-31`,
+        total: 200n,
+      })
+      expect(sum(got.buckets.map((b) => b.total))).toBe(300n)
+    }
+  })
+
   it('spans the filter range when one is given', () => {
     const got = spendingOverTime([expense('2024-03-02', 100n)], {
       from: '2024-03-01',

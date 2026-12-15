@@ -68,19 +68,29 @@ function granularityFor(days: number): Granularity {
   return 'month'
 }
 
+/**
+ * The first of a month, any year. Date.UTC maps years 0–99 to 1900–1999,
+ * so the year is set separately.
+ */
+function monthStart(year: number, month: number): Date {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month, 1)
+  return date
+}
+
 function bucketStart(date: Date, granularity: Granularity): Date {
   if (granularity === 'day') return date
   if (granularity === 'week') {
     // getUTCDay: Sunday 0. Weeks start on Monday (ISO 8601).
     return addDays(date, -((date.getUTCDay() + 6) % 7))
   }
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
+  return monthStart(date.getUTCFullYear(), date.getUTCMonth())
 }
 
 function nextStart(start: Date, granularity: Granularity): Date {
   if (granularity === 'day') return addDays(start, 1)
   if (granularity === 'week') return addDays(start, 7)
-  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1))
+  return monthStart(start.getUTCFullYear(), start.getUTCMonth() + 1)
 }
 
 /**
