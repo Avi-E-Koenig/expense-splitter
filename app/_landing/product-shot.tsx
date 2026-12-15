@@ -4,10 +4,13 @@ import { ArrowDownLeft, ArrowRight } from 'lucide-react'
 // instead of a screenshot: it costs no image bytes, can't shift the layout
 // while loading, and follows the theme. The figures are illustrative (Trip
 // to Japan from the sample data) but zero-sum: 186.40 + 142.75 + 83.15 =
-// 412.30. It's decoration, so it's hidden from assistive tech; the sr-only
-// line says what it shows. At extreme text sizes (200% on a 320px screen)
-// it clips rather than widening the page; nothing is lost, the caption
-// carries its content.
+// 412.30. The card itself is hidden from assistive tech; the caption labels
+// it as illustrative for everyone and describes it to screen readers.
+//
+// Hidden when the viewport is under 20em: em media queries scale with the
+// browser's text size, so that's only below 320px at default text, but
+// below 640px at 200%, where the card's mono figures can't fit anyway. The
+// overflow-hidden is a backstop so it can never widen the page.
 
 type Debtor = { name: string; initials: string; color: string; amount: string }
 
@@ -25,10 +28,13 @@ const DEBTORS: Debtor[] = [
 
 export function ProductShot() {
   return (
-    <figure className="relative">
-      <figcaption className="sr-only">
-        Preview of a group dashboard: in Trip to Japan, three friends owe you
-        $412.30 in total.
+    <figure className="max-[20em]:hidden">
+      <figcaption className="mb-2 font-mono text-xs text-text-tertiary">
+        Illustrative preview
+        <span className="sr-only">
+          : a group dashboard where, in Trip to Japan, three friends owe you
+          $412.30 in total.
+        </span>
       </figcaption>
       <div
         data-product-shot
