@@ -1,0 +1,2 @@
+# Playwright results and HTML report (kept out of FM's root .gitignore)
+.output/
