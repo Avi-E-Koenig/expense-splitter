@@ -239,11 +239,58 @@ describe('money.allocate matches lib/money allocate', () => {
     ['duplicate id', 1n, equal([a, a]), null],
     ['negative total', -1n, equal([a]), null],
     ['zero total weight', 1n, equal([a, b], 0n), null],
+    // a: 1 × 2 / 3 → remainder 2; payer b: 1 × 1 / 3 → remainder 1.
+    [
+      'larger remainder beats the payer',
+      1n,
+      [
+        { id: a, weight: 2n, order: 0n },
+        { id: b, weight: 1n, order: 0n },
+      ],
+      b,
+    ],
   ] as const)('boundary: %s', async (_, t, parts, payer) => {
     const input = parts as Part[]
     expect(await sqlAllocate(t, input, payer)).toEqual(
       tsAllocate(t, input, payer),
     )
+  })
+
+  // Several faults at once: both sides must report the same, first one.
+  const bad = 'NOT-A-UUID'
+  it.each([
+    ['NEGATIVE_TOTAL before EMPTY_PARTS', -1n, []],
+    [
+      'NEGATIVE_TOTAL before a bad part',
+      -1n,
+      [{ id: bad, weight: -1n, order: -1n }],
+    ],
+    [
+      'DUPLICATE_ID at part 2 before INVALID_ID at part 3',
+      1n,
+      [...equal([a, a]), ...equal([bad])],
+    ],
+    [
+      'INVALID_ID at part 1 before DUPLICATE_ID',
+      1n,
+      [...equal([bad]), ...equal([a, a])],
+    ],
+    [
+      'INVALID_ORDER before NEGATIVE_WEIGHT in one part',
+      1n,
+      [{ id: a, weight: -1n, order: -1n }],
+    ],
+    [
+      'NEGATIVE_WEIGHT at part 1 before INVALID_ID at part 2',
+      1n,
+      [{ id: a, weight: -1n, order: 0n }, ...equal([bad])],
+    ],
+    ['DUPLICATE_ID before ZERO_TOTAL_WEIGHT', 1n, equal([a, a], 0n)],
+  ] as const)('precedence: %s', async (_, t, parts) => {
+    const input = parts as Part[]
+    const ts = tsAllocate(t, input, null)
+    expect(ts).toHaveProperty('error')
+    expect(await sqlAllocate(t, input, null)).toEqual(ts)
   })
 })
 
@@ -388,6 +435,75 @@ describe('money.convert matches lib/money convertMinor', () => {
   ] as const)('boundary: %s', async (_, x, r, from, to) => {
     expect(await sqlConvert(x, r, from, to)).toEqual(tsConvert(x, r, from, to))
   })
+
+  // Every ordered pair of the 13 currencies: exponent differences −3 … +3,
+  // halves, negatives and both limits.
+  const pairs = SUPPORTED_CURRENCIES.flatMap((from) =>
+    SUPPORTED_CURRENCIES.map((to) => [from, to] as const),
+  )
+  const pairAmounts = [
+    0n,
+    1n,
+    -1n,
+    5n,
+    50n,
+    -150n,
+    250n,
+    12_345n,
+    MAX_TX,
+    -MAX_TX,
+  ]
+  const pairRates: Rate[] = [
+    { num: 1n, den: 1n },
+    { num: 67n, den: 10_000n },
+    { num: 3n, den: 2n },
+    { num: 1_234_567n, den: 1_000n },
+  ]
+  it(`agrees on all ${pairs.length} currency pairs`, async () => {
+    expect(pairs).toHaveLength(169)
+    for (const [from, to] of pairs) {
+      const cases = pairAmounts.flatMap((x) =>
+        pairRates.map((r) => [x, r] as const),
+      )
+      const sql = await Promise.all(
+        cases.map(([x, r]) => sqlConvert(x, r, from, to)),
+      )
+      const ts = cases.map(([x, r]) => tsConvert(x, r, from, to))
+      expect({ from, to, sql }).toEqual({ from, to, sql: ts })
+    }
+  })
+
+  it('reports AMOUNT_OUT_OF_RANGE before RATE_NOT_POSITIVE, like TS', async () => {
+    const r = { num: 0n, den: 0n }
+    const ts = tsConvert(MAX_TX + 1n, r, 'USD', 'EUR')
+    expect(ts).toEqual({ error: 'AMOUNT_OUT_OF_RANGE' })
+    expect(await sqlConvert(MAX_TX + 1n, r, 'USD', 'EUR')).toEqual(ts)
+  })
+
+  it('converts a composed rate once, not once per step', async () => {
+    // 1.50 USD → JPY → USD at 1:1 each way. In two steps the yen rounds
+    // (1.5 → 2) and the round trip gives 2.00; the composed rate gives
+    // 1.50 back. Rebases must compose rates (multiplyRates), not chain
+    // conversions; SQL agrees with TS on both paths.
+    const one = { num: 1n, den: 1n }
+    const composed = multiplyRates(one, one)
+    const tsStep = convertMinor(
+      convertMinor(150n, one, 'USD', 'JPY'),
+      one,
+      'JPY',
+      'USD',
+    )
+    const sqlYen = await sqlConvert(150n, one, 'USD', 'JPY')
+    if (!('ok' in sqlYen)) throw new Error('step 1 rejected')
+    expect(await sqlConvert(sqlYen.ok, one, 'JPY', 'USD')).toEqual({
+      ok: tsStep,
+    })
+    expect(tsStep).toBe(200n)
+    expect(await sqlConvert(150n, composed, 'USD', 'USD')).toEqual(
+      tsConvert(150n, composed, 'USD', 'USD'),
+    )
+    expect(tsConvert(150n, composed, 'USD', 'USD')).toEqual({ ok: 150n })
+  })
 })
 
 // --------------------------------------------- the helpers convert uses
@@ -416,6 +532,26 @@ describe('money.round_half_even matches roundHalfEven', () => {
       { numRuns: NUM_RUNS },
     )
   })
+
+  // Exactly half, one below and one above, with numerators far past
+  // bigint: q + 1/2 for even and odd q, both signs.
+  const den = 2n ** 80n
+  const nearTies = [10n ** 30n, 10n ** 30n + 1n].flatMap((q) =>
+    [-1n, 0n, 1n].flatMap((d) => {
+      const num = q * den + den / 2n + d
+      return [num, -num]
+    }),
+  )
+  it.each(nearTies.map((n) => [n.toString()]))(
+    'rounds %s / 2^80 like TS',
+    async (num) => {
+      const { rows } = await pool.query<{ r: string }>(
+        'select money.round_half_even($1::numeric, $2::numeric)::text as r',
+        [num, den.toString()],
+      )
+      expect(BigInt(rows[0].r)).toBe(roundHalfEven(BigInt(num), den))
+    },
+  )
 })
 
 describe('money.check_range matches checkRange', () => {
