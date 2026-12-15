@@ -33,6 +33,29 @@ describe('assertLocalDbUrl: the DB tests refuse anything but a local stack', () 
       'postgresql://postgres@127.0.0.1.evil.example:54322/postgres',
     ],
     ['another scheme', 'mysql://root@127.0.0.1:54322/db'],
+    // pg reads query parameters over the URL's host and port.
+    [
+      'a host override',
+      'postgresql://postgres@127.0.0.1:54322/postgres?host=db.example.com',
+    ],
+    [
+      'a port override',
+      'postgresql://postgres@127.0.0.1:54322/postgres?port=5432',
+    ],
+    [
+      'a hostaddr override',
+      'postgresql://postgres@127.0.0.1:54322/postgres?hostaddr=203.0.113.5',
+    ],
+    [
+      'a percent-encoded host override',
+      'postgresql://postgres@127.0.0.1:54322/postgres?%68ost=db.example.com',
+    ],
+    [
+      'a percent-encoded port override',
+      'postgresql://postgres@127.0.0.1:54322/postgres?p%6Frt=5432',
+    ],
+    ['an empty query', 'postgresql://postgres@127.0.0.1:54322/postgres?'],
+    ['a fragment', 'postgresql://postgres@127.0.0.1:54322/postgres#x'],
   ])('refuses %s', (_, url) => {
     expect(() => assertLocalDbUrl(url)).toThrow()
   })
