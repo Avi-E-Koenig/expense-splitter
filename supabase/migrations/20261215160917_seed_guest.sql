@@ -5,14 +5,19 @@
 --
 -- Trusted: SECURITY DEFINER, no parameters. It seeds auth.uid() only, so a
 -- caller can't name another user, and only an anonymous one (auth.users
--- and the JWT must both say so): a permanent account is never seeded.
+-- and the JWT must both say so): a permanent account is never seeded. The
+-- auth.users row is read FOR SHARE and held to commit, so a conversion to
+-- a permanent account (an UPDATE of that row) can't land mid-seed: it
+-- waits for the seed, or the seed waits for it and then sees it.
 --
 -- Idempotent and safe under concurrent calls: a transaction-scoped
 -- advisory lock on the user serializes their calls, guest_seeds records
 -- the seed (its primary key forbids a second one), and a repeat call
 -- returns the groups already seeded. A fresh demo ("Start fresh demo", a
 -- new browser session) is a new anonymous user, so it seeds afresh; old
--- guest rows stay (Avi's call, no guest-data deletion).
+-- guest rows stay (Avi's call, no guest-data deletion). The marker is per
+-- user, not per group: a seeded group deleted later is not recreated by a
+-- repeat call. Any failure rolls the whole seed back, marker included.
 --
 -- What the seed keeps from the JSON: the per-expense seed rates
 -- (fx_source 'seed'), the split inputs (exact amounts, percentages,
@@ -224,14 +229,20 @@ begin
   if uid is null then
     raise exception 'NOT_AUTHENTICATED' using errcode = '42501';
   end if;
-  select u.is_anonymous into db_anonymous from auth.users u where u.id = uid;
+
+  -- One seed per user at a time; a second call waits here, then finds the
+  -- marker. Taken before anything is read, so every check below sees the
+  -- state after any earlier call committed.
+  perform pg_advisory_xact_lock(hashtextextended('seed_guest:' || uid::text, 0));
+  -- FOR SHARE, held to commit: blocks a concurrent conversion (see top).
+  select u.is_anonymous into db_anonymous
+    from auth.users u where u.id = uid
+     for share;
   if db_anonymous is not true
      or coalesce((auth.jwt()->>'is_anonymous')::boolean, false) is not true then
     raise exception 'NOT_ANONYMOUS' using errcode = '42501';
   end if;
 
-  -- One seed per user at a time; a second call waits, then finds the row.
-  perform pg_advisory_xact_lock(hashtextextended('seed_guest:' || uid::text, 0));
   if not exists (select 1 from public.guest_seeds s where s.user_id = uid) then
     insert into public.guest_seeds (user_id) values (uid);
     for g in
@@ -243,10 +254,13 @@ begin
     end loop;
   end if;
 
-  -- The guest's seeded groups, in the sample's order (Trip to Japan first).
+  -- The guest's seeded groups that they can still read (an active member,
+  -- as RLS requires), in the sample's order (Trip to Japan first).
   return query
   select gr.id, gr.sample_id
     from public.groups gr
+    join public.members m
+      on m.group_id = gr.id and m.user_id = uid and m.removed_at is null
     join seed.sample_data d on d.id = 1
     cross join lateral jsonb_array_elements(d.data->'groups')
            with ordinality as x(v, ord)

@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { anonymousUser, seedGuest, type SeededGroup, type User } from './api'
+import type pg from 'pg'
 import { pool } from './pool'
 
 type Sample = {
@@ -174,6 +175,134 @@ describe('seed_guest', () => {
         'grp_birthday|Decorations and balloons|2: FM 1062, ours 1063',
       ].sort(),
     )
+  })
+
+  it('returns only the groups the guest can still read', async () => {
+    const fresh = await anonymousUser()
+    const first = await seeded(fresh)
+    await pool.query(
+      `update public.members set removed_at = now()
+        where group_id = $1 and user_id = $2`,
+      [first[0].group_id, fresh.id],
+    )
+    expect(await seeded(fresh)).toEqual(first.slice(1))
+  })
+
+  it('rolls a failed import back completely: no groups, no marker', async () => {
+    const fresh = await anonymousUser()
+    const c = await pool.connect()
+    try {
+      await c.query('begin')
+      // Break the last group's first expense, so four groups import first.
+      await c.query(
+        `update seed.sample_data
+            set data = jsonb_set(data, '{groups,4,expenses,0,category}', '"Nope"')
+          where id = 1`,
+      )
+      await c.query(`select set_config('request.jwt.claims', $1, true)`, [
+        JSON.stringify({ sub: fresh.id, is_anonymous: true }),
+      ])
+      await c.query('savepoint before_seed')
+      await expect(
+        c.query('select * from public.seed_guest()'),
+      ).rejects.toThrow('SEED_UNKNOWN_CATEGORY')
+      await c.query('rollback to savepoint before_seed')
+      const { rows } = await c.query(
+        `select (select count(*) from public.groups where owner_id = $1)::int as groups,
+                (select count(*) from public.guest_seeds where user_id = $1)::int as marks`,
+        [fresh.id],
+      )
+      expect(rows[0]).toEqual({ groups: 0, marks: 0 })
+    } finally {
+      await c.query('rollback')
+      c.release()
+    }
+  })
+
+  describe('conversion to a permanent account', () => {
+    const asGuest = async (c: pg.PoolClient, user: User) => {
+      await c.query(`select set_config('request.jwt.claims', $1, false)`, [
+        JSON.stringify({ sub: user.id, is_anonymous: true }),
+      ])
+    }
+
+    it('an old anonymous JWT is refused once the account is permanent', async () => {
+      const fresh = await anonymousUser()
+      await pool.query(
+        'update auth.users set is_anonymous = false where id = $1',
+        [fresh.id],
+      )
+      const res = await seedGuest(fresh)
+      expect(res.status).toBe(403)
+      expect(res.body).toMatchObject({ message: 'NOT_ANONYMOUS' })
+    })
+
+    it('a conversion waits for a seed in progress', async () => {
+      const fresh = await anonymousUser()
+      const seeder = await pool.connect()
+      const converter = await pool.connect()
+      try {
+        await seeder.query('begin')
+        await asGuest(seeder, fresh)
+        await seeder.query('select * from public.seed_guest()')
+        // The seed holds the user's row FOR SHARE until it commits.
+        await converter.query("set lock_timeout = '500ms'")
+        await expect(
+          converter.query(
+            'update auth.users set is_anonymous = false where id = $1',
+            [fresh.id],
+          ),
+        ).rejects.toMatchObject({ code: '55P03' })
+        await seeder.query('commit')
+      } finally {
+        await seeder.query('rollback').catch(() => {})
+        await seeder.query('reset all')
+        seeder.release()
+        await converter.query('reset all')
+        converter.release()
+      }
+    })
+
+    it('a seed that starts during a conversion waits, then refuses', async () => {
+      const fresh = await anonymousUser()
+      const seeder = await pool.connect()
+      const converter = await pool.connect()
+      try {
+        await converter.query('begin')
+        await converter.query(
+          'update auth.users set is_anonymous = false where id = $1',
+          [fresh.id],
+        )
+        await asGuest(seeder, fresh)
+        const pid = (await seeder.query('select pg_backend_pid() as pid'))
+          .rows[0].pid
+        const seeding = seeder.query('select * from public.seed_guest()').then(
+          () => null,
+          (e: Error) => e,
+        )
+        // Wait until the seed is blocked on the row lock, then commit.
+        for (let i = 0; i < 50; i++) {
+          const { rows } = await pool.query(
+            'select wait_event_type from pg_stat_activity where pid = $1',
+            [pid],
+          )
+          if (rows[0]?.wait_event_type === 'Lock') break
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        await converter.query('commit')
+        expect((await seeding)?.message).toBe('NOT_ANONYMOUS')
+        const { rows } = await pool.query(
+          'select count(*)::int as n from public.groups where owner_id = $1',
+          [fresh.id],
+        )
+        expect(rows[0].n).toBe(0)
+      } finally {
+        await converter.query('rollback').catch(() => {})
+        await seeder.query('reset all')
+        seeder.release()
+        converter.release()
+      }
+    })
   })
 
   describe('FM edge cases', () => {
