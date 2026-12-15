@@ -41,4 +41,14 @@ describe('currencies', () => {
     expect(isCurrencyCode('toString')).toBe(false)
     expect(() => parseCurrency('XYZ')).toThrow(MoneyInputError)
   })
+
+  it.each([[840], [null], [undefined], [{}], [['USD']]])(
+    'rejects the non-string %p',
+    (input) => {
+      expect(isCurrencyCode(input)).toBe(false)
+      expect(() => parseCurrency(input)).toThrow(
+        expect.objectContaining({ code: 'NOT_A_STRING' }),
+      )
+    },
+  )
 })

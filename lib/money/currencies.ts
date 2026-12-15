@@ -37,12 +37,13 @@ export type CurrencyCode = keyof typeof MINOR_UNITS
 
 export const SUPPORTED_CURRENCIES = Object.keys(MINOR_UNITS) as CurrencyCode[]
 
-export function isCurrencyCode(value: string): value is CurrencyCode {
-  return Object.hasOwn(MINOR_UNITS, value)
+export function isCurrencyCode(value: unknown): value is CurrencyCode {
+  return typeof value === 'string' && Object.hasOwn(MINOR_UNITS, value)
 }
 
 /** Validate a currency code from outside (form, JSON, DB). */
-export function parseCurrency(value: string): CurrencyCode {
+export function parseCurrency(value: unknown): CurrencyCode {
+  if (typeof value !== 'string') throw new MoneyInputError('NOT_A_STRING')
   if (!isCurrencyCode(value)) {
     throw new MoneyInputError('UNSUPPORTED_CURRENCY', `unsupported: ${value}`)
   }

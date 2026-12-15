@@ -1,5 +1,6 @@
 /** Why a money value (amount, rate, currency) was rejected at the edge. */
 export type MoneyInputErrorCode =
+  | 'NOT_A_STRING' // a number, null, object… where a string must arrive
   | 'INVALID_DECIMAL' // not a plain decimal string like "12.34"
   | 'TOO_LONG' // input longer than the edge allows
   | 'TOO_MANY_DECIMALS' // more decimals than the currency/rate allows

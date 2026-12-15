@@ -20,21 +20,44 @@ export interface Decimal {
 export const MAX_DECIMAL_LENGTH = 40
 
 /**
- * Largest absolute amount in minor units: 15 digits. Fits a Postgres bigint
- * with room to sum many of them, and is far above any real expense.
+ * Two limits, for two kinds of value:
+ * - MAX_ABS_AMOUNT_MINOR bounds ONE transaction (an expense, settlement or
+ *   converted amount): 15 digits, far above any real expense, and leaves
+ *   room to sum many of them.
+ * - MAX_ABS_AGGREGATE_MINOR bounds totals and balances, which can exceed
+ *   one transaction: the Postgres bigint maximum (2^63 − 1), so anything
+ *   the database can return parses.
+ * Formatting and amountToString have no limit: they are lossless for any
+ * bigint.
  */
 export const MAX_ABS_AMOUNT_MINOR = 999_999_999_999_999n
+export const MAX_ABS_AGGREGATE_MINOR = 9_223_372_036_854_775_807n
+
+/** Which limit a value is checked against. */
+export type AmountScope = 'transaction' | 'aggregate'
+
+const LIMITS: Record<AmountScope, bigint> = {
+  transaction: MAX_ABS_AMOUNT_MINOR,
+  aggregate: MAX_ABS_AGGREGATE_MINOR,
+}
 
 const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/
 
 /**
  * Parse a plain decimal string: optional "-", digits, optional "." and
  * digits. No "+", exponent, spaces, grouping, or bare "." forms like ".5".
+ *
+ * The input is typed `unknown` and checked first: JSON can hand us a
+ * number, and RegExp.exec would silently coerce 123 to "123".
+ *
+ * "-0" (and "-0.00") is accepted on purpose, even when negatives are not
+ * allowed: it is zero, and bigint has no negative zero, so it parses to 0n.
  */
 export function parseDecimal(
-  input: string,
+  input: unknown,
   options: { maxScale: number; allowNegative: boolean },
 ): Decimal {
+  if (typeof input !== 'string') throw new MoneyInputError('NOT_A_STRING')
   if (input.length > MAX_DECIMAL_LENGTH) throw new MoneyInputError('TOO_LONG')
   const match = DECIMAL.exec(input)
   if (!match)
@@ -64,10 +87,13 @@ export function decimalToString(coefficient: bigint, scale: number): string {
   return `${negative ? '-' : ''}${whole}${fraction}`
 }
 
-function checkRange(amountMinor: bigint): bigint {
+/** Throw AMOUNT_OUT_OF_RANGE if |amountMinor| exceeds the scope's limit. */
+export function checkRange(
+  amountMinor: bigint,
+  scope: AmountScope = 'transaction',
+): bigint {
   const abs = amountMinor < 0n ? -amountMinor : amountMinor
-  if (abs > MAX_ABS_AMOUNT_MINOR)
-    throw new MoneyInputError('AMOUNT_OUT_OF_RANGE')
+  if (abs > LIMITS[scope]) throw new MoneyInputError('AMOUNT_OUT_OF_RANGE')
   return amountMinor
 }
 
@@ -75,37 +101,45 @@ function checkRange(amountMinor: bigint): bigint {
  * A major-unit amount string to minor units: ("24.5", USD) → 2450n,
  * ("4850", JPY) → 4850n. More decimals than the currency has is an error
  * (no silent rounding). Negatives only when the caller allows them (e.g. a
- * net balance); expense amounts are not negative.
+ * net balance); expense amounts are not negative. `scope` picks the limit:
+ * 'transaction' (default) or 'aggregate' for totals and balances.
  */
 export function parseAmount(
-  input: string,
+  input: unknown,
   currency: CurrencyCode,
-  options: { allowNegative?: boolean } = {},
+  options: { allowNegative?: boolean; scope?: AmountScope } = {},
 ): bigint {
   const exponent = minorUnits(currency)
   const { coefficient, scale } = parseDecimal(input, {
     maxScale: exponent,
     allowNegative: options.allowNegative ?? false,
   })
-  return checkRange(coefficient * 10n ** BigInt(exponent - scale))
+  return checkRange(
+    coefficient * 10n ** BigInt(exponent - scale),
+    options.scope ?? 'transaction',
+  )
 }
 
-/** Minor units to a major-unit string: (2450n, USD) → "24.50". */
+/**
+ * Minor units to a major-unit string: (2450n, USD) → "24.50". Lossless for
+ * any bigint (no limit), so balances serialise too.
+ */
 export function amountToString(
   amountMinor: bigint,
   currency: CurrencyCode,
 ): string {
-  return decimalToString(checkRange(amountMinor), minorUnits(currency))
+  return decimalToString(amountMinor, minorUnits(currency))
 }
 
 /**
  * Integer minor units sent as a string (e.g. "2450" from a DB bigint column
- * or a JSON payload). Integers only, sign allowed.
+ * or a JSON payload). Integers only, sign allowed. The scope is required:
+ * a transaction amount and a group balance have different limits.
  */
-export function parseMinor(input: string): bigint {
+export function parseMinor(input: unknown, scope: AmountScope): bigint {
   const { coefficient } = parseDecimal(input, {
     maxScale: 0,
     allowNegative: true,
   })
-  return checkRange(coefficient)
+  return checkRange(coefficient, scope)
 }
