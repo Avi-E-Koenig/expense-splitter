@@ -5,6 +5,7 @@ import {
   canonicalSearch,
   DEFAULT_FILTERS,
   describeFilters,
+  filterChips,
   withFilters,
   filtersToSearch,
   isDay,
@@ -379,5 +380,36 @@ describe('withFilters', () => {
       }),
     ).toBe('?add=expense&to=2024-01-31')
     expect(withFilters('?category=Gear', DEFAULT_FILTERS)).toBe('')
+  })
+})
+
+describe('filterChips', () => {
+  const names = new Map([[ALEX, 'Alex']])
+  const all = {
+    category: 'Food & Drink',
+    from: '2024-03-01',
+    to: '2024-03-31',
+    member: ALEX,
+    role: 'payer' as const,
+  }
+
+  it('gives each active filter a chip that removes only it', () => {
+    const chips = filterChips(all, names)
+    expect(chips.map((c) => [c.key, c.label])).toEqual([
+      ['category', 'Food & Drink'],
+      ['from', 'from Mar 1, 2024'],
+      ['to', 'until Mar 31, 2024'],
+      ['member', 'paid by Alex'],
+    ])
+    expect(chips.map((c) => withFilters('?add=expense', c.without))).toEqual([
+      `?add=expense&from=2024-03-01&to=2024-03-31&member=${ALEX}&role=payer`,
+      `?add=expense&category=Food+%26+Drink&to=2024-03-31&member=${ALEX}&role=payer`,
+      `?add=expense&category=Food+%26+Drink&from=2024-03-01&member=${ALEX}&role=payer`,
+      '?add=expense&category=Food+%26+Drink&from=2024-03-01&to=2024-03-31',
+    ])
+  })
+
+  it('has none with no filters', () => {
+    expect(filterChips(DEFAULT_FILTERS, names)).toEqual([])
   })
 })

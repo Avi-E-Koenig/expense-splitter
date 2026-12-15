@@ -177,9 +177,9 @@ export function withFilters(search: string, filters: DashboardFilters): string {
 }
 
 /**
- * The query to redirect to when the request's isn't canonical (a no-JS
- * form submit sends empty fields; params can come reordered), or null
- * when it already is.
+ * The query to redirect to when the request's isn't canonical (a native
+ * form submit or a hand-edited URL can carry empty fields, the default
+ * role or reordered params), or null when it already is.
  */
 export function canonicalSearch(
   search: string,
@@ -218,4 +218,50 @@ export function describeFilters(
     parts.push(`${ROLE_PHRASE[role]} ${memberNames.get(member) ?? 'a member'}`)
   }
   return parts.join(' · ')
+}
+
+export interface FilterChip {
+  key: 'category' | 'from' | 'to' | 'member'
+  /** What the filter is, e.g. "Food & Drink", "from Mar 1, 2024". */
+  label: string
+  /** The filters with this one removed. */
+  without: DashboardFilters
+}
+
+/** One removable chip per active filter (member and role go together). */
+export function filterChips(
+  filters: DashboardFilters,
+  memberNames: ReadonlyMap<string, string>,
+): FilterChip[] {
+  const { category, from, to, member, role } = filters
+  const chips: FilterChip[] = []
+  if (category) {
+    chips.push({
+      key: 'category',
+      label: category,
+      without: { ...filters, category: null },
+    })
+  }
+  if (from) {
+    chips.push({
+      key: 'from',
+      label: `from ${formatDay(from)}`,
+      without: { ...filters, from: null },
+    })
+  }
+  if (to) {
+    chips.push({
+      key: 'to',
+      label: `until ${formatDay(to)}`,
+      without: { ...filters, to: null },
+    })
+  }
+  if (member) {
+    chips.push({
+      key: 'member',
+      label: `${ROLE_PHRASE[role]} ${memberNames.get(member) ?? 'a member'}`,
+      without: { ...filters, member: null, role: 'any' },
+    })
+  }
+  return chips
 }
