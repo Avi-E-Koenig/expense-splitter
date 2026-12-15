@@ -52,6 +52,13 @@ fail() { echo "configure-prod-auth: $*" >&2; exit 1; }
 # child process inherits it, and one entry over ~128 KiB breaks exec).
 tmp_files=()
 trap 'rm -f "${tmp_files[@]}"' EXIT
+# Every internal variable starts empty: one of the same name in the
+# caller's environment (expect_file, require, backup, …) must never stand
+# in for what this script computes. Inputs come only from the documented
+# variables (CONFIRM, BACKUP, ALLOW_*), read explicitly.
+plan="" build="" expect="" secrets="" require="" keys="" nulls=""
+expect_file="" payload_file="" backup_file="" backup="" pre="" body=""
+saved="" status="" answer="" verify_only="" link="" line="" file="" count=""
 
 [[ "$batch" =~ ^([ABCD]|D-rollback|D-rollback-templates)(-verify)?$|^D-inspect$ ]] ||
   fail "unknown batch: $batch (A, B, C, D, D-rollback-templates or D-rollback; any of them with -verify; or D-inspect)"
@@ -274,7 +281,7 @@ fi
 echo "Preflight OK: every entry for batch $batch is present and valid."
 # What the verifying GET must show: the rollback payload's own file, or
 # each batch's expected fields, written to one.
-if [[ -z "${expect_file:-}" ]]; then
+if [[ -z "$expect_file" ]]; then
   expect_file="$(mktemp)"
   tmp_files+=("$expect_file")
   printf '%s' "$expect" >"$expect_file"
@@ -291,7 +298,7 @@ else
   # Batch D: check what it builds on and back up what it changes, before
   # any write. Only field names are printed; the backup holds the values of
   # non-secret fields only (templates, subjects, limits).
-  if [[ -n "${require:-}" ]]; then
+  if [[ -n "$require" ]]; then
     pre="$(mktemp)"
     tmp_files+=("$pre")
     status="$(mgmt GET -o "$pre" -w '%{http_code}')"
@@ -344,7 +351,7 @@ body="$(mktemp)"
 tmp_files+=("$body")
 status="$(mgmt GET -o "$body" -w '%{http_code}')"
 if [[ -z "$verify_only" ]]; then
-  [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied. Check read-only (no write): $( [[ -n "${backup:-}" ]] && printf 'BACKUP=%s ' "$backup")scripts/configure-prod-auth.sh $batch-verify"
+  [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied. Check read-only (no write): $( [[ -n "$backup" ]] && printf 'BACKUP=%s ' "$backup")scripts/configure-prod-auth.sh $batch-verify"
 fi
 [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); nothing changed"
 VERIFY_ONLY="$verify_only" SECRETS="$secrets" node -e '
@@ -357,7 +364,12 @@ VERIFY_ONLY="$verify_only" SECRETS="$secrets" node -e '
     process.exit(1)
   }
   let bad = 0
-  const expected = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"))
+  let expected
+  try { expected = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8")) } catch {}
+  if (!expected || typeof expected !== "object" || Array.isArray(expected) || !Object.keys(expected).length) {
+    console.error("configure-prod-auth: no expected values to check (content hidden)")
+    process.exit(1)
+  }
   for (const [k, v] of Object.entries(expected)) {
     const ok = String(d[k]) === String(v) // smtp_port may come back as a number
     if (!ok) bad++

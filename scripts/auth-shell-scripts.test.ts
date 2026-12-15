@@ -537,6 +537,80 @@ describe('configure-prod-auth.sh', () => {
       expect(calls).toEqual([])
     })
 
+    // Every internal variable, set in the caller's environment as an
+    // attacker or a stale shell would: none may stand in for the script's.
+    const contaminated = (home: string) => {
+      const empty = join(home, 'empty.json')
+      writeFileSync(empty, '{}')
+      const garbage = join(home, 'garbage.json')
+      writeFileSync(garbage, 'LEAK-MARKER not json')
+      return {
+        expect_file: empty,
+        payload_file: garbage,
+        backup_file: join(home, 'stray-backup.json'),
+        backup: join(home, 'stray-backup.json'),
+        require: '{}',
+        build: '({})',
+        expect: '{}',
+        keys: 'site_url',
+        plan: 'nothing',
+        secrets: '',
+        pre: garbage,
+        body: empty,
+        saved: '{}',
+        nulls: 'allow-null',
+        verify_only: '1',
+      }
+    }
+
+    it('D-verify ignores inherited internal variables: it still checks', () => {
+      const { home } = sandbox({})
+      const { status, out, calls } = run(
+        'D-verify',
+        { [`GET ${API}`]: { status: 200, body: { ...settled, ...previous } } },
+        contaminated(home),
+        home,
+      )
+      expect(status).toBe(1)
+      expect(out).toContain('DIFF password_min_length')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      expect(out).not.toContain('LEAK-MARKER')
+    })
+
+    it('D ignores inherited internal variables: preconditions and nulls still hold', () => {
+      const { home } = sandbox({})
+      const drifted = run(
+        'D',
+        {
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...settled, ...previous, mailer_autoconfirm: true },
+          },
+        },
+        { CONFIRM: PROD, ...contaminated(home) },
+        home,
+      )
+      expect(drifted.status).toBe(1)
+      expect(drifted.out).toContain('production is not as batch D expects')
+      expect(drifted.calls.map((c) => c.method)).toEqual(['GET'])
+
+      const other = sandbox({}).home
+      const unset = run(
+        'D',
+        {
+          [`GET ${API}`]: {
+            status: 200,
+            body: { ...settled, ...previous, mailer_subjects_recovery: null },
+          },
+        },
+        { CONFIRM: PROD, ...contaminated(other) },
+        other,
+      )
+      expect(unset.status).toBe(1)
+      expect(unset.out).toContain('NULL (unset; see ALLOW_NULL_BACKUP)')
+      expect(unset.calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
     it('D-inspect: one GET, null/set/missing per field, no values', () => {
       const current: Record<string, unknown> = {
         ...settled,
