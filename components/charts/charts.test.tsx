@@ -168,6 +168,32 @@ describe('CategoryDonut', () => {
     ).toHaveTextContent('Largest: Food, 76.7%.')
   })
 
+  it('draws nothing for a zero slice and makes its legend row the mark', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <CategoryDonut
+        breakdown={categoryBreakdown([
+          ...expenses,
+          expense('2024-03-04', 0n, 'Gifts'),
+        ])}
+        currency="USD"
+      />,
+    )
+    const ring = screen.getByRole('group', { name: 'Categories' })
+    expect(within(ring).getAllByRole('img')).toHaveLength(2)
+    expect(container.querySelectorAll('svg path[fill]')).toHaveLength(2)
+
+    const gifts = screen.getByRole('img', {
+      name: 'Gifts, $0.00 · 0% · 1 expense',
+    })
+    expect(ring).not.toContainElement(gifts)
+    await user.tab()
+    await user.keyboard('{End}')
+    expect(gifts).toHaveFocus()
+    // No tooltip for it: the row itself shows the numbers.
+    expect(container.querySelector('[aria-hidden="true"].absolute')).toBeNull()
+  })
+
   it('keeps a category’s colour when a filter hides the others', () => {
     const order = ['Food', 'Transport']
     expect(categoryColor('Transport', order)).toBe('var(--series-2)')

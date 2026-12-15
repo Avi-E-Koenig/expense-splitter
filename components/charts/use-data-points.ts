@@ -24,7 +24,7 @@ export function useDataPoints(count: number) {
   const [active, setActive] = useState(0)
   const [shown, setShown] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
-  const refs = useRef<(SVGElement | null)[]>([])
+  const refs = useRef<(HTMLElement | SVGElement | null)[]>([])
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const cancelHide = () => clearTimeout(hideTimer.current)
@@ -67,7 +67,7 @@ export function useDataPoints(count: number) {
   )
 
   const props = (index: number) => ({
-    ref: (el: SVGElement | null) => {
+    ref: (el: HTMLElement | SVGElement | null) => {
       refs.current[index] = el
     },
     tabIndex: index === tabStop ? 0 : -1,

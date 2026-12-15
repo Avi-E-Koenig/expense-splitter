@@ -76,8 +76,9 @@ export function CategoryDonut({
             className="block overflow-visible"
           >
             {slices.map((s, i) => {
+              // A zero slice has no geometry; its legend row takes focus.
+              if (s.total === 0n) return null
               const { start, end } = arcs[i]
-              const d = arcPath(C, C, OUTER, INNER, start, end)
               return (
                 <g
                   key={s.key}
@@ -86,9 +87,8 @@ export function CategoryDonut({
                   className="outline-none"
                   {...props(i)}
                 >
-                  {/* An empty slice still takes focus: a thin hit ring. */}
                   <path
-                    d={d || arcPath(C, C, OUTER, INNER, start, start + 0.02)}
+                    d={arcPath(C, C, OUTER, INNER, start, end)}
                     fill={categoryColor(s.name, order, s.isOther)}
                     fillRule="evenodd"
                     // A 2px surface gap between neighbours.
@@ -125,7 +125,7 @@ export function CategoryDonut({
               {money(total, currency)}
             </text>
           </svg>
-          {shown !== null && arcs[shown] && (
+          {shown !== null && slices[shown]?.total > 0n && (
             <Tooltip
               {...tooltipProps}
               x={C + OUTER * Math.sin(arcs[shown].mid)}
@@ -135,25 +135,41 @@ export function CategoryDonut({
             />
           )}
         </div>
-        <ul aria-hidden className="min-w-48 flex-1 space-y-1.5 text-sm">
-          {slices.map((s) => (
-            <li key={s.key} className="flex items-center gap-2">
-              <span
-                className="size-3 shrink-0 rounded-sm"
-                style={{
-                  background: categoryColor(s.name, order, s.isOther),
-                }}
-              />
-              <span className="flex-1">{s.name}</span>
-              <span className="font-mono text-text-secondary tabular-nums">
-                {money(s.total, currency)}
-              </span>
-              <span className="w-12 text-right font-mono text-text-secondary tabular-nums">
-                {percent(s.fraction)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {/* The legend repeats each drawn slice's name for sighted readers
+            (hidden from assistive tech, which reads the slices). A zero
+            slice has nothing to draw, so its row is the focusable mark. */}
+        <div className="min-w-48 flex-1 space-y-1.5 text-sm">
+          {slices.map((s, i) => {
+            const zero = s.total === 0n
+            return (
+              <div
+                key={s.key}
+                className="flex items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                {...(zero
+                  ? {
+                      role: 'img',
+                      'aria-label': label(i).join(', '),
+                      ...props(i),
+                    }
+                  : { 'aria-hidden': true })}
+              >
+                <span
+                  className="size-3 shrink-0 rounded-sm"
+                  style={{
+                    background: categoryColor(s.name, order, s.isOther),
+                  }}
+                />
+                <span className="flex-1">{s.name}</span>
+                <span className="font-mono text-text-secondary tabular-nums">
+                  {money(s.total, currency)}
+                </span>
+                <span className="w-12 text-right font-mono text-text-secondary tabular-nums">
+                  {percent(s.fraction)}
+                </span>
+              </div>
+            )
+          })}
+        </div>
       </div>
     </ChartFrame>
   )
