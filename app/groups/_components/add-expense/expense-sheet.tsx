@@ -5,6 +5,7 @@ import { ExpenseForm } from './expense-form'
 import { useLedgerEdit } from '../edit/ledger-edit'
 import { useSettleIfAny } from '../settle/settle-provider'
 import { ADD_BUTTON_ID, useEntry } from './entry-provider'
+import { useSheetRoom } from '../sheet-room'
 
 /**
  * The form's container, open while the URL says ?add=expense.
@@ -31,27 +32,7 @@ export function ExpenseSheet() {
     ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
   }, [e.isOpen])
 
-  useEffect(() => {
-    if (!e.isOpen || !ref.current) return
-    const root = document.documentElement
-    const body = document.body
-    const sync = () => {
-      const small =
-        window.matchMedia?.('(max-width: 63.999rem)').matches ?? false
-      const height = small ? `${ref.current?.offsetHeight ?? 0}px` : ''
-      root.style.scrollPaddingBottom = height
-      body.style.paddingBottom = height
-    }
-    sync()
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
-    observer?.observe(ref.current)
-    return () => {
-      observer?.disconnect()
-      root.style.scrollPaddingBottom = ''
-      body.style.paddingBottom = ''
-    }
-  }, [e.isOpen])
+  useSheetRoom(ref, e.isOpen)
 
   if (!e.isOpen) return null
   return (
