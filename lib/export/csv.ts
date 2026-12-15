@@ -17,23 +17,16 @@
 export const UTF8_BOM = '\uFEFF'
 
 /**
- * Characters that make Excel, Sheets or LibreOffice treat a cell as a
- * formula: = + - @ and the full-width ＝ ＋ － ＠ that some spreadsheets
- * normalise to ASCII. A leading tab, CR or LF also counts (it can hide one).
+ * A value a spreadsheet could read as a formula: = + - @ (or the full-width
+ * ＝ ＋ － ＠ some spreadsheets normalise to ASCII), or a tab, CR or LF that
+ * can hide one. The trigger counts even behind leading invisible characters
+ * an importer may trim: any Unicode whitespace (\p{White_Space}: NBSP,
+ * U+0085, U+3000, ...) and any format character (\p{Cf}: BOM, zero-width
+ * characters, bidi marks, embeddings and isolates, U+061C, ...). Property
+ * escapes, not a hand list, so no code point in those classes is missed.
  */
-const TRIGGER = '=+\\-@\\uFF1D\\uFF0B\\uFF0D\\uFF20'
-
-/**
- * Invisible characters an importer may trim before it sees the trigger:
- * any Unicode whitespace (`\s` includes NBSP, U+3000 and the BOM),
- * zero-width characters (ZWSP/ZWNJ/ZWJ, word joiner, invisible operators)
- * and bidi marks and embeddings, which right-to-left names make likely.
- */
-const INVISIBLE = '\\s\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064'
-
-const FORMULA_TRIGGER = new RegExp(
-  `^(?:[\\t\\r\\n]|[${INVISIBLE}]*[${TRIGGER}])`,
-)
+const FORMULA_TRIGGER =
+  /^[\p{White_Space}\p{Cf}]*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/u
 
 const NEEDS_QUOTES = /[",\r\n]/
 

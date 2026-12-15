@@ -25,6 +25,12 @@ describe('guardFormula', () => {
     ['\u2060-1', "'\u2060-1"],
     ['\u200F=1', "'\u200F=1"],
     ['\u202B+1', "'\u202B+1"],
+    ['\u0085=1', "'\u0085=1"],
+    ['\u061C+1', "'\u061C+1"],
+    ['\u2066=1', "'\u2066=1"],
+    ['\u2067-1', "'\u2067-1"],
+    ['\u2068@x', "'\u2068@x"],
+    ['\u2069＝1', "'\u2069＝1"],
     [' \t\u200B =1', "' \t\u200B =1"],
   ])('neutralises a leading trigger: %j', (input, expected) => {
     expect(guardFormula(input)).toBe(expected)
