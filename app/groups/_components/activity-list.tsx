@@ -1,0 +1,276 @@
+import {
+  Bed,
+  Car,
+  ChevronDown,
+  Ellipsis,
+  HandCoins,
+  House,
+  type LucideIcon,
+  ShoppingBag,
+  ShoppingCart,
+  Ticket,
+  Utensils,
+  Zap,
+} from 'lucide-react'
+import type {
+  ActivityItem,
+  ExpenseItem,
+  Group,
+  Member,
+  SettlementItem,
+} from '@/lib/dashboard/rows'
+import { formatDay } from '@/lib/dashboard/present'
+import { Avatar, Money } from './money'
+
+// categories.icon holds a Lucide name; these are the predefined nine.
+// Custom categories (#13) fall back to Ellipsis until they get a picker.
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  utensils: Utensils,
+  car: Car,
+  bed: Bed,
+  ticket: Ticket,
+  'shopping-bag': ShoppingBag,
+  'shopping-cart': ShoppingCart,
+  zap: Zap,
+  house: House,
+  ellipsis: Ellipsis,
+}
+
+const SPLIT_LABEL = {
+  exact: 'Exact',
+  percentage: 'Percentage',
+  shares: 'Shares',
+}
+
+type Members = Map<string, Member>
+
+function name(members: Members, id: string): string {
+  const m = members.get(id)
+  if (!m) return 'Unknown member'
+  return m.isYou ? `${m.name} (you)` : m.name
+}
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-sm bg-bg-tertiary px-1.5 py-0.5 font-mono text-xs text-text-secondary">
+      {children}
+    </span>
+  )
+}
+
+function Day({ day }: { day: string }) {
+  return (
+    <time dateTime={day} className="font-mono text-xs text-text-secondary">
+      {formatDay(day)}
+    </time>
+  )
+}
+
+/**
+ * The original amount first; a foreign one also shows what it came to in
+ * the group currency (the figure the balances use).
+ */
+function Amounts({
+  amount,
+  currency,
+  groupAmount,
+  group,
+}: {
+  amount: bigint
+  currency: ExpenseItem['currency']
+  groupAmount: bigint
+  group: Group
+}) {
+  return (
+    <span className="flex flex-col items-end text-right">
+      <Money minor={amount} currency={currency} className="font-medium" />
+      {currency !== group.currency && (
+        <span className="text-xs text-text-secondary">
+          <span className="sr-only">converted: </span>≈{' '}
+          <Money minor={groupAmount} currency={group.currency} />
+        </span>
+      )}
+    </span>
+  )
+}
+
+function ExpenseRow({
+  item,
+  group,
+  members,
+}: {
+  item: ExpenseItem
+  group: Group
+  members: Members
+}) {
+  const Icon = CATEGORY_ICONS[item.category.icon] ?? Ellipsis
+  const payer = members.get(item.payerId)
+  const included = new Set(item.splits.map((s) => s.memberId))
+  const excluded = [...members.values()].filter(
+    (m) => !included.has(m.id) && !m.removed,
+  )
+  const foreign = item.currency !== group.currency
+  return (
+    <details className="group/row">
+      <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden">
+        <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
+          <Icon aria-hidden="true" className="size-4" />
+          <span className="sr-only">{item.category.name}</span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium [overflow-wrap:anywhere]">
+            {item.description}
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+            {payer && (
+              <Avatar name={payer.name} color={payer.color} size="size-4" />
+            )}
+            <span>
+              <span className="sr-only">paid by </span>
+              {name(members, item.payerId)}
+            </span>
+            <Day day={item.occurredOn} />
+            {item.splitType !== 'equal' && (
+              <Badge>{SPLIT_LABEL[item.splitType]}</Badge>
+            )}
+            {item.recurring && <Badge>Repeats {item.recurring}</Badge>}
+          </span>
+        </span>
+        <Amounts
+          amount={item.amount}
+          currency={item.currency}
+          groupAmount={item.groupAmount}
+          group={group}
+        />
+        <ChevronDown
+          aria-hidden="true"
+          className="mt-1 size-4 shrink-0 text-text-tertiary transition-transform group-open/row:rotate-180 motion-reduce:transition-none"
+        />
+      </summary>
+      <div className="space-y-3 border-t border-border-subtle bg-bg-secondary px-4 py-3 text-sm">
+        <ul aria-label="Shares" className="space-y-1">
+          {item.splits.map((s) => (
+            <li
+              key={s.memberId}
+              className="flex flex-wrap justify-between gap-x-3"
+            >
+              <span>{name(members, s.memberId)}</span>
+              <span className="text-right">
+                <Money minor={s.share} currency={item.currency} />
+                {foreign && (
+                  <span className="text-text-secondary">
+                    {' '}
+                    (<span className="sr-only">converted: </span>≈{' '}
+                    <Money minor={s.owed} currency={group.currency} />)
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {excluded.length > 0 && (
+          <p className="text-text-secondary">
+            Not in this split:{' '}
+            {excluded.map((m) => name(members, m.id)).join(', ')}
+          </p>
+        )}
+        {foreign && (
+          <p className="font-mono text-xs text-text-secondary">
+            1 {item.currency} = {item.fxRate} {group.currency}
+          </p>
+        )}
+        {item.notes && <p className="text-text-secondary">{item.notes}</p>}
+      </div>
+    </details>
+  )
+}
+
+function SettlementRow({
+  item,
+  group,
+  members,
+}: {
+  item: SettlementItem
+  group: Group
+  members: Members
+}) {
+  return (
+    <div className="flex items-start gap-3 bg-owed-subtle px-4 py-3">
+      <span className="rounded-lg bg-surface p-2 text-owed">
+        <HandCoins aria-hidden="true" className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block [overflow-wrap:anywhere]">
+          <span className="font-medium">{name(members, item.from)}</span>
+          <span className="text-text-secondary"> paid </span>
+          <span className="font-medium">{name(members, item.to)}</span>
+        </span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <span className="rounded-sm border border-owed px-1.5 py-0.5 font-mono text-text-primary">
+            Settlement
+          </span>
+          <Day day={item.occurredOn} />
+        </span>
+        {item.note && (
+          <span className="mt-1 block text-sm text-text-secondary">
+            {item.note}
+          </span>
+        )}
+      </span>
+      <Amounts
+        amount={item.amount}
+        currency={item.currency}
+        groupAmount={item.groupAmount}
+        group={group}
+      />
+    </div>
+  )
+}
+
+/** Expenses and settlements, newest first. Read-only: entries come in #8. */
+export function ActivityList({
+  group,
+  members,
+  activity,
+}: {
+  group: Group
+  members: Member[]
+  activity: ActivityItem[]
+}) {
+  const byId: Members = new Map(members.map((m) => [m.id, m]))
+  const expenses = activity.filter((i) => i.kind === 'expense').length
+  const settlements = activity.length - expenses
+  return (
+    <section aria-labelledby="activity">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="activity" className="text-xl font-semibold">
+          Activity
+        </h2>
+        <p className="font-mono text-xs text-text-secondary">
+          {plural(expenses, 'expense')} · {plural(settlements, 'settlement')}
+        </p>
+      </div>
+      {activity.length === 0 ? (
+        <p className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-text-secondary">
+          No expenses or settlements yet.
+        </p>
+      ) : (
+        <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border bg-surface">
+          {activity.map((item) => (
+            <li key={`${item.kind}-${item.id}`}>
+              {item.kind === 'expense' ? (
+                <ExpenseRow item={item} group={group} members={byId} />
+              ) : (
+                <SettlementRow item={item} group={group} members={byId} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
