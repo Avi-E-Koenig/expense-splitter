@@ -38,7 +38,7 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 
 ## Proxy and redirects
 
-- `proxy.ts` (Next 16's name for middleware) refreshes the session on every page request. Visitors without a session cookie skip the Supabase call.
+- `proxy.ts` (Next 16's name for middleware) refreshes the session on every page request, `/auth/confirm` included (its page reads the session with the read-only client). Only `/auth/callback` is skipped: it writes its own cookies. Visitors without a session cookie skip the Supabase call.
 - Protected routes: add the prefix to `PROTECTED_PREFIXES` in `lib/auth/redirect.ts`. Signed-out visitors go to `/sign-in?next=<path>`.
 - After sign-in, redirect with `safeNext(next)`: only a same-origin path passes, anything else becomes `/`.
 
@@ -47,7 +47,8 @@ Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in C
 `/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
 - `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
-- `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in.
+- `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in. The button sends who was signed in at render; if that changed by the press, nothing is verified and the page asks again.
+- A failed code exchange clears only the spent PKCE verifier cookie, never an existing session.
 - Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
 
 A verified link goes to `next` (made safe), and a password reset always to `/update-password`. A caller's `type` counts only when `verifyOtp` checks it with the token. Production redirects use the canonical origin `https://split.avi-koenig.dev`, not the request's Host.
