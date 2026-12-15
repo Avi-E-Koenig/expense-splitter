@@ -133,10 +133,7 @@ status="$(mgmt GET -o "$body" -w '%{http_code}')"
 [[ "$status" == 200 ]] || fail "GET failed (HTTP $status); the batch may still have applied: re-run to verify"
 EXPECT="$expect" SECRETS="$secrets" node -e '
   const { createHash } = require("node:crypto")
-  // Values are printed only for these non-secret fields.
-  const PLAIN = new Set(["site_url", "uri_allow_list", "smtp_host", "smtp_port", "smtp_admin_email",
-    "smtp_sender_name", "external_google_enabled", "security_captcha_enabled",
-    "security_captcha_provider", "external_anonymous_users_enabled", "security_manual_linking_enabled"])
+  // Output is field names and match/mismatch only: no value is ever printed.
   let d
   try { d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch {}
   if (!d || typeof d !== "object") {
@@ -147,8 +144,7 @@ EXPECT="$expect" SECRETS="$secrets" node -e '
   for (const [k, v] of Object.entries(JSON.parse(process.env.EXPECT))) {
     const ok = String(d[k]) === String(v) // smtp_port may come back as a number
     if (!ok) bad++
-    const shown = PLAIN.has(k) ? JSON.stringify(d[k]) : "(hidden)"
-    console.log(`  ${ok ? "OK  " : "DIFF"} ${k} = ${shown}`)
+    console.log(`  ${ok ? "OK  " : "DIFF"} ${k}${ok ? "" : " (differs from the expected value)"}`)
   }
   for (const pair of process.env.SECRETS.split(" ")) {
     const [k, local] = pair.split(":")
