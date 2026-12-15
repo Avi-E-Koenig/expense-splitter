@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useActionState, useEffect, useRef, useState } from 'react'
-import { updatePassword } from '@/app/(account)/actions'
+import { type FormState, updatePassword } from '@/app/(account)/actions'
 import { Field } from './field'
 import { FormMessage } from './form-message'
 import { SubmitButton } from './submit-button'
@@ -12,7 +12,7 @@ import { SubmitButton } from './submit-button'
  * link). `user` and `session` are who the page showed: the action
  * changes nothing if someone else is signed in by the submit.
  *
- * The passwords are controlled inputs so they survive the round trip
+ * The passwords and the code are controlled inputs so they survive the round trip
  * when Auth asks for a reauthentication code (React resets uncontrolled
  * fields after an action). They are cleared once saved, and when the
  * account shown is gone (`ended`). The page keys this form by account
@@ -28,7 +28,8 @@ export function UpdatePasswordForm({
   const form = useRef<HTMLFormElement>(null)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [state, formAction, pending] = useActionState(updatePassword, {
+  const [code, setCode] = useState('')
+  const [state, formAction, pending] = useActionState(submit, {
     email: '',
   })
   // Reacting to a new action result during render (React's pattern for
@@ -44,8 +45,11 @@ export function UpdatePasswordForm({
     if (state.done || state.ended) {
       setPassword('')
       setConfirm('')
+      setCode('')
     }
     if (state.codeSent) {
+      // A new code replaces the old one.
+      setCode('')
       setCooling(true)
       setEmails((n) => n + 1)
     }
@@ -93,6 +97,8 @@ export function UpdatePasswordForm({
           inputMode="numeric"
           autoComplete="one-time-code"
           required
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
           error={state.fields?.code}
         />
       )}
@@ -141,3 +147,24 @@ export function UpdatePasswordForm({
 }
 
 const RESEND_AFTER_MS = 60_000
+
+const UNREACHABLE =
+  'We couldn’t reach the server. Check your connection and try again.'
+
+/**
+ * The action, with transport failures caught: when the response isn't the
+ * action's (offline, or the proxy's 503 while Auth can't be asked), Next
+ * rejects the call. The form then keeps the step it was on (the code field,
+ * the typed passwords) and says to try again.
+ */
+async function submit(previous: FormState, data: FormData) {
+  try {
+    return await updatePassword(previous, data)
+  } catch {
+    return {
+      email: '',
+      ...(previous.reauth ? { reauth: true } : {}),
+      message: UNREACHABLE,
+    }
+  }
+}

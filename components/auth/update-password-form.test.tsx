@@ -3,9 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FormState } from '@/app/(account)/actions'
 
 // Each submit returns the next scripted state.
-const replies: FormState[] = []
+// A reply that is an Error is thrown, as Next does when the action's
+// response isn't one (e.g. the proxy's 503 page).
+const replies: (FormState | Error)[] = []
 vi.mock('@/app/(account)/actions', () => ({
-  updatePassword: vi.fn(async () => replies.shift() ?? { email: '' }),
+  updatePassword: vi.fn(async () => {
+    const next = replies.shift() ?? { email: '' }
+    if (next instanceof Error) throw next
+    return next
+  }),
 }))
 
 const { UpdatePasswordForm } = await import('./update-password-form')
@@ -23,6 +29,31 @@ async function save() {
   })
 }
 const resend = () => screen.getByRole('button', { name: 'Send a new code' })
+
+describe('UpdatePasswordForm: a failed request', () => {
+  beforeEach(() => {
+    replies.length = 0
+  })
+
+  it('keeps the code step and the passwords, and says to try again', async () => {
+    render(<UpdatePasswordForm user="u" session="s" />)
+    fireEvent.change(screen.getByLabelText('New password'), {
+      target: { value: 'a-new-password-1' },
+    })
+    replies.push(
+      { ...CODE_SENT },
+      new Error('An unexpected response was received from the server.'),
+    )
+    await save()
+    expect(screen.getByLabelText('Code from the email')).toBeInTheDocument()
+    await save()
+    expect(screen.getByLabelText('Code from the email')).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toHaveValue(
+      'a-new-password-1',
+    )
+    expect(screen.getByText(/couldn’t reach the server/i)).toBeInTheDocument()
+  })
+})
 
 describe('UpdatePasswordForm: the resend wait', () => {
   beforeEach(() => {

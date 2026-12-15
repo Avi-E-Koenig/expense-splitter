@@ -178,3 +178,47 @@ test('after a template rollback, Supabase’s own reset link still lands on /upd
   await expect(page).toHaveURL(`${baseURL}/update-password`)
   await expect(page.getByRole('main').getByText(a.email)).toBeVisible()
 })
+
+test.describe('a failed request on the code step', () => {
+  test.beforeEach(needsDb)
+
+  test('a 503 instead of the action’s answer keeps the step; the retry saves', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const a = await signedInAccount('pw-503')
+    await ageSession(a.cookies)
+    await context.addCookies(a.cookies.map((c) => ({ ...c, url: baseURL! })))
+    await page.goto('/update-password')
+    const password = randomPassword()
+    await fillNewPassword(page, password)
+    const asked = Date.now()
+    await save(page)
+    await expect(page.getByText(/we emailed you a 6-digit code/)).toBeVisible()
+    const code = await emailCode(a.email, asked - 1000)
+    await page.getByLabel('Code from the email').fill(code)
+
+    // What the proxy answers while Auth can't be asked.
+    await page.route('**/update-password', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 503,
+            contentType: 'text/html',
+            body: '<p>We couldn’t check your sign-in just now.</p>',
+          })
+        : route.continue(),
+    )
+    await save(page)
+    await expect(page.getByText(/couldn’t reach the server/)).toBeVisible()
+    await expect(page.getByLabel('Code from the email')).toHaveValue(code)
+    await expect(page.getByLabel('New password', { exact: true })).toHaveValue(
+      password,
+    )
+
+    await page.unroute('**/update-password')
+    await save(page)
+    await expect(page.getByText('Your password is updated.')).toBeVisible()
+    expect(await passwordWorks(a.email, password)).toBe(true)
+  })
+})
