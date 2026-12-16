@@ -286,14 +286,17 @@ describe('split types', () => {
       })
 
       it('names the first bad value in input order, not sorted order', async () => {
+        // Both bad, sent in DESCENDING uuid order: validating after a sort
+        // would name the other one.
+        const [low, high] = [ids[1]!, ids[2]!].sort()
         const res = await save({
-          p_participant_ids: [ids[2], ids[0], ids[1]],
+          p_participant_ids: [high, low],
           p_split_type: 'shares',
-          p_split_values: ['1', 'x', 'y'],
+          p_split_values: ['x', 'y'],
         })
         expect(res.body).toMatchObject({
           message: 'SPLIT_VALUES_INVALID',
-          details: ids[0],
+          details: high,
         })
       })
 
@@ -427,7 +430,136 @@ describe('split types', () => {
         .map((id) => String(shares.get(id)))
     }
 
-    it('matches splitWeights + allocate for random inputs (differential)', async () => {
+    /**
+     * One case through the RPC and the TS reference: the same shares (and
+     * owed: same currency), or the same refusal and detail. Returns
+     * whether it was accepted.
+     */
+    async function differential(
+      type: SplitType,
+      amount: bigint,
+      values: string[],
+      payerIndex: number,
+    ): Promise<boolean> {
+      const participants = ids.slice(0, values.length)
+      const payer = participants[payerIndex % participants.length]!
+      let want: { message: string; details: string | null } | string[]
+      try {
+        want = expectedShares(type, amount, values, participants, payer)
+      } catch (e) {
+        if (!(e instanceof SplitError)) throw e
+        want = { message: e.code, details: e.detail ?? null }
+      }
+      const res = await save({
+        p_amount_minor: String(amount),
+        p_payer_member_id: payer,
+        p_participant_ids: participants,
+        p_split_type: type,
+        p_split_values: values,
+      })
+      if (!Array.isArray(want)) {
+        expect(res.body).toMatchObject(want)
+        return false
+      }
+      expect(res.status).toBe(200)
+      const s = await splitsOf((res.body as SaveResult).expense_id)
+      expect(s.map((x) => x.share)).toEqual(want)
+      expect(s.map((x) => x.owed)).toEqual(want)
+      return true
+    }
+
+    /** n non-negative parts summing to total. */
+    const partition = (total: bigint, n: number) =>
+      fc
+        .array(fc.bigInt({ min: 0n, max: total }), {
+          minLength: n - 1,
+          maxLength: n - 1,
+        })
+        .map((cuts) => {
+          const c = [
+            0n,
+            ...cuts.sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)),
+            total,
+          ]
+          return c.slice(1).map((x, i) => x - c[i]!)
+        })
+
+    /** Basis points as the form types them: "33", "33.5" or "33.33". */
+    const percentText = (bp: bigint) => {
+      const whole = bp / 100n
+      const frac = bp % 100n
+      if (frac === 0n) return String(whole)
+      return frac % 10n === 0n
+        ? `${whole}.${frac / 10n}`
+        : `${whole}.${String(frac).padStart(2, '0')}`
+    }
+
+    const validCase = (type: SplitType) =>
+      fc.integer({ min: 1, max: 4 }).chain((n) =>
+        fc.bigInt({ min: 1n, max: 20000n }).chain((amount) =>
+          fc.record({
+            amount: fc.constant(amount),
+            payerIndex: fc.nat(n - 1),
+            values:
+              type === 'exact'
+                ? partition(amount, n).map((p) => p.map(String))
+                : type === 'percentage'
+                  ? partition(10000n, n).map((p) => p.map(percentText))
+                  : fc
+                      .array(fc.integer({ min: 0, max: 1000 }), {
+                        minLength: n,
+                        maxLength: n,
+                      })
+                      .filter((a) => a.some((x) => x > 0))
+                      .map((a) => a.map(String)),
+          }),
+        ),
+      )
+
+    it.each<SplitType>(['exact', 'percentage', 'shares'])(
+      'valid %s splits: every one accepted, shares as the TS reference',
+      async (type) => {
+        const runs = 25
+        let accepted = 0
+        await fc.assert(
+          fc.asyncProperty(validCase(type), async (c) => {
+            if (await differential(type, c.amount, c.values, c.payerIndex))
+              accepted += 1
+          }),
+          { numRuns: runs },
+        )
+        expect(accepted).toBe(runs)
+      },
+    )
+
+    it('rounding ties: equal weights over small amounts, every payer', async () => {
+      const equalValues: Record<'percentage' | 'shares', string[][]> = {
+        percentage: [
+          ['50', '50'],
+          ['33.33', '33.33', '33.34'],
+          ['25', '25', '25', '25'],
+        ],
+        shares: [
+          ['1', '1'],
+          ['2', '2', '2'],
+          ['1', '1', '1', '1'],
+        ],
+      }
+      let accepted = 0
+      for (const type of ['percentage', 'shares'] as const) {
+        for (const values of equalValues[type]) {
+          for (const amount of [1n, 2n, 3n, 5n, 7n]) {
+            for (let payer = 0; payer < values.length; payer += 1) {
+              if (await differential(type, amount, values, payer)) accepted += 1
+            }
+          }
+        }
+      }
+      // 2 types × (2 + 3 + 4 payers) × 5 amounts.
+      expect(accepted).toBe(90)
+    })
+
+    it('invalid values: the same refusal and detail as the TS reference', async () => {
       const value = (type: SplitType) =>
         type === 'exact'
           ? fc.oneof(
@@ -438,11 +570,7 @@ describe('split types', () => {
             ? fc.oneof(
                 fc
                   .integer({ min: 0, max: 10000 })
-                  .map((bp) =>
-                    bp % 100 === 0
-                      ? String(bp / 100)
-                      : `${Math.floor(bp / 100)}.${String(bp % 100).padStart(2, '0')}`,
-                  ),
+                  .map((bp) => percentText(BigInt(bp))),
                 fc.constantFrom('100.001', '1000', '.5', '100.01', '999.99'),
               )
             : fc.oneof(
@@ -457,50 +585,12 @@ describe('split types', () => {
             values: fc.array(value(type), { minLength: 1, maxLength: 4 }),
             amount: fc.bigInt({ min: 1n, max: 20000n }),
             payerIndex: fc.nat(3),
-            fit: fc.boolean(),
           }),
         )
       await fc.assert(
-        fc.asyncProperty(
-          input,
-          async ({ type, values: drawn, amount, payerIndex, fit }) => {
-            const values = [...drawn]
-            const n = values.length
-            // Random exact values rarely sum to the amount: often, make them.
-            if (
-              type === 'exact' &&
-              fit &&
-              values.every((v) => /^(0|[1-9]\d*)$/.test(v))
-            ) {
-              const rest = values.slice(1).reduce((t, v) => t + BigInt(v), 0n)
-              if (rest <= amount) values[0] = String(amount - rest)
-            }
-            const participants = ids.slice(0, n)
-            const payer = ids[payerIndex % n]!
-            let want: { message: string; details: string | null } | string[]
-            try {
-              want = expectedShares(type, amount, values, participants, payer)
-            } catch (e) {
-              if (!(e instanceof SplitError)) throw e
-              want = { message: e.code, details: e.detail ?? null }
-            }
-            const res = await save({
-              p_amount_minor: String(amount),
-              p_payer_member_id: payer,
-              p_participant_ids: participants,
-              p_split_type: type,
-              p_split_values: values,
-            })
-            if (Array.isArray(want)) {
-              expect(res.status).toBe(200)
-              const s = await splitsOf((res.body as SaveResult).expense_id)
-              expect(s.map((x) => x.share)).toEqual(want)
-              expect(s.map((x) => x.owed)).toEqual(want)
-            } else {
-              expect(res.body).toMatchObject(want)
-            }
-          },
-        ),
+        fc.asyncProperty(input, async (c) => {
+          await differential(c.type, c.amount, c.values, c.payerIndex)
+        }),
         { numRuns: 60 },
       )
     })
@@ -585,6 +675,69 @@ describe('split types', () => {
       expect(res.status).toBe(200)
       expect((await splitsOf(e.id)).map((x) => x.share).sort()).toEqual(
         values.slice().sort(),
+      )
+    })
+
+    it('a foreign-currency exact edit: each member its own share and USD owed', async () => {
+      // A seeded JPY expense in a USD group (rate 0.0067), edited to
+      // unequal exact weights. Owed is allocated independently from the
+      // converted total, by the same weights.
+      const user = await anonymousUser()
+      const f = await seededGroup(user, 'grp_japan_2024')
+      const { rows } = await pool.query<{
+        id: string
+        payer: string
+        version: number
+      }>(
+        `select id, payer_member_id as payer, version from public.expenses
+          where group_id = $1 and currency = 'JPY' and split_type = 'equal'
+          limit 1`,
+        [f.groupId],
+      )
+      const e = rows[0]!
+      const members = f.members.slice(0, 3)
+      const weights = ['1000', '2000', '3001']
+      const res = await rpc(user, 'update_expense', {
+        p_group_id: f.groupId,
+        p_expense_id: e.id,
+        p_expected_version: e.version,
+        p_request_id: randomUUID(),
+        p_amount_minor: '6001',
+        p_currency: 'JPY',
+        p_payer_member_id: members[0]!.id,
+        p_participant_ids: members.map((m) => m.id),
+        p_occurred_on: today(),
+        p_category_id: await otherCategory(),
+        p_description: 'Hotel',
+        p_split_type: 'exact',
+        p_split_values: weights,
+      })
+      expect(res.status).toBe(200)
+      // 6001 JPY × 0.0067 = 40.2067 USD → 4021 (half-even, minor units).
+      expect((res.body as SaveResult).group_amount_minor).toBe('4021')
+      const parts = members.map((m, i) => ({
+        id: m.id,
+        order: m.sort_order,
+        weight: BigInt(weights[i]!),
+      }))
+      const owed = allocate(4021n, parts, members[0]!.id)
+      const got = await pool.query<{
+        member_id: string
+        share: string
+        owed: string
+      }>(
+        `select member_id, share_minor::text as share, owed_minor::text as owed
+           from public.expense_splits where expense_id = $1`,
+        [e.id],
+      )
+      expect(
+        Object.fromEntries(
+          got.rows.map((r) => [r.member_id, [r.share, r.owed]]),
+        ),
+      ).toEqual(
+        Object.fromEntries(
+          members.map((m, i) => [m.id, [weights[i], String(owed.get(m.id))]]),
+        ),
       )
     })
 
