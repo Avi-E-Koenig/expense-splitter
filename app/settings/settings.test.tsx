@@ -318,11 +318,22 @@ describe('ThemeSync', () => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'light')
   })
 
-  it('another account in the same session gets its own theme', () => {
-    const { unmount } = render(<ThemeSync userId="u1" theme="dark" />)
-    unmount()
-    render(<ThemeSync userId="u2" theme="light" />)
+  it('A → B → A in one session: each switch reapplies that account’s theme', () => {
+    const { rerender } = render(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    rerender(<ThemeSync userId="u2" theme="light" />)
     expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    // Back to A: A's saved dark theme is applied again.
+    rerender(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+  })
+
+  it('A → B → A across page loads (remounts) too', () => {
+    render(<ThemeSync userId="u1" theme="dark" />).unmount()
+    render(<ThemeSync userId="u2" theme="light" />).unmount()
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    render(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 
   it("nothing saved yet: the device's own choice stands", () => {
