@@ -211,6 +211,7 @@ begin
   end loop;
   if has_column_privilege('authenticated', 'public.members', 'email', 'SELECT')
      or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
+     or not has_column_privilege('authenticated', 'public.members', 'invite_pending', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT')
@@ -274,7 +275,9 @@ begin
             'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
             'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
             'public.delete_group(uuid, uuid, text)'::regprocedure,
-            'public.add_member(uuid, uuid, text, text)'::regprocedure,
+            'public.add_member(uuid, uuid, text, text, text)'::regprocedure,
+            'public.set_member_email(uuid, uuid, uuid, text)'::regprocedure,
+            'public.claim_member_links()'::regprocedure,
             'public.restore_member(uuid, uuid, uuid)'::regprocedure,
             'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
             'public.remove_member(uuid, uuid, uuid)'::regprocedure,
@@ -296,7 +299,9 @@ begin
                'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
                'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
                'public.delete_group(uuid, uuid, text)'::regprocedure,
-               'public.add_member(uuid, uuid, text, text)'::regprocedure,
+               'public.add_member(uuid, uuid, text, text, text)'::regprocedure,
+               'public.set_member_email(uuid, uuid, uuid, text)'::regprocedure,
+               'public.claim_member_links()'::regprocedure,
                'public.restore_member(uuid, uuid, uuid)'::regprocedure,
                'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
@@ -611,6 +616,92 @@ begin
 end
 $$;
 
+-- #19: members by email (docs/members-email.md). One add_member (5
+-- arguments: the old 4-argument one is gone), set_member_email and
+-- claim_member_links, volatile definers; the normalizer and the guest
+-- check internal invokers. No owner write mentions auth.users (no
+-- enumeration); the claim reads it under #28's lock and checks #28's
+-- marker. The fold is pinned by its source: lower() and translate() agree
+-- on ASCII under English locales, so behaviour can't tell them apart. The
+-- CHECK in its IS NOT DISTINCT FROM form, the generated invite_pending in
+-- both reads, remove_member clearing the email.
+do $$
+declare
+  n integer;
+  src text;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('add_member', 'set_member_email', 'claim_member_links',
+                       'normalize_member_email', 'caller_is_anonymous');
+  if n <> 5 then
+    raise exception 'members email: % overloads, expected 5', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and ((p.proname in ('add_member', 'set_member_email', 'claim_member_links')
+                      and (p.provolatile <> 'v' or not p.prosecdef))
+                  or (p.proname = 'normalize_member_email'
+                      and (p.provolatile <> 'i' or p.prosecdef))
+                  or (p.proname = 'caller_is_anonymous'
+                      and (p.provolatile <> 's' or p.prosecdef))))
+     or (select p.pronargs from pg_catalog.pg_proc p
+          where p.oid = 'public.add_member'::regproc) <> 5 then
+    raise exception 'members email: an argument, volatility or security mode changed';
+  end if;
+  src := (select p.prosrc from pg_catalog.pg_proc p
+           where p.oid = 'public.normalize_member_email(text)'::regprocedure);
+  if src not like '%translate(%''ABCDEFGHIJKLMNOPQRSTUVWXYZ'',%''abcdefghijklmnopqrstuvwxyz'')%'
+     or src ~* '(lower|upper|initcap)\s*\(' then
+    raise exception 'members email: normalize_member_email no longer folds with the A-Z translate';
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('add_member', 'set_member_email')
+                and p.prosrc ~* 'auth\.users')
+     or not exists (select 1 from pg_catalog.pg_proc p
+                     where p.oid = 'public.claim_member_links()'::regprocedure
+                       and p.prosrc ~* 'auth\.users'
+                       and p.prosrc like '%public.account_deletions%'
+                       and p.prosrc like '%public.lock_owned_groups(uid)%')
+     or not exists (select 1 from pg_catalog.pg_proc p
+                     where p.oid = 'public.caller_is_anonymous()'::regprocedure
+                       and p.prosrc ~* 'auth\.users') then
+    raise exception 'members email: auth.users read in an owner write, or the claim lost its checks';
+  end if;
+  if not exists (select 1 from pg_catalog.pg_constraint c
+                  where c.conrelid = 'public.members'::regclass
+                    and c.conname = 'members_email_normalized'
+                    -- Postgres prints IS NOT DISTINCT FROM as NOT (... IS DISTINCT FROM ...).
+                    and pg_catalog.pg_get_constraintdef(c.oid)
+                        ~ 'NOT \(email IS DISTINCT FROM (public\.)?normalize_member_email\(email\)\)')
+     or not exists (select 1 from pg_catalog.pg_attribute a
+                     where a.attrelid = 'public.members'::regclass
+                       and a.attname = 'invite_pending' and a.attgenerated = 's')
+     or not exists (select 1 from pg_catalog.pg_index i
+                     where i.indexrelid = 'public.members_group_email_key'::regclass
+                       and i.indisunique) then
+    raise exception 'members email: the email CHECK, invite_pending or the unique index changed';
+  end if;
+  if pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+       not like '%''invite_pending'', m.invite_pending%'
+     or pg_catalog.pg_get_functiondef('public.get_group_list()'::regprocedure)
+       not like '%''invite_pending'', m.invite_pending%'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.remove_member(uuid, uuid, uuid)'::regprocedure)
+       not like '%removed_at = now(), email = null%' then
+    raise exception 'members email: invite_pending not in the reads, or remove_member keeps the email';
+  end if;
+  -- Smoke: trim, fold, and refusals JS and SQL share.
+  if public.normalize_member_email(' Sam@Example.COM ') is distinct from 'sam@example.com'
+     or public.normalize_member_email('İvan@example.com') is not null
+     or public.normalize_member_email('a@@example.com') is not null then
+    raise exception 'members email: normalize_member_email smoke failed';
+  end if;
+  raise notice 'members email: one add_member, definers, translate fold, owner writes blind to auth.users OK';
+end
+$$;
+
 -- #72: category writes. One overload each, volatile definers; the icon
 -- list is the UI's nine.
 do $$
@@ -760,6 +851,16 @@ begin
         end if;
       end;
     end loop;
+    -- #19: a stranger has no auth.users row, so the guest check refuses
+    -- first (fail closed).
+    begin
+      perform public.set_member_email(g, gen_random_uuid(), gen_random_uuid(), null);
+      raise exception 'ledger smoke: set_member_email accepted a stranger';
+    exception when insufficient_privilege then
+      if sqlerrm <> 'ANONYMOUS_USER' then
+        raise exception 'ledger smoke: set_member_email said %, expected ANONYMOUS_USER', sqlerrm;
+      end if;
+    end;
   end;
   raise notice 'ledger smoke: a stranger sees nothing and writes nothing';
 end
