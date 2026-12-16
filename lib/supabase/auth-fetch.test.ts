@@ -172,6 +172,34 @@ describe('boundedAuthFetch', () => {
     expect(Date.now() - t0).toBe(3000)
   })
 
+  it('a 200 with invalid JSON is no answer: the run goes on to a 408', async () => {
+    const base = vi.fn(
+      async () => new Response('<html>gateway</html>', { status: 200 }),
+    )
+    const f = bounded(base)
+    let res: Response | null = null
+    for (let n = 1; !res; n++) {
+      res = await f(REFRESH, post).catch(() => null)
+      if (!res) await vi.advanceTimersByTimeAsync(200 * 2 ** (n - 1))
+    }
+    expect(res.status).toBe(408)
+    expect(base).toHaveBeenCalledTimes(5)
+  })
+
+  it('a cancelled caller hears its cancellation even after the budget is spent', async () => {
+    const f = bounded(vi.fn(async () => new Response('down', { status: 503 })))
+    await f(REFRESH, post)
+    await vi.advanceTimersByTimeAsync(AUTH_REFRESH_BUDGET_MS)
+    expect((await f(REFRESH, post)).status).toBe(408)
+    const c = new AbortController()
+    c.abort()
+    await expect(
+      f(REFRESH, { ...post, signal: c.signal }),
+    ).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  })
+
   it("the caller's own abort still aborts, as an error", async () => {
     const f = bounded(hang)
     const c = new AbortController()

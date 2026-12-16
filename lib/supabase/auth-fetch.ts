@@ -91,6 +91,24 @@ export function isSessionUpkeep(
  * A fetch with the upkeep budget; one per client. `base` is looked up per
  * call (a test's stubbed global fetch), `now` is injectable for tests.
  */
+class InvalidAnswer extends Error {
+  constructor() {
+    super('Auth answered invalid JSON')
+  }
+}
+
+const isSuccess = (status: number) =>
+  status >= 200 && status < 300 && status !== 204
+
+function isJson(body: ArrayBuffer) {
+  try {
+    JSON.parse(new TextDecoder().decode(body))
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function boundedAuthFetch(
   base: () => typeof fetch = () => globalThis.fetch,
   now: () => number = Date.now,
@@ -98,6 +116,10 @@ export function boundedAuthFetch(
   let run: { since: number; failures: number } | null = null
   return async (input, init) => {
     if (!isSessionUpkeep(input, init)) return base()(input, init)
+    const caller =
+      init?.signal ?? (input instanceof Request ? input.signal : null)
+    // A cancelled caller hears its cancellation, never a synthetic 408.
+    caller?.throwIfAborted()
     const current = (run ??= { since: now(), failures: 0 })
     const left = () => AUTH_REFRESH_BUDGET_MS - (now() - current.since)
     if (left() < MIN_ATTEMPT_MS) return timedOut()
@@ -112,8 +134,6 @@ export function boundedAuthFetch(
         ),
       Math.min(AUTH_ATTEMPT_TIMEOUT_MS, left()),
     )
-    const caller =
-      init?.signal ?? (input instanceof Request ? input.signal : null)
     const signal = caller
       ? AbortSignal.any([caller, timeout.signal])
       : timeout.signal
@@ -127,6 +147,11 @@ export function boundedAuthFetch(
         statusText: response.statusText,
         headers: response.headers,
       })
+      // A 2xx auth-js can't parse is no answer either: it would retry
+      // that as a network error, outside the budget.
+      if (isSuccess(response.status) && !isJson(body)) {
+        throw new InvalidAnswer()
+      }
       if (!unansweredStatus(response.status)) {
         run = null // Auth answered: the run is over.
         return buffered
@@ -135,6 +160,11 @@ export function boundedAuthFetch(
     } catch (error) {
       // The caller's own abort: as before.
       if (caller?.aborted) throw error
+      // auth-js sees an unparseable answer as a network error, as before.
+      if (error instanceof InvalidAnswer)
+        return roomForAnother()
+          ? Promise.reject(new TypeError(error.message))
+          : timedOut()
       // Abandoned by us, or a network failure: auth-js retries (same
       // token) while there's room; after that, the final answer.
       if (roomForAnother()) throw error

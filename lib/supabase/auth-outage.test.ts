@@ -51,7 +51,7 @@ const request = (path: string) =>
 
 // How the fake answers: never (Auth container gone behind a proxy that
 // holds the connection), or a 503 after Kong's ~2.5 s.
-let mode: 'hang' | 'slow503' | 'stalledBody' | 'refused' = 'hang'
+let mode: 'hang' | 'slow503' | 'stalledBody' | 'refused' | 'badJson' = 'hang'
 let hits = 0
 let server: Server
 let origin = ''
@@ -63,6 +63,10 @@ beforeAll(async () => {
         res.writeHead(503, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ message: 'name resolution failed' }))
       }, 2500)
+    if (mode === 'badJson') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"access_token":') // complete, but not JSON
+    }
     if (mode === 'stalledBody') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.write('{"access_token":') // headers flushed, the rest never comes
@@ -104,30 +108,33 @@ afterEach(() => {
 // The budget, plus slack for the last attempt's start and CI.
 const LIMIT_MS = AUTH_REFRESH_BUDGET_MS + 1500
 
-describe.each(['hang', 'slow503', 'stalledBody', 'refused'] as const)(
-  'Auth %s',
-  (m) => {
-    it('route client: getClaims answers within the budget, cookies kept', async () => {
-      mode = m
-      const { supabase, apply } = createRouteClient(request('/auth/callback'))
-      const t0 = performance.now()
-      const { data, error } = await supabase.auth.getClaims()
-      const took = performance.now() - t0
-      expect(took).toBeLessThan(LIMIT_MS)
-      expect(data).toBeNull()
-      expect(error).not.toBeNull()
-      if (m !== 'refused') expect(hits).toBeGreaterThanOrEqual(1)
-      expect(deletions(apply(NextResponse.json({})))).toEqual([])
-    }, 40_000)
+describe.each([
+  'hang',
+  'slow503',
+  'stalledBody',
+  'refused',
+  'badJson',
+] as const)('Auth %s', (m) => {
+  it('route client: getClaims answers within the budget, cookies kept', async () => {
+    mode = m
+    const { supabase, apply } = createRouteClient(request('/auth/callback'))
+    const t0 = performance.now()
+    const { data, error } = await supabase.auth.getClaims()
+    const took = performance.now() - t0
+    expect(took).toBeLessThan(LIMIT_MS)
+    expect(data).toBeNull()
+    expect(error).not.toBeNull()
+    if (m !== 'refused') expect(hits).toBeGreaterThanOrEqual(1)
+    expect(deletions(apply(NextResponse.json({})))).toEqual([])
+  }, 40_000)
 
-    it('proxy: a protected page gets "try again" within the budget', async () => {
-      mode = m
-      const t0 = performance.now()
-      const res = await updateSession(request('/groups'))
-      const took = performance.now() - t0
-      expect(took).toBeLessThan(LIMIT_MS)
-      expect(res.status).toBe(503)
-      expect(deletions(res)).toEqual([])
-    }, 40_000)
-  },
-)
+  it('proxy: a protected page gets "try again" within the budget', async () => {
+    mode = m
+    const t0 = performance.now()
+    const res = await updateSession(request('/groups'))
+    const took = performance.now() - t0
+    expect(took).toBeLessThan(LIMIT_MS)
+    expect(res.status).toBe(503)
+    expect(deletions(res)).toEqual([])
+  }, 40_000)
+})
