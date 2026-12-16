@@ -55,6 +55,7 @@ async function Settings() {
       <AccountSettingsForm
         userId={userId}
         initial={read.preferences}
+        stored={read.status === 'ok' && read.saved}
         currencies={SUPPORTED_CURRENCIES}
         autoLocale={acceptLanguageLocale(h.get('accept-language'))}
         disabled={read.status !== 'ok'}

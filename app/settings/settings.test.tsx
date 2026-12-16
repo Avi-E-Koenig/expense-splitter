@@ -47,6 +47,7 @@ function renderForm(
     <SettingsForm
       userId="u1"
       initial={initial}
+      stored
       currencies={['USD', 'EUR', 'JPY']}
       autoLocale="de-DE"
       disabled={disabled}
@@ -151,6 +152,65 @@ describe('SettingsForm', () => {
     expect(document.documentElement).not.toHaveAttribute('data-theme')
   })
 
+  it.each([
+    ['UNSUPPORTED_CURRENCY', () => screen.getByLabelText('Default currency')],
+    [
+      'NUMBER_FORMAT_INVALID',
+      () => screen.getByRole('radio', { name: /^1\.234,56/ }),
+    ],
+    ['THEME_INVALID', () => screen.getByRole('radio', { name: 'Dark' })],
+  ])(
+    'a %s refusal focuses its control once enabled again',
+    async (code, control) => {
+      action.savePreferencesAction.mockResolvedValueOnce({
+        status: 'rejected',
+        code,
+        message: 'Refused.',
+      })
+      renderForm()
+      await userEvent.selectOptions(
+        screen.getByLabelText('Default currency'),
+        'EUR',
+      )
+      await userEvent.click(screen.getByRole('radio', { name: /^1\.234,56/ }))
+      await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Save settings' }),
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent('Refused.')
+      expect(control()).toBeEnabled()
+      expect(control()).toHaveFocus()
+      expect(control()).toHaveAccessibleDescription(/Refused\./)
+    },
+  )
+
+  it('a refusal with no field (or an unknown outcome) leaves focus alone', async () => {
+    action.savePreferencesAction.mockResolvedValueOnce({ status: 'unknown' })
+    renderForm()
+    await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    const button = screen.getByRole('button', { name: 'Save settings' })
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "couldn't confirm",
+    )
+    expect(
+      screen.getByRole('radio', { name: 'Dark' }),
+    ).not.toHaveAccessibleDescription()
+  })
+
+  it('both live regions are mounted, empty, before any message', () => {
+    renderForm()
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+    expect(status).toHaveAttribute('aria-live', 'polite')
+    expect(status).toHaveAttribute('aria-atomic', 'true')
+    expect(status.className).toContain('empty:sr-only')
+    expect(status.className).not.toContain('hidden')
+    const alert = screen.getByRole('alert')
+    expect(alert).toBeEmptyDOMElement()
+    expect(alert.className).toContain('empty:sr-only')
+  })
+
   it('disabled: no control or button can be used', () => {
     renderForm(DEFAULT_PREFERENCES, true)
     expect(screen.getByLabelText('Default currency')).toBeDisabled()
@@ -210,6 +270,7 @@ describe('SettingsForm: unconfirmed saves and refreshed preferences', () => {
       currencies: ['USD', 'EUR'] as const,
       autoLocale: 'en-US',
       disabled: false,
+      stored: true,
     }
     const { rerender } = render(
       <SettingsForm {...props} initial={DEFAULT_PREFERENCES} />,
@@ -238,12 +299,84 @@ describe('SettingsForm: unconfirmed saves and refreshed preferences', () => {
   })
 })
 
+describe('SettingsForm: no profiles row yet', () => {
+  function renderNew() {
+    render(
+      <SettingsForm
+        userId="u1"
+        initial={DEFAULT_PREFERENCES}
+        stored={false}
+        currencies={['USD', 'EUR']}
+        autoLocale="en-US"
+        disabled={false}
+      />,
+    )
+  }
+
+  it("shows this device's theme, and the first save keeps it", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    document.documentElement.setAttribute('data-theme', 'dark')
+    action.savePreferencesAction.mockResolvedValueOnce(
+      saved({ defaultCurrency: 'EUR', theme: 'dark' }),
+    )
+    renderNew()
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    // Only the currency is edited: the theme in effect is sent with it.
+    await userEvent.selectOptions(
+      screen.getByLabelText('Default currency'),
+      'EUR',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
+      p_default_currency: 'EUR',
+      p_number_format: null,
+      p_theme: 'dark',
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Settings saved.',
+    )
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
+
+  it('choosing System there is saved as System and clears the local choice', async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    action.savePreferencesAction.mockResolvedValueOnce(
+      saved({ defaultCurrency: 'EUR' }),
+    )
+    renderNew()
+    await userEvent.click(screen.getByRole('radio', { name: /^System/ }))
+    await userEvent.selectOptions(
+      screen.getByLabelText('Default currency'),
+      'EUR',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
+      p_default_currency: 'EUR',
+      p_number_format: null,
+      p_theme: null,
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Settings saved.',
+    )
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+  })
+
+  it('no local choice: System, and nothing to save until something changes', async () => {
+    renderNew()
+    expect(screen.getByRole('radio', { name: /^System/ })).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(screen.getByRole('status')).toHaveTextContent('no changes')
+    expect(action.savePreferencesAction).not.toHaveBeenCalled()
+  })
+})
+
 describe('AccountSettingsForm', () => {
   it('another account after a refresh: a fresh form, A’s draft is never saved as B’s', async () => {
     const props = {
       currencies: ['USD', 'EUR'] as const,
       autoLocale: 'en-US',
       disabled: false,
+      stored: true,
     }
     const { rerender } = render(
       <AccountSettingsForm
@@ -274,7 +407,7 @@ describe('AccountSettingsForm', () => {
       screen.getByRole('radio', { name: 'System (follows your device)' }),
     ).toBeChecked()
     expect(screen.getByLabelText('Default currency')).toHaveValue('')
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
     action.savePreferencesAction.mockClear()
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     expect(screen.getByRole('status')).toHaveTextContent('no changes')

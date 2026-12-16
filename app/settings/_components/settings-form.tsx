@@ -1,6 +1,13 @@
 'use client'
 
-import { useId, useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { formatMoney } from '@/lib/money/format'
 import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import {
@@ -12,7 +19,7 @@ import {
   type Preferences,
   type ThemePreference,
 } from '@/lib/preferences/contract'
-import { applyThemePreference } from '@/lib/theme'
+import { applyThemePreference, savedTheme, subscribeToTheme } from '@/lib/theme'
 import { input, primary } from '@/app/groups/_components/manage/ui'
 import { savePreferencesAction } from '../actions'
 
@@ -34,13 +41,20 @@ type Status =
   | { kind: 'idle' }
   | { kind: 'saved' }
   | { kind: 'nothing' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; field: Field | null }
 
 const UNCONFIRMED =
   "We couldn't confirm that your settings were saved. Check your connection and try again."
 
 const FIELDS = ['defaultCurrency', 'numberFormat', 'theme'] as const
 type Field = (typeof FIELDS)[number]
+
+/** set_preferences' field refusals → the control at fault. */
+const FIELD_OF_CODE: Record<string, Field> = {
+  UNSUPPORTED_CURRENCY: 'defaultCurrency',
+  NUMBER_FORMAT_INVALID: 'numberFormat',
+  THEME_INVALID: 'theme',
+}
 
 const samePreferences = (a: Preferences, b: Preferences) =>
   FIELDS.every((f) => a[f] === b[f])
@@ -108,6 +122,7 @@ export function AccountSettingsForm(props: Parameters<typeof SettingsForm>[0]) {
 export function SettingsForm({
   userId,
   initial,
+  stored,
   currencies,
   autoLocale,
   disabled,
@@ -115,6 +130,8 @@ export function SettingsForm({
   /** The account the page was rendered for. */
   userId: string
   initial: Preferences
+  /** The account has a profiles row (false: `initial` is the defaults). */
+  stored: boolean
   currencies: readonly CurrencyCode[]
   /** The locale Automatic resolves to for this browser. */
   autoLocale: string
@@ -129,6 +146,11 @@ export function SettingsForm({
   )
   const [pending, setPending] = useState(false)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const [hasRow, setHasRow] = useState(stored)
+  const [themeTouched, setThemeTouched] = useState(false)
+  /** Set before a save's await: focus the field at fault once it's enabled. */
+  const refocus = useRef(false)
+  const fieldRefs = useRef<Partial<Record<Field, HTMLElement | null>>>({})
 
   // The page refreshed with newer saved preferences: adopt them where the
   // form is untouched (adjusting state during render, not in an effect).
@@ -138,8 +160,29 @@ export function SettingsForm({
     setForm(reconcile(form, saved, initial, unconfirmed))
     setSaved(initial)
   }
+  if (stored && !hasRow) setHasRow(true)
 
-  const sampleCurrency = form.defaultCurrency ?? 'USD'
+  // No row yet: the theme in effect is this device's own choice, so the
+  // form shows it and the first save keeps it (instead of System).
+  const localTheme = useSyncExternalStore(
+    subscribeToTheme,
+    savedTheme,
+    () => null,
+  )
+  const effective: Preferences =
+    !hasRow && !themeTouched && localTheme !== null
+      ? { ...form, theme: localTheme }
+      : form
+
+  // A refused field gets focus back once the fieldset is enabled again.
+  const errorField = status.kind === 'error' ? status.field : null
+  useEffect(() => {
+    if (pending || !refocus.current || errorField === null) return
+    refocus.current = false
+    fieldRefs.current[errorField]?.focus()
+  }, [pending, errorField])
+
+  const sampleCurrency = effective.defaultCurrency ?? 'USD'
   const sample = (format: NumberFormat) =>
     formatMoney(
       sampleMinor(sampleCurrency),
@@ -148,6 +191,7 @@ export function SettingsForm({
     )
 
   function change(patch: Partial<Preferences>) {
+    if (patch.theme !== undefined) setThemeTouched(true)
     setForm((f) => ({ ...f, ...patch }))
     setStatus({ kind: 'idle' })
   }
@@ -157,15 +201,20 @@ export function SettingsForm({
     setUnconfirmed((u) => new Set([...u, ...(Object.keys(changes) as Field[])]))
   }
 
+  function failed(message: string, field: Field | null = null) {
+    setStatus({ kind: 'error', message, field })
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (pending || disabled) return
-    const changes = pendingChanges(saved, form, unconfirmed)
+    const changes = pendingChanges(saved, effective, unconfirmed)
     if (Object.keys(changes).length === 0) {
       setStatus({ kind: 'nothing' })
       return
     }
     setPending(true)
+    refocus.current = true
     try {
       const outcome = await savePreferencesAction(
         userId,
@@ -177,21 +226,31 @@ export function SettingsForm({
         setSaved(outcome.preferences)
         setForm(outcome.preferences)
         setUnconfirmed(new Set())
-        if (changes.theme) applyThemePreference(outcome.preferences.theme)
+        setHasRow(true)
+        if (outcome.preferences.theme !== savedTheme()) {
+          applyThemePreference(outcome.preferences.theme)
+        }
         setStatus({ kind: 'saved' })
       } else if (outcome.status === 'rejected') {
-        setStatus({ kind: 'error', message: outcome.message })
+        failed(outcome.message, FIELD_OF_CODE[outcome.code] ?? null)
       } else {
         markUnconfirmed(changes)
-        setStatus({ kind: 'error', message: UNCONFIRMED })
+        failed(UNCONFIRMED)
       }
     } catch {
       markUnconfirmed(changes)
-      setStatus({ kind: 'error', message: UNCONFIRMED })
+      failed(UNCONFIRMED)
     } finally {
       setPending(false)
     }
   }
+
+  const errorId = `${id}-error`
+  /** A control's description: its hint, and the error when it's at fault. */
+  const describedBy = (field: Field, hint?: string) =>
+    [hint, errorField === field ? errorId : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined
 
   const radio = 'size-5 shrink-0 accent-accent'
   const option =
@@ -207,7 +266,10 @@ export function SettingsForm({
           </label>
           <select
             id={`${id}-currency`}
-            value={form.defaultCurrency ?? ''}
+            ref={(el) => {
+              fieldRefs.current.defaultCurrency = el
+            }}
+            value={effective.defaultCurrency ?? ''}
             onChange={(e) =>
               change({
                 defaultCurrency:
@@ -216,7 +278,11 @@ export function SettingsForm({
                     : (e.target.value as CurrencyCode),
               })
             }
-            aria-describedby={`${id}-currency-hint`}
+            aria-describedby={describedBy(
+              'defaultCurrency',
+              `${id}-currency-hint`,
+            )}
+            aria-invalid={errorField === 'defaultCurrency' || undefined}
             className={`${input} max-w-xs`}
           >
             <option value="">No preference (USD)</option>
@@ -229,7 +295,11 @@ export function SettingsForm({
           </p>
         </div>
 
-        <fieldset className="space-y-1">
+        <fieldset
+          className="space-y-1"
+          aria-describedby={describedBy('numberFormat')}
+          aria-invalid={errorField === 'numberFormat' || undefined}
+        >
           <legend className="mb-1.5 font-semibold">Number format</legend>
           {NUMBER_FORMATS.map((f) => (
             <label key={f} className={option}>
@@ -237,8 +307,14 @@ export function SettingsForm({
                 type="radio"
                 name="numberFormat"
                 value={f}
-                checked={form.numberFormat === f}
+                checked={effective.numberFormat === f}
+                ref={(el) => {
+                  if (effective.numberFormat === f) {
+                    fieldRefs.current.numberFormat = el
+                  }
+                }}
                 onChange={() => change({ numberFormat: f })}
+                aria-describedby={describedBy('numberFormat')}
                 className={radio}
               />
               <span>
@@ -251,7 +327,11 @@ export function SettingsForm({
           ))}
         </fieldset>
 
-        <fieldset className="space-y-1">
+        <fieldset
+          className="space-y-1"
+          aria-describedby={describedBy('theme')}
+          aria-invalid={errorField === 'theme' || undefined}
+        >
           <legend className="mb-1.5 font-semibold">Theme</legend>
           {THEMES.map((t) => (
             <label key={t} className={option}>
@@ -259,8 +339,12 @@ export function SettingsForm({
                 type="radio"
                 name="theme"
                 value={t}
-                checked={form.theme === t}
+                checked={effective.theme === t}
+                ref={(el) => {
+                  if (effective.theme === t) fieldRefs.current.theme = el
+                }}
                 onChange={() => change({ theme: t })}
+                aria-describedby={describedBy('theme')}
                 className={radio}
               />
               {THEME_LABEL[t]}
@@ -269,15 +353,25 @@ export function SettingsForm({
         </fieldset>
       </fieldset>
 
-      <div role="status" className="text-sm empty:hidden">
+      {/* Both regions stay mounted (exposed, never display:none) so the
+          first message is announced; only their contents change. */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="text-sm empty:sr-only"
+      >
         {status.kind === 'saved' && 'Settings saved.'}
         {status.kind === 'nothing' && 'Nothing to save: no changes.'}
       </div>
-      {status.kind === 'error' && (
-        <p role="alert" className="text-sm text-error">
-          {status.message}
-        </p>
-      )}
+      <p
+        id={errorId}
+        role="alert"
+        aria-atomic="true"
+        className="text-sm text-error empty:sr-only"
+      >
+        {status.kind === 'error' ? status.message : ''}
+      </p>
       <button type="submit" disabled={disabled || pending} className={primary}>
         {pending ? 'Saving…' : 'Save settings'}
       </button>
