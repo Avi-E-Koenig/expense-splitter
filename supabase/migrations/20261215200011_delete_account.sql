@@ -1,0 +1,350 @@
+-- #28: deleting an account (the DB half; the app then calls
+-- auth.admin.deleteUser). Avi's decisions: owned groups pass to the
+-- oldest active, linked, non-anonymous member (members.created_at, then
+-- id), even past the 20-owned-groups limit (that gates creation only), or
+-- are deleted when there is none, settled or not; the user's member rows
+-- stay in history by name only (account_deleted_at), shown as "(deleted
+-- account)". Guests can't delete an account: they sign out.
+--
+-- account_deletion_preview() says what would happen; delete_account_data()
+-- does it and returns the same shape; a re-run finds nothing and returns
+-- [] with no writes. Both are no-argument SECURITY DEFINERs on auth.uid():
+-- there is no target to forge.
+
+alter table public.members add column account_deleted_at timestamptz;
+-- members has column grants (every column but email): a new column needs
+-- its own.
+grant select (account_deleted_at) on public.members to authenticated;
+
+-- The safety net, so the Auth delete succeeds even for rows the RPC never
+-- saw (a race, or a user who never ran it). groups.owner_id stays RESTRICT
+-- on purpose: a missed transfer makes the Auth delete fail loudly, and the
+-- app runs the RPC again.
+alter table public.expenses
+  drop constraint expenses_created_by_fkey,
+  add constraint expenses_created_by_fkey foreign key (created_by)
+    references auth.users (id) on delete set null;
+alter table public.settlements
+  drop constraint settlements_created_by_fkey,
+  add constraint settlements_created_by_fkey foreign key (created_by)
+    references auth.users (id) on delete set null;
+alter table public.members
+  drop constraint members_user_id_fkey,
+  add constraint members_user_id_fkey foreign key (user_id)
+    references auth.users (id) on delete set null;
+alter table public.ledger_receipts
+  drop constraint ledger_receipts_created_by_fkey,
+  add constraint ledger_receipts_created_by_fkey foreign key (created_by)
+    references auth.users (id) on delete cascade;
+alter table public.guest_seeds
+  drop constraint guest_seeds_user_id_fkey,
+  add constraint guest_seeds_user_id_fkey foreign key (user_id)
+    references auth.users (id) on delete cascade;
+
+-- What happens to each group `who` owns, ordered by name, id. Internal:
+-- called by the two definers below, nobody else.
+create function public.account_deletion_plan(who uuid)
+returns table (
+  group_id uuid,
+  name text,
+  successor_user uuid,
+  successor_display_name text,
+  unsettled boolean
+)
+language sql
+stable
+set search_path = ''
+as $$
+  select g.id, g.name, s.user_id, s.display_name,
+         exists (select 1 from public.group_balances b
+                  where b.group_id = g.id and b.net_minor <> 0)
+    from public.groups g
+    left join lateral (
+      select m.user_id, m.display_name
+        from public.members m
+        join auth.users u on u.id = m.user_id
+       where m.group_id = g.id and m.removed_at is null
+         and m.user_id <> who and u.is_anonymous is false
+       order by m.created_at, m.id
+       limit 1
+    ) s on true
+   where g.owner_id = who
+   order by g.name, g.id
+$$;
+revoke all on function public.account_deletion_plan(uuid)
+  from public, anon, authenticated, service_role;
+
+-- NOT_AUTHENTICATED / ANONYMOUS_USER (both 42501), read from auth.users,
+-- not the JWT. False when the user is already gone (nothing to do).
+create function public.account_deletion_caller(who uuid)
+returns boolean
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  anonymous boolean;
+begin
+  if who is null then
+    raise exception 'NOT_AUTHENTICATED' using errcode = '42501';
+  end if;
+  select u.is_anonymous into anonymous from auth.users u where u.id = who;
+  if not found then
+    return false;
+  end if;
+  if anonymous is not false then
+    raise exception 'ANONYMOUS_USER' using errcode = '42501';
+  end if;
+  return true;
+end
+$$;
+revoke all on function public.account_deletion_caller(uuid)
+  from public, anon, authenticated, service_role;
+
+create function public.account_deletion_preview()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if not public.account_deletion_caller(uid) then
+    return '[]'::jsonb;
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'group_id', p.group_id,
+             'name', p.name,
+             'outcome', case when p.successor_user is null
+                             then 'delete' else 'transfer' end,
+             'successor_display_name', p.successor_display_name,
+             'unsettled', p.unsettled)
+           order by p.name, p.group_id)
+      from public.account_deletion_plan(uid) p), '[]'::jsonb);
+end
+$$;
+
+create function public.delete_account_data()
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+  affected uuid[];
+  gid uuid;
+  plan record;
+  result jsonb;
+begin
+  if not public.account_deletion_caller(uid) then
+    return '[]'::jsonb;
+  end if;
+
+  -- Locks: the owned-groups lock first (as create_group and seed_guest
+  -- take it), then every affected group's ledger lock, owned and
+  -- member-of, in one global id order. Every other writer holds at most
+  -- one group lock, so this can't deadlock with them.
+  perform public.lock_owned_groups(uid);
+  select array_agg(x order by x) into affected
+    from (select g.id from public.groups g where g.owner_id = uid
+          union
+          select m.group_id from public.members m where m.user_id = uid) t(x);
+  foreach gid in array coalesce(affected, '{}') loop
+    perform public.lock_group_ledger(gid);
+  end loop;
+
+  -- The plan, read after the locks, is also the answer.
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'group_id', p.group_id,
+           'name', p.name,
+           'outcome', case when p.successor_user is null
+                           then 'delete' else 'transfer' end,
+           'successor_display_name', p.successor_display_name,
+           'unsettled', p.unsettled)
+         order by p.name, p.group_id), '[]'::jsonb)
+    into result
+    from public.account_deletion_plan(uid) p;
+
+  for plan in select * from public.account_deletion_plan(uid) loop
+    if plan.successor_user is null then
+      -- As delete_group: children first (a bare cascade can check the
+      -- member foreign keys before the splits' own cascade has run).
+      delete from public.expense_splits s where s.group_id = plan.group_id;
+      delete from public.expenses e where e.group_id = plan.group_id;
+      delete from public.settlements t where t.group_id = plan.group_id;
+      delete from public.groups g where g.id = plan.group_id;
+    else
+      update public.groups g set owner_id = plan.successor_user
+       where g.id = plan.group_id;
+    end if;
+  end loop;
+
+  -- Name-only history in every group, removed memberships included.
+  update public.members m
+     set user_id = null, email = null, account_deleted_at = now()
+   where m.user_id = uid;
+  update public.expenses e set created_by = null where e.created_by = uid;
+  update public.settlements t set created_by = null where t.created_by = uid;
+  delete from public.ledger_receipts r where r.created_by = uid;
+  delete from public.guest_seeds s where s.user_id = uid;
+
+  -- One revision bump per surviving affected group.
+  for gid in select g.id from public.groups g
+              where g.id = any (affected) order by g.id loop
+    perform public.bump_revision(gid);
+  end loop;
+  return result;
+end
+$$;
+
+revoke all on function public.account_deletion_preview(),
+  public.delete_account_data()
+  from public, anon, authenticated, service_role;
+grant execute on function public.account_deletion_preview(),
+  public.delete_account_data()
+  to authenticated;
+
+-- The snapshot: members[].account_deleted, for "(deleted account)".
+-- Body otherwise unchanged.
+CREATE OR REPLACE FUNCTION public.get_group_snapshot(p_group_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $$
+  select jsonb_build_object(
+    -- What this database's writes support, so a client gates on it even in
+    -- a group with no rows to look at. Absent = false (an older database).
+    'capabilities', jsonb_build_object(
+      'ledger_edit', true,
+      'split_types', jsonb_build_array('equal', 'exact', 'percentage', 'shares')),
+    'group', jsonb_build_object(
+      'id', g.id,
+      'name', g.name,
+      'description', g.description,
+      'default_currency', g.default_currency,
+      'created_at', g.created_at,
+      'ledger_revision', g.ledger_revision::text),
+    'members', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', m.id,
+               'group_id', m.group_id,
+               'user_id', m.user_id,
+               'display_name', m.display_name,
+               'avatar_color', m.avatar_color,
+               'sort_order', m.sort_order,
+               'removed_at', m.removed_at,
+               'account_deleted', m.account_deleted_at is not null)
+             order by m.sort_order, m.id)
+        from public.members m where m.group_id = g.id), '[]'::jsonb),
+    'balances', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'group_id', b.group_id,
+               'member_id', b.member_id,
+               'paid_minor', b.paid_minor::text,
+               'owed_minor', b.owed_minor::text,
+               'settled_out_minor', b.settled_out_minor::text,
+               'settled_in_minor', b.settled_in_minor::text,
+               'net_minor', b.net_minor::text)
+             order by m.sort_order, m.id)
+        from public.group_balances b
+        join public.members m on m.id = b.member_id
+       where b.group_id = g.id), '[]'::jsonb),
+    'expenses', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', e.id,
+               'description', e.description,
+               'payer_member_id', e.payer_member_id,
+               'occurred_on', e.occurred_on,
+               'created_at', e.created_at,
+               'amount_minor', e.amount_minor::text,
+               'currency', e.currency,
+               'group_amount_minor', e.group_amount_minor::text,
+               'fx_rate', e.fx_rate::text,
+               'split_type', e.split_type,
+               'recurring_badge', e.recurring_badge,
+               'notes', e.notes,
+               'version', e.version,
+               'category', jsonb_build_object('name', c.name, 'icon', c.icon))
+             order by e.occurred_on desc, e.created_at desc, e.id)
+        from public.expenses e
+        left join public.categories c on c.id = e.category_id
+       where e.group_id = g.id), '[]'::jsonb),
+    'splits', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'expense_id', s.expense_id,
+               'member_id', s.member_id,
+               'input_value', s.input_value::text,
+               'share_minor', s.share_minor::text,
+               'owed_minor', s.owed_minor::text)
+             order by s.expense_id, m.sort_order, m.id)
+        from public.expense_splits s
+        join public.members m on m.group_id = s.group_id and m.id = s.member_id
+       where s.group_id = g.id), '[]'::jsonb),
+    'settlements', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', t.id,
+               'from_member', t.from_member,
+               'to_member', t.to_member,
+               'occurred_on', t.occurred_on,
+               'created_at', t.created_at,
+               'amount_minor', t.amount_minor::text,
+               'currency', t.currency,
+               'group_amount_minor', t.group_amount_minor::text,
+               'note', t.note)
+             order by t.occurred_on desc, t.created_at desc, t.id)
+        from public.settlements t where t.group_id = g.id), '[]'::jsonb)
+  )
+  from public.groups g
+  where g.id = p_group_id
+$$;
+
+-- The group list carries the same member objects as the snapshot.
+CREATE OR REPLACE FUNCTION public.get_group_list()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $$
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'group', jsonb_build_object(
+        'id', g.id,
+        'name', g.name,
+        'description', g.description,
+        'default_currency', g.default_currency,
+        'created_at', g.created_at,
+        'ledger_revision', g.ledger_revision::text),
+      'members', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'id', m.id,
+                 'group_id', m.group_id,
+                 'user_id', m.user_id,
+                 'display_name', m.display_name,
+                 'avatar_color', m.avatar_color,
+                 'sort_order', m.sort_order,
+                 'removed_at', m.removed_at,
+                 'account_deleted', m.account_deleted_at is not null)
+               order by m.sort_order, m.id)
+          from public.members m where m.group_id = g.id), '[]'::jsonb),
+      'balances', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'group_id', b.group_id,
+                 'member_id', b.member_id,
+                 'paid_minor', b.paid_minor::text,
+                 'owed_minor', b.owed_minor::text,
+                 'settled_out_minor', b.settled_out_minor::text,
+                 'settled_in_minor', b.settled_in_minor::text,
+                 'net_minor', b.net_minor::text)
+               order by m.sort_order, m.id)
+          from public.group_balances b
+          join public.members m on m.id = b.member_id
+         where b.group_id = g.id), '[]'::jsonb))
+    order by g.created_at desc, g.id), '[]'::jsonb)
+  from public.groups g
+$$;
