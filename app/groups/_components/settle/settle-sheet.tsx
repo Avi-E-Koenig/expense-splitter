@@ -56,7 +56,9 @@ export function SettleSheet() {
         <button
           type="button"
           onClick={s.close}
-          className="min-h-11 min-w-11 rounded-md px-3 font-semibold"
+          // Stays focusable while saving (as Record does); close() ignores it.
+          aria-disabled={s.saving || undefined}
+          className="min-h-11 min-w-11 rounded-md px-3 font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           aria-label="Close the record payment form"
         >
           Close
@@ -371,8 +373,9 @@ export function RecordPaymentButton() {
       id={RECORD_BUTTON_ID}
       type="button"
       aria-expanded={s.isOpen}
+      aria-disabled={(s.isOpen && s.saving) || undefined}
       onClick={(ev) => (s.isOpen ? s.close() : s.open(null, ev.currentTarget))}
-      className="min-h-11 rounded-md px-3 text-sm font-semibold text-accent underline-offset-4 hover:underline"
+      className="min-h-11 rounded-md px-3 text-sm font-semibold text-accent underline-offset-4 hover:underline aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
     >
       Record a payment
     </button>
@@ -408,7 +411,8 @@ export function SettleRowButton({ memberId }: { memberId: string }) {
           ev.currentTarget,
         )
       }
-      className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-bg-secondary"
+      aria-disabled={s.saving || undefined}
+      className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-bg-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
     >
       {shortcut.label}
     </button>

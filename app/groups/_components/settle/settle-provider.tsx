@@ -343,6 +343,8 @@ function SettleState({
   const editLock = useEditLock()
   const open = useCallback<SettleApi['open']>(
     (pairTo, from) => {
+      // A row's shortcut would retarget the open form: not mid-save.
+      if (inFlight.current) return
       // Opening closes the editor: not while its save is pending (#11).
       if (!mayReplaceEditor(editLock)) return
       invoker.current = from?.id || null
@@ -366,6 +368,10 @@ function SettleState({
   }, [isOpen])
 
   const close = useCallback(() => {
+    // Not while a payment is being recorded: its answer (a refusal's
+    // focus, the notice) needs the form it was sent from. Escape, Close
+    // and the Record a payment toggle all come here.
+    if (inFlight.current) return
     focusAfterClose.current = invoker.current || RECORD_BUTTON_ID
     // replace: closing never leaves an entry that Back would reopen.
     router.replace(urlWith(false), { scroll: false })

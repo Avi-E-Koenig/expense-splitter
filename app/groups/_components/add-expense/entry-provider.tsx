@@ -423,6 +423,10 @@ function EntryState({
   }, [isOpen])
 
   const close = useCallback(() => {
+    // Not while a save is pending: its answer (a refusal's focus, the
+    // saved notice) needs the form it was sent from. Escape, Close and
+    // the Add toggle all come here.
+    if (inFlight.current) return
     focusAfterClose.current = invoker.current || ADD_BUTTON_ID
     // replace: closing never leaves an entry that Back would reopen.
     router.replace(urlWith(false), { scroll: false })

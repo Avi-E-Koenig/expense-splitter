@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { SettleContext, SettleOutcome } from '@/lib/settlements/types'
 import { SettleProvider } from './settle-provider'
@@ -217,6 +217,42 @@ describe('settle up', () => {
       screen.queryByRole('list', { name: 'Payments being recorded' }),
     ).toBeNull()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('a pending payment blocks dismissal; its refusal still focuses the amount', async () => {
+    nav.search = pair(ME, ALEX)
+    let resolve!: (o: SettleOutcome) => void
+    action.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.clear(amount())
+    await user.type(amount(), '10')
+    await user.click(submit())
+    const closeButton = screen.getByRole('button', {
+      name: 'Close the record payment form',
+    })
+    const toggle = screen.getByRole('button', { name: 'Record a payment' })
+    const row = screen.getByRole('button', { name: 'Pay Sam' })
+    for (const b of [closeButton, toggle, row]) {
+      expect(b).toHaveAttribute('aria-disabled', 'true')
+      await user.click(b)
+    }
+    amount().focus()
+    await user.keyboard('{Escape}')
+    expect(nav.replace).not.toHaveBeenCalled()
+    expect(nav.push).not.toHaveBeenCalled()
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'AMOUNT_EXCEEDS_BALANCE',
+        field: 'amount',
+        message: 'At most $5.00 can be settled now.',
+      }),
+    )
+    await waitFor(() => expect(amount()).toHaveFocus())
+    expect(amount()).toHaveAccessibleDescription(/At most \$5\.00/)
+    await user.click(closeButton)
+    expect(nav.replace).toHaveBeenCalledTimes(1)
   })
 
   it('retries an unanswered payment unchanged, under the same request id', async () => {

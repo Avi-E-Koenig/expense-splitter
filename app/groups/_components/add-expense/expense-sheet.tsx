@@ -54,7 +54,9 @@ export function ExpenseSheet() {
         <button
           type="button"
           onClick={e.close}
-          className="min-h-11 min-w-11 rounded-md px-3 font-semibold"
+          // Stays focusable while saving (as Save does); close() ignores it.
+          aria-disabled={e.saving || undefined}
+          className="min-h-11 min-w-11 rounded-md px-3 font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           aria-label="Close the add expense form"
         >
           Close
@@ -90,8 +92,9 @@ export function AddExpenseButton({
       inert={inertWhileOpen && (e.isOpen || settleOpen || editOpen)}
       type="button"
       aria-expanded={e.isOpen}
+      aria-disabled={(e.isOpen && e.saving) || undefined}
       onClick={(ev) => (e.isOpen ? e.close() : e.open(ev.currentTarget))}
-      className={`min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover dark:text-bg-primary ${className}`}
+      className={`min-h-11 rounded-md bg-accent px-5 font-semibold text-white hover:bg-accent-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-60 dark:text-bg-primary ${className}`}
     >
       Add expense
     </button>
