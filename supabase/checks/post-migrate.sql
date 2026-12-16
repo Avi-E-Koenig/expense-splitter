@@ -264,7 +264,7 @@ begin
      and (p.prosecdef is distinct from (p.oid in (
             'public.is_group_member(uuid)'::regprocedure,
             'public.seed_guest()'::regprocedure,
-            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
             'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
             'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
             'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
@@ -275,7 +275,7 @@ begin
             'public.remove_member(uuid, uuid, uuid)'::regprocedure,
             'public.create_category(uuid, uuid, text, text)'::regprocedure,
             'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
             'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
             'public.delete_settlement(uuid, uuid, uuid)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
@@ -283,7 +283,7 @@ begin
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
-               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
                'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
                'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
                'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
@@ -294,7 +294,7 @@ begin
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
                'public.create_category(uuid, uuid, text, text)'::regprocedure,
                'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
                'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
                'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
@@ -366,7 +366,7 @@ $$;
 do $$
 declare
   save constant regprocedure :=
-    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)';
+    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])';
   snap constant regprocedure := 'public.get_group_snapshot(uuid)';
   list constant regprocedure := 'public.get_group_list()';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
@@ -478,12 +478,34 @@ begin
     raise exception 'ledger edits: volatility, security mode or the 404 code changed';
   end if;
   if pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
-       not like '%''capabilities'', jsonb_build_object(''ledger_edit'', true)%'
+       not like '%''capabilities'', jsonb_build_object(%''ledger_edit'', true%'
      or pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
        not like '%''version'', e.version%' then
     raise exception 'ledger edits: the snapshot lost capabilities.ledger_edit or expenses[].version';
   end if;
   raise notice 'ledger edits: update/delete, snapshot version and capabilities OK';
+end
+$$;
+
+-- #10: split types. split_weights is an internal (no EXECUTE for API
+-- roles: the default check above); one overload each; the snapshot lists
+-- the accepted types and carries splits[].input_value.
+do $$
+declare
+  n integer;
+  snap text := pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure);
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'update_expense', 'split_weights');
+  if n <> 3 then
+    raise exception 'split types: % overloads of save_expense/update_expense/split_weights, expected 3', n;
+  end if;
+  if snap not like '%''split_types'', jsonb_build_array(''equal'', ''exact'', ''percentage'', ''shares'')%'
+     or snap not like '%''input_value'', s.input_value::text%' then
+    raise exception 'split types: the snapshot lost capabilities.split_types or splits[].input_value';
+  end if;
+  raise notice 'split types: one overload each, snapshot OK';
 end
 $$;
 
