@@ -109,10 +109,7 @@ async function motionSources(page: Page): Promise<string[]> {
           style.transitionDuration.split(',').some((d) => parseFloat(d) > 0)
         return moves || style.animationName !== 'none'
       })
-      .map(
-        (el) =>
-          `${el.tagName}.${String(el.getAttribute('class')).slice(0, 60)}`,
-      )
+      .map((el) => `${el.tagName}.${String(el.getAttribute('class'))}`)
   })
 }
 
