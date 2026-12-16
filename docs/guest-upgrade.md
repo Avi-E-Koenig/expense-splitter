@@ -1,6 +1,6 @@
 # Guest → account, and Google sign-in (#18): plan
 
-Status: **plan, for review**. No code yet. Decisions for Avi are marked **D1–D6**.
+Status: **plan, decided** (Avi, 2026-12-16). PR A (email) is in progress. The decisions are under [Decisions](#decisions).
 
 ## What #18 asks
 
@@ -46,17 +46,24 @@ The flow:
 2. **The emailed link** is `type=email_change`. It goes through the existing `/auth/confirm` POST page, which already lists `email_change` in `LINK_TYPES`.
    - The page says it will save the demo to that email.
    - After `verifyOtp`, the session is refreshed, so the JWT's `is_anonymous` is false. The action then asserts the uid is unchanged, and a mismatch signs nothing in.
-3. **It then lands on `/update-password?welcome=1`.** That page refuses guests today, but the user is no longer one, and the fresh session needs no reauthentication code.
-   - The page asks for a password ("Set a password to finish").
-   - Until one is set, the account works through email links (password reset), so leaving here loses nothing.
+3. **It then lands on `/update-password?welcome=1`, and a password is required (D6).** That page refuses guests today, but the user is no longer one.
+   - The page asks for a password ("Set a password to finish"), and offers only that or "Sign out".
+   - There is no magic-link sign-in, so without a password the only way back in would be "Forgot password". Until one is set, the account can't be used:
+     - The convert action sends `updateUser({ email, data: { password_pending: true } })`, one write. Saving the password sends `password_pending: null` in the same `updateUser` call.
+     - The proxy (`lib/supabase/proxy.ts`) sends a signed-in, non-anonymous session whose `user_metadata.password_pending` is true from any page except `/update-password`, `/auth/*` and `/privacy` to `/update-password?welcome=1`. This is UX, not a security boundary: `user_metadata` is user-writable, and clearing it only skips one's own password.
+   - **An abandoned flow** (the email is confirmed, but no password is set):
+     - The same browser, on the next visit: the session is still valid, so every page lands on `/update-password?welcome=1` until a password is set.
+     - The session is gone (another device, cleared cookies): password sign-in can't work. The sign-in error points to "Forgot password"; its link signs them in and lands on `/update-password`, and saving clears the flag.
+     - A guest who asked for the email but never opened it is still a guest: the gate needs `is_anonymous` false, so the flag does nothing.
+   - Whether the converted session needs a reauthentication code for the password (`secure_password_change`, for a guest session older than 24 hours) is settled by PR A's first e2e. The existing code step handles it either way.
 4. **Collisions:**
    - An email that already has an account gets `email_exists` from Auth. The answer is "That email already has an account. Sign in to it instead. Your demo stays in this browser as long as you don't sign in here."
-   - It's refused, not merged (**D1**). Signing in to the other account replaces the guest session, and the existing `/auth/confirm` warning already says so.
+   - It's refused, never merged (**D1**). Signing in to the other account replaces the guest session, and the existing `/auth/confirm` warning already says so.
 5. **CAPTCHA:** Supabase's CAPTCHA guards sign-up, sign-in and anonymous sign-in. `PUT /user` (`updateUser`) isn't on that list; to verify in PR A against GoTrue.
    - Every guest already solved a Turnstile to exist.
    - Auth limits email changes per user (one per 60 s) and per project (`email_sent`, 30/h).
    - So one solved CAPTCHA buys at most one email a minute, from a project budget of 30 an hour. That budget is the real exposure: a few guests could use it up and block real sign-ups' emails.
-   - **D2:** accept that, or add our own server-side Turnstile check on the convert action. The second needs `TURNSTILE_SECRET_KEY` in Vercel production, a new Sensitive variable that today lives only in Supabase.
+   - **D2, decided:** accept that and watch; no server-side CAPTCHA for now. **Risk:** guests converting can spend the project's 30-an-hour email budget, delaying real sign-up and reset emails. If it shows up in Auth's logs (`over_email_send_rate_limit` on sign-up or reset), add a server-side Turnstile check on the convert action (needs `TURNSTILE_SECRET_KEY` in Vercel production).
 6. **Guest state in the header** (`components/auth/auth-nav.tsx`): a guest sees "Guest · Save your demo", linking to `/sign-up`, and "Sign out".
    - This fixes the comment that a signed-in guest sees "Sign in". It's already the case today, through `getClaims()`.
 7. **Privacy page:**
@@ -74,18 +81,18 @@ The flow:
   - Any mismatch signs out the new session and says so.
 - **Collisions:**
   - `identity_already_exists`: "That Google account is already used by another account. Sign in with Google instead." The guest stays as they were, with no merge.
-  - **D3:** a Google account whose email matches an existing email/password account. Supabase links them automatically on a _sign-in_ only if that email is verified. On a guest's _link_, it would make two accounts share an email. Proposal: refuse that link as well.
+  - **D3, decided:** a Google account whose email matches an existing email/password account. Supabase links them automatically on a _sign-in_ only if that email is verified. On a guest's _link_, it would make two accounts share an email: refused, and the guest is unchanged.
+- **The callback also clears `password_pending`** (D6): a guest who asked for an email, then linked Google instead, must not be sent to set a password.
 - **Cancel or failure** (the user backs out at Google, or `error=access_denied`): the guest returns to where they were, with the session untouched. The callback's error path shows "Nothing changed".
 - **Testing:** the local stack can't reach Google, and #18 asks for "a stub provider in automation".
-  - **D4:** unit-test the actions and the callback with a mocked Auth client, covering the uid assertion, collisions and cancel. The e2e checks only that the flag-off state shows no button. Plus Avi's one manual real-Google check after #106.
-  - The alternative is a local OIDC stub (for example, a Keycloak container behind `auth.external.keycloak`). That's a new CI service and a lot more weight; I don't recommend it.
+  - **D4, decided:** unit-test the actions and the callback with a mocked Auth client, covering the uid assertion, collisions and cancel. The e2e checks only that the flag-off state shows no button. Plus Avi's one manual real-Google check after #106.
 
 ## Gentle prompts (PR C, after #77/#78/#85)
 
 - **Sidebar note:** in `group-nav.tsx`, for guests only, "Demo data stays in this browser. Save it as an account".
 - **The nudge:** after the guest's third successful save or settlement in this browser, a dismissible banner says what an account unlocks. It counts in localStorage, merged with defaults on read; dismissal is stored there too.
   - It counts client-side because the guest's seeded data is also written under their own uid, so the server can't tell "their changes" apart cheaply.
-- **D5:** the nudge's wording, and whether "three changes" counts edits and deletes (#11) or only new entries.
+- **D5, deferred to PR C:** the nudge's wording, and whether "three changes" counts edits and deletes (#11) or only new entries.
 
 This PR touches `group-nav.tsx` and the save and settle success paths, which #77, #78 and #85 all change. So it goes last.
 
@@ -93,6 +100,7 @@ This PR touches `group-nav.tsx` and the save and settle success paths, which #77
 
 - **The email path:** guest → `/sign-up` → Mailpit `email_change` link → `/auth/confirm` POST → set a password → sign out → sign in with the password.
   - Asserts the uid is the same throughout (`identityOf`), the guest's groups are still listed, and `is_anonymous` is false.
+- **Abandoned (D6):** after the link, leaving the password page and opening `/` or a group lands back on `/update-password?welcome=1`; after a reset link and a saved password, the app opens normally.
 - **Collision:** an email that already has an account is refused, and the guest is unchanged (same uid, still anonymous, groups intact).
 - **Cancel:** a guest who asks for the email but never clicks the link is still a working guest. A second request before 60 s shows Auth's wait message.
 - **A converted user** can't run `seed_guest` (the existing DB test should already cover this; I'll check), and `/guest` refuses them (already covered: I'll extend it to a converted user).
@@ -100,19 +108,22 @@ This PR touches `group-nav.tsx` and the save and settle success paths, which #77
 
 ## Files and collisions with open PRs
 
-| PR  | files                                                                                                                                                                                                                        | open PRs touching them                            |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| A   | `app/(account)/sign-up/*`, `app/(account)/actions.ts`, `app/(account)/update-password/*`, `app/auth/confirm/*`, `components/auth/auth-nav.tsx`, `app/privacy/page.tsx`, `docs/auth.md`, new `e2e/auth-guest-upgrade.spec.ts` | none                                              |
-| B   | `app/(account)/sign-in/*`, `sign-up/*`, `app/auth/callback/route.ts`, a new `components/auth/google-button.tsx`, `.env.example`, `docs/env-inventory.md`                                                                     | none (`.env.example` is shared: it needs your OK) |
-| C   | `app/groups/_components/group-nav.tsx`, the save and settle success paths                                                                                                                                                    | **#77, #78, #85**: wait for them                  |
+| PR  | files                                                                                                                                                                                                                                                                                                                                    | open PRs touching them                            |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| A   | `app/(account)/sign-up/*`, `app/(account)/actions.ts`, `app/(account)/update-password/*`, `app/auth/confirm/*`, `components/auth/auth-nav.tsx`, `app/privacy/page.tsx`, `docs/auth.md`, new `e2e/auth-guest-upgrade.spec.ts`, `lib/supabase/proxy.ts` (the D6 gate), `supabase/templates/email_change.html` (a guest has no old address) | none; the proxy is shared: it needs your OK       |
+| B   | `app/(account)/sign-in/*`, `sign-up/*`, `app/auth/callback/route.ts`, a new `components/auth/google-button.tsx`, `.env.example`, `docs/env-inventory.md`                                                                                                                                                                                 | none (`.env.example` is shared: it needs your OK) |
+| C   | `app/groups/_components/group-nav.tsx`, the save and settle success paths                                                                                                                                                                                                                                                                | **#77, #78, #85**: wait for them                  |
 
 `lib/auth/redirect.ts` (#85) isn't needed. `app/layout.tsx` isn't needed either: the header's guest state lives in `auth-nav.tsx`.
 
-## Decisions for Avi
+## Decisions
 
-- **D1:** collisions are refused, never merged. Recommended: merging groups across two users would need a new RPC and is outside #18.
-- **D2:** a server-side Turnstile check on conversion. Recommended: accept Auth's per-user email rate limit for now and revisit if abuse shows. The alternative needs `TURNSTILE_SECRET_KEY` in Vercel.
-- **D3:** a guest linking a Google account whose email already has an email/password account. Recommended: refuse, and point them to signing in.
-- **D4:** test Google by unit tests with a mocked client, plus one manual real-Google check after #106 (recommended), or a local OIDC stub in CI.
-- **D5:** the nudge's wording, and what counts as a change.
-- **D6:** after conversion, offer to set a password (recommended: email links alone keep the account usable) or require it before leaving the page.
+Avi, 2026-12-16.
+
+- **D1:** collisions are refused, never merged. The guest is unchanged.
+- **D2:** no server-side Turnstile on conversion for now. Accept Auth's per-user email limit and watch for the email-budget risk (above).
+- **D3:** a guest linking a Google account whose email already has an email/password account is refused, with a pointer to signing in.
+- **D4:** Google is tested by unit tests with a mocked Auth client, plus one manual real-Google check after #106.
+- **D5:** deferred to PR C.
+- **D6:** a password is required after conversion. The account can't be used until it's set (above, step 3).
+- `NEXT_PUBLIC_GOOGLE_SIGN_IN` goes in `.env.example`, default off.
