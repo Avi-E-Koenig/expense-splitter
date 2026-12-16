@@ -229,9 +229,13 @@ it('makes revoking the replaced demo session best effort', () => {
   expect(text).not.toMatch(/makes the cookie useless/i)
 })
 
-it('says guest conversion and Google linking are not in the app UI yet', () => {
+it('says how a guest keeps the demo (#18), and that Google linking is not in the app yet', () => {
   render(<Privacy />)
-  expect(section(/guest mode/i)).toHaveTextContent(/through the app yet/i)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/Save your demo/)
+  expect(guest).toHaveTextContent(/under the same account/i)
+  expect(guest).toHaveTextContent(/never merged/i)
+  expect(guest).not.toHaveTextContent(/through the app yet/i)
   expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
 })
 

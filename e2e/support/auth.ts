@@ -107,6 +107,36 @@ export async function emailLink(to: string, part: string) {
   return url
 }
 
+/** How many emails Mailpit holds for `to`. */
+export async function emailCount(to: string) {
+  const res = await localFetch(
+    `${mailpitOrigin()}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
+  )
+  return ((await res.json()).messages ?? []).length as number
+}
+
+/** The plain text of the newest email to `to`. */
+export async function emailText(to: string) {
+  const mailpit = mailpitOrigin()
+  let id: string | undefined
+  await expect
+    .poll(
+      async () => {
+        const res = await localFetch(
+          `${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
+        )
+        id = (await res.json()).messages?.[0]?.ID
+        return id
+      },
+      { timeout: 10_000 },
+    )
+    .toBeTruthy()
+  const message = await (
+    await localFetch(`${mailpit}/api/v1/message/${id}`)
+  ).json()
+  return (message.Text as string).replace(/\s+/g, ' ')
+}
+
 /** The token hash in the newest email to `to`, whatever the link's form. */
 export async function emailTokenHash(to: string) {
   const url = await emailLink(to, 'token')

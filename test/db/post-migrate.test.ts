@@ -421,6 +421,28 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ begin return btrim(name); end $$`,
       /btrim is back in public.clean_name/,
     ],
+    // #27: preferences.
+    [
+      'a profiles policy readable by anyone',
+      `alter policy profiles_select on public.profiles using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'authenticated writing profiles directly',
+      'grant update on public.profiles to authenticated',
+      /authenticated has UPDATE on profiles/,
+    ],
+    [
+      'set_preferences for anon',
+      'grant execute on function public.set_preferences(text, text, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'profiles outliving its user',
+      `alter table public.profiles drop constraint profiles_user_id_fkey,
+         add foreign key (user_id) references auth.users (id)`,
+      /does not cascade from auth.users/,
+    ],
     // #10: split types.
     [
       'the old save_expense left behind',
