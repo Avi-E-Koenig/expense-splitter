@@ -79,7 +79,8 @@ interface LedgerEditApi {
   closeEdit: (focusId?: string) => void
   askDelete: (target: DeleteTarget) => void
   /** Optimistic edit: shown until it fails or the snapshot catches up. */
-  applyEdit: (key: string, expenseId: string, next: ExpenseItem) => void
+  /** `next` null: in flight, shown as the snapshot has it (overlay.ts). */
+  applyEdit: (key: string, expenseId: string, next: ExpenseItem | null) => void
   settle: (key: string, revision: string | null) => void
   refresh: () => void
   announce: (text: string) => void
@@ -197,6 +198,16 @@ export function LedgerEditProvider({
     )
   }, [])
 
+  // In flight only: once saved (a revision), the action's refresh brings
+  // the new version, and focus can return to this row's Edit.
+  const busy = (expenseId: string) =>
+    live.some(
+      (m) =>
+        m.kind !== 'delete-settlement' &&
+        m.expenseId === expenseId &&
+        m.revision === undefined,
+    )
+
   const find = useCallback(
     (id: string) =>
       activity.find(
@@ -220,6 +231,13 @@ export function LedgerEditProvider({
   async function confirmDelete() {
     if (!target) return
     const t = target
+    // One write per expense at a time: never delete the expense open in
+    // the editor, or one whose edit is still in flight.
+    if (t.kind === 'expense' && (editingId === t.item.id || busy(t.item.id))) {
+      setTarget(null)
+      focusNext.current = t.invoker
+      return
+    }
     // An earlier unconfirmed delete of the same item is retried as it was
     // (same id, same payload): the RPC replays it if it committed.
     const store =
@@ -298,22 +316,20 @@ export function LedgerEditProvider({
     announce(text)
   }
 
+  // One Map per change, so consumers (the settle form) can memo on it.
+  const overlaid = useMemo(
+    () => balances && overlayBalances(balances, activity, live),
+    [balances, activity, live],
+  )
+
   const api: LedgerEditApi = {
     ctx,
     snapshot: activity,
     find,
     view: (filters) => overlaidView(activity, live, filters),
-    balances: balances && overlayBalances(balances, activity, live),
+    balances: overlaid,
     ready: enabled,
-    // In flight only: once saved (a revision), the action's refresh brings
-    // the new version, and focus can return to this row's Edit.
-    busy: (expenseId) =>
-      live.some(
-        (m) =>
-          m.kind !== 'delete-settlement' &&
-          m.expenseId === expenseId &&
-          m.revision === undefined,
-      ),
+    busy,
     editingId: enabled ? editingId : null,
     claimEditor: () => {
       const token = Symbol('editor')
@@ -485,6 +501,7 @@ function DeleteDialog({
 }
 
 export const BUSY = 'Saving changes to this expense…'
+export const EDITING = 'Close the editor to delete this expense.'
 
 /** Edit / Delete for one expense, in its expanded row. */
 export function ExpenseActions({ item }: { item: ExpenseItem }) {
@@ -493,6 +510,10 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const busy = api.busy(item.id)
   const block = busy ? BUSY : editBlock(item, api.ctx)
   const blockId = `edit-block-${item.id}`
+  // The expense open in the editor can't be deleted from its row: one
+  // write per expense at a time.
+  const deleteBlock = busy ? BUSY : api.editingId === item.id ? EDITING : null
+  const deleteBlockId = `delete-block-${item.id}`
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
       {/* Not editable (yet): the button stays, disabled, and says why. */}
@@ -511,8 +532,14 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
         type="button"
         id={`delete-expense-${item.id}`}
         aria-label={`Delete ${item.description}`}
-        aria-describedby={busy ? blockId : undefined}
-        disabled={busy}
+        aria-describedby={
+          deleteBlock === null
+            ? undefined
+            : deleteBlock === block
+              ? blockId
+              : deleteBlockId
+        }
+        disabled={deleteBlock !== null}
         onClick={(ev) =>
           api.askDelete({ kind: 'expense', item, invoker: ev.currentTarget.id })
         }
@@ -523,6 +550,11 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
       {block && (
         <p id={blockId} className="w-full text-xs text-text-secondary">
           {block}
+        </p>
+      )}
+      {deleteBlock && deleteBlock !== block && (
+        <p id={deleteBlockId} className="w-full text-xs text-text-secondary">
+          {deleteBlock}
         </p>
       )}
     </div>

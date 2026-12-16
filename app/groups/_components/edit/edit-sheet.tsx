@@ -11,7 +11,10 @@ import {
 } from '@/lib/expenses/draft'
 import { draftFromRequest } from '@/lib/expenses/draft'
 import { draftPreview } from '@/lib/expenses/preview'
-import type { SplitType } from '@/lib/expenses/split-contract'
+import {
+  splitInputFromSnapshot,
+  type SplitType,
+} from '@/lib/expenses/split-contract'
 import { splitDefaults } from '@/lib/expenses/split-draft'
 import { editStore, updateSettles } from '@/lib/ledger/edit-requests'
 import {
@@ -163,6 +166,17 @@ function EditForm({ item }: { item: ExpenseItem }) {
     useState<EntryApi['focusRequest']>(null)
   const [conflict, setConflict] = useState<ConflictState>(null)
   const inFlight = useRef(false)
+  // A whole-form refusal (no field to focus) moves focus to its message,
+  // once it has rendered: bumped with each such answer.
+  const [messageFocus, setMessageFocus] = useState(0)
+  useEffect(() => {
+    if (messageFocus === 0) return
+    ref.current?.querySelector<HTMLElement>('[data-form-message]')?.focus()
+  }, [messageFocus])
+  const say = (text: string) => {
+    setFormMessage(text)
+    setMessageFocus((n) => n + 1)
+  }
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
@@ -211,33 +225,63 @@ function EditForm({ item }: { item: ExpenseItem }) {
   const build = (requestId: string, version: number): UpdateExpenseArgs =>
     updateArgs(toRequest(draft, ctx, requestId), item.id, version)
 
+  /**
+   * The row as this request leaves it, or null when the draft's split
+   * can't be allocated for every participant here (a restored retry whose
+   * member has since left): the request still goes out unchanged, but
+   * nothing optimistic is shown rather than a payer with no debts.
+   */
+  function optimisticRow(args: UpdateExpenseArgs) {
+    const shares = draftPreview(draft, ctx)
+    const ids = new Set(args.p_participant_ids)
+    if (
+      !shares ||
+      shares.length !== ids.size ||
+      !shares.every((s) => ids.has(s.memberId))
+    ) {
+      return null
+    }
+    const category = ctx.categories.find((c) => c.id === draft.categoryId)
+    const inputs: Record<string, string> = {}
+    if (draft.splitType !== 'equal') {
+      for (const id of ids) {
+        const typed = (draft.splitInputs[id] ?? '').trim()
+        inputs[id] =
+          splitInputFromSnapshot(draft.splitType, typed, ctx.currency) ?? typed
+      }
+    }
+    return editedExpense(base, {
+      currency: ctx.currency,
+      amount: BigInt(args.p_amount_minor),
+      description: args.p_description,
+      payerId: args.p_payer_member_id,
+      occurredOn: args.p_occurred_on,
+      category: {
+        name: category?.name ?? base.category.name,
+        icon: iconFor(category?.name, base, api.snapshot),
+      },
+      notes: args.p_notes,
+      splitType: draft.splitType,
+      inputs,
+      shares,
+    })
+  }
+
   async function send(args: UpdateExpenseArgs, retry: boolean) {
     if (inFlight.current) return
+    // Another write to this expense (a delete from its row) is in flight:
+    // this one waits for it, never races it.
+    if (api.busy(item.id)) {
+      say(BUSY)
+      return
+    }
     inFlight.current = true
     setSaving(true)
     setFormMessage(null)
     setConflict(null)
     setSent({ args, draft })
     store.write({ userId: ctx.userId, args, sentAt: new Date().toISOString() })
-    const shares = draftPreview(draft, ctx) ?? []
-    const category = ctx.categories.find((c) => c.id === draft.categoryId)
-    api.applyEdit(
-      args.p_request_id,
-      item.id,
-      editedExpense(base, {
-        currency: ctx.currency,
-        amount: BigInt(args.p_amount_minor),
-        description: args.p_description,
-        payerId: args.p_payer_member_id,
-        occurredOn: args.p_occurred_on,
-        category: {
-          name: category?.name ?? base.category.name,
-          icon: iconFor(category?.name, base, api.snapshot),
-        },
-        notes: args.p_notes,
-        shares,
-      }),
-    )
+    api.applyEdit(args.p_request_id, item.id, optimisticRow(args))
     api.announce('Saving changes…')
     let outcome: Awaited<ReturnType<typeof updateExpenseAction>>
     try {
@@ -292,7 +336,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       return
     }
     if (!settled) {
-      setFormMessage(
+      say(
         "We couldn't confirm the save. Try again: it sends the same change, so it won't apply twice.",
       )
       api.announce('The save could not be confirmed.')
@@ -303,7 +347,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       setErrors({ [outcome.field]: outcome.message })
       focusField(outcome.field)
     } else {
-      setFormMessage(outcome.message)
+      say(outcome.message)
     }
     api.announce(`Not saved. ${outcome.message}`)
   }
@@ -361,12 +405,19 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setFocusRequest((r) => ({ field: 'amount', seq: (r?.seq ?? 0) + 1 }))
   }
 
+  // While a save is in flight the editor stays: its answer (a refusal to
+  // fix, a conflict to resolve) lands here, not on a closed sheet.
+  const dismiss = () => {
+    if (inFlight.current) return
+    api.closeEdit()
+  }
+
   const entry: EntryApi = {
     mode: 'edit',
     ctx,
     isOpen: true,
     open: () => {},
-    close: () => api.closeEdit(),
+    close: dismiss,
     draft,
     // As the add form's (entry-provider.tsx): a split message was about
     // the amount and participants it was checked against.
@@ -435,7 +486,8 @@ function EditForm({ item }: { item: ExpenseItem }) {
       onKeyDown={(ev) => {
         if (ev.key === 'Escape') {
           ev.stopPropagation()
-          api.closeEdit()
+          ev.preventDefault()
+          dismiss()
         }
       }}
       className="fixed inset-x-0 bottom-0 z-20 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface p-4 shadow-lg lg:sticky lg:inset-x-auto lg:top-4 lg:bottom-auto lg:z-auto lg:max-h-[calc(100dvh-2rem)] lg:rounded-2xl lg:border lg:shadow-none"
@@ -446,8 +498,9 @@ function EditForm({ item }: { item: ExpenseItem }) {
         </h2>
         <button
           type="button"
-          onClick={() => api.closeEdit()}
-          className="min-h-11 min-w-11 rounded-md px-3 font-semibold"
+          onClick={dismiss}
+          disabled={saving}
+          className="min-h-11 min-w-11 rounded-md px-3 font-semibold disabled:cursor-not-allowed disabled:text-text-secondary"
           aria-label="Close the edit expense form"
         >
           Close

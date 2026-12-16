@@ -340,7 +340,12 @@ function FormStatus({ onKeepEditing }: { onKeepEditing: () => void }) {
   if (!e.formMessage && !e.stale && !(e.unconfirmed && !e.saving)) return null
   return (
     <div className="flex flex-col gap-2 text-sm">
-      {e.formMessage && <p className="text-error">{e.formMessage}</p>}
+      {e.formMessage && (
+        // Focusable: a refusal with no field to point at moves focus here.
+        <p data-form-message tabIndex={-1} className="text-error">
+          {e.formMessage}
+        </p>
+      )}
       {e.stale && (
         <button
           type="button"
