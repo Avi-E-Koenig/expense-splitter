@@ -1,12 +1,13 @@
 'use client'
 
 import type { ComponentProps } from 'react'
-import type { DashboardFilters } from '@/lib/dashboard/filters'
-import type { Balance, Group, Member } from '@/lib/dashboard/rows'
+import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
+import type { ActivityItem, Balance, Group, Member } from '@/lib/dashboard/rows'
 import { ActivityList } from '../activity-list'
 import { BalanceCard } from '../balance-card'
 import { LedgerProblem } from '../ledger-problem'
 import { MemberBalances } from '../member-balances'
+import { SettleSuggestions } from '../settle/suggestions'
 import { useOverlaid, useOverlaidBalances } from './ledger-edit'
 
 /**
@@ -26,16 +27,24 @@ export function LiveActivityList({
   return <ActivityList {...props} activity={shown} />
 }
 
+/**
+ * Your balance, the members' and (with `suggestions`: the whole snapshot's
+ * activity, when payments can be recorded) the settle-up suggestions, all
+ * from the same overlaid balances.
+ */
 export function LiveBalances({
   group,
   members,
   balances,
+  suggestions,
 }: {
   group: Group
   members: Member[]
   balances: Map<string, Balance> | null
+  suggestions: readonly ActivityItem[] | null
 }) {
   const shown = useOverlaidBalances(balances)
+  const activity = useOverlaid(suggestions ?? [], DEFAULT_FILTERS)
   const you = members.find((m) => m.isYou)
   const yours = you && shown?.get(you.id)
   if (!shown || !yours) return <LedgerProblem />
@@ -43,6 +52,14 @@ export function LiveBalances({
     <>
       <BalanceCard group={group} balance={yours} />
       <MemberBalances group={group} members={members} balances={shown} />
+      {suggestions && (
+        <SettleSuggestions
+          group={group}
+          members={members}
+          balances={shown}
+          activity={activity}
+        />
+      )}
     </>
   )
 }

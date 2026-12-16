@@ -16,7 +16,7 @@ async function openForm(page: Page, baseURL: string | undefined) {
   const { owner } = dashboardGuests()
   await signInAs(page.context(), baseURL, owner)
   await page.goto(`/groups/${owner.groups.grp_japan_2024}?add=expense`)
-  await expect(page.getByLabel('Amount')).toBeFocused()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
 }
 
 async function expectNoAxeViolations(page: Page, state: string) {
@@ -41,7 +41,7 @@ for (const scheme of SCHEMES) {
 
       // An empty save: errors on the fields, focus on the first.
       await page.getByRole('button', { name: 'Save expense' }).click()
-      await expect(page.getByLabel('Amount')).toBeFocused()
+      await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
       await expect(page.getByText('Enter an amount.')).toBeVisible()
       await expectNoAxeViolations(page, 'errors')
     })
@@ -91,7 +91,7 @@ test('add expense at 375px: Tab never reaches the covered Add button', async ({
   await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
   const mobile = page.locator('#add-expense-button-mobile')
   await mobile.click()
-  await expect(page.getByLabel('Amount')).toBeFocused()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
 
   const visited: string[] = []
   for (let i = 0; i < 80; i++) {
@@ -127,9 +127,9 @@ test('add expense: closing after crossing lg focuses the header button', async (
   await signInAs(page.context(), baseURL, owner)
   await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
   await page.locator('#add-expense-button-mobile').click()
-  await expect(page.getByLabel('Amount')).toBeFocused()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
 
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.getByLabel('Amount').press('Escape')
+  await page.getByLabel('Amount', { exact: true }).press('Escape')
   await expect(page.locator('#add-expense-button')).toBeFocused()
 })

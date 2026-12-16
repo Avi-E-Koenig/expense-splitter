@@ -48,6 +48,29 @@ describe('parseFilters', () => {
     })
   })
 
+  describe('category matching', () => {
+    const pick = (categories: string[], category: string) =>
+      parseFilters({ category }, { categories, memberIds: [] }).filters.category
+
+    // U+A7DC (Unicode 16) lower-cases to ƛ in JS, but not in the database's
+    // older case tables: two DB-distinct names that fold alike here.
+    const pair = ['x\u019b', 'X\ua7dc']
+
+    it('takes the exact name first', () => {
+      expect(pick(pair, 'X\ua7dc')).toBe('X\ua7dc')
+      expect(pick(pair, 'x\u019b')).toBe('x\u019b')
+    })
+
+    it('matches a different case or normalization when only one name fits', () => {
+      expect(pick(['Caf\u00e9', 'Gear'], 'CAFE\u0301')).toBe('Caf\u00e9')
+      expect(pick(['Food & Drink'], 'food & drink')).toBe('Food & Drink')
+    })
+
+    it('picks nothing when the folded name is ambiguous', () => {
+      expect(pick(pair, 'X\u019b')).toBeNull()
+    })
+  })
+
   it('defaults to no filters', () => {
     expect(parseFilters({}, known)).toEqual({
       filters: DEFAULT_FILTERS,

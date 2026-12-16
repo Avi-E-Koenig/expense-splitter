@@ -28,7 +28,7 @@ import { Avatar, Money } from './money'
 // A Map, not an object: a name like "constructor" must not find an
 // inherited property. Anything else (custom categories, #13) gets
 // Ellipsis until they get a picker.
-const CATEGORY_ICONS = new Map<string, LucideIcon>([
+export const CATEGORY_ICONS = new Map<string, LucideIcon>([
   ['utensils', Utensils],
   ['car', Car],
   ['bed', Bed],
@@ -260,12 +260,15 @@ export function ActivityList({
   members,
   activity,
   emptyMessage = 'No expenses or settlements yet.',
+  exportHref,
 }: {
   group: Group
   members: Member[]
   activity: ActivityItem[]
   /** What an empty list says; the filters pass their own. */
   emptyMessage?: string
+  /** The CSV export of the expenses listed (#23), with the active filters. */
+  exportHref?: string
 }) {
   const byId: Members = new Map(members.map((m) => [m.id, m]))
   const expenses = activity.filter((i) => i.kind === 'expense').length
@@ -276,9 +279,23 @@ export function ActivityList({
         <h2 id="activity" tabIndex={-1} className="text-xl font-semibold">
           Activity
         </h2>
-        <p className="font-mono text-xs text-text-secondary">
-          {plural(expenses, 'expense')} · {plural(settlements, 'settlement')}
-        </p>
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <p className="font-mono text-xs text-text-secondary">
+            {plural(expenses, 'expense')} · {plural(settlements, 'settlement')}
+          </p>
+          {/* A plain link (no prefetch): a route handler sends the file. */}
+          {exportHref && expenses > 0 && (
+            <a
+              href={exportHref}
+              download
+              // Starts with the visible text (label in name, WCAG 2.5.3).
+              aria-label={`Download CSV of the ${plural(expenses, 'expense')} listed`}
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-accent underline-offset-4 hover:underline"
+            >
+              Download CSV
+            </a>
+          )}
+        </div>
       </div>
       {activity.length === 0 ? (
         <p className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-text-secondary">

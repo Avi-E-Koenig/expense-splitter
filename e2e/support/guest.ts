@@ -25,6 +25,7 @@ export interface DashboardGuests {
   editors: Guest[]
   /** The same for the settle spec (#9): one per test. */
   settlers: Guest[]
+  splitters: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

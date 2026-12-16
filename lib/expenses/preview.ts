@@ -7,6 +7,7 @@
 import { allocate } from '@/lib/money/allocate'
 import { equalWeights } from '@/lib/money/weights'
 import { amountMinor } from './draft'
+import { splitState } from './split-draft'
 import type { Draft, EntryContext, SavedExpense } from './types'
 
 export interface PreviewShare {
@@ -36,6 +37,16 @@ export function equalPreview(
     draft.payerId,
   )
   return members.map((m) => ({ memberId: m.id, minor: shares.get(m.id)! }))
+}
+
+/** The preview for the draft's split method (#10: non-equal too). */
+export function draftPreview(
+  draft: Draft,
+  ctx: EntryContext,
+): PreviewShare[] | null {
+  return draft.splitType === 'equal'
+    ? equalPreview(draft, ctx)
+    : splitState(draft, ctx).preview
 }
 
 export interface ShareDifference {

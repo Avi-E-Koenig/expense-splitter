@@ -59,6 +59,8 @@ export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
     occurredOn: item.occurredOn,
     categoryId: category?.id ?? '',
     notes: item.notes ?? '',
+    splitType: 'equal',
+    splitInputs: {},
   }
 }
 

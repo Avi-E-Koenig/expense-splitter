@@ -3,6 +3,7 @@ import {
   DUMMY_CAPTCHA_TOKEN,
   appEmailLink,
   cookieJarClient,
+  emailText,
   expiredSessionCookies,
   guestSession,
   identityOf,
@@ -64,7 +65,7 @@ test('a failed link leaves a signed-in account as it was', async ({
   expect((await identityOf(await context.cookies()))?.id).toBe(id)
 })
 
-test('a guest: "Sign in" in the header, a notice on sign-in, kept on a failed link', async ({
+test('a guest: "Save your demo" in the header (#18), a notice on sign-in, kept on a failed link', async ({
   page,
   context,
   baseURL,
@@ -75,8 +76,12 @@ test('a guest: "Sign in" in the header, a notice on sign-in, kept on a failed li
   )
   await page.goto('/')
   await expect(
-    header(page).getByRole('link', { name: 'Sign in' }),
-  ).toBeVisible()
+    header(page).getByRole('link', { name: 'Save your demo' }),
+  ).toHaveAttribute('href', '/sign-up')
+  // No sign-out for a guest: it would lose the demo for good.
+  await expect(
+    header(page).getByRole('button', { name: 'Sign out' }),
+  ).toHaveCount(0)
 
   await page.goto('/auth/callback?code=not-a-real-code')
   await expect(page).toHaveURL(/\/sign-in\?error=link$/)
@@ -123,6 +128,11 @@ test('email change: both addresses confirm through /auth/confirm', async ({
   const { error } = await client.auth.updateUser({ email: newEmail })
   expect(error).toBeNull()
   await context.addCookies(cookies().map((c) => ({ ...c, url: baseURL! })))
+
+  // The template's account branch names both addresses.
+  expect(await emailText(newEmail)).toContain(
+    `Confirm the change of your Expense Splitter email from ${a.email} to ${newEmail}.`,
+  )
 
   // double_confirm_changes: a link to the old and to the new address.
   for (const to of [a.email, newEmail]) {

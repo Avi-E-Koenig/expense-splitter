@@ -112,11 +112,13 @@ $$;
 do $$
 declare
   tables constant text[] := array[
-    'actor_receipts', 'categories', 'expense_splits', 'expenses', 'groups',
-    'guest_seeds', 'ledger_receipts', 'members', 'settlements'
+    'account_deletions', 'actor_receipts', 'categories', 'expense_splits',
+    'expenses', 'groups', 'guest_seeds', 'ledger_receipts', 'members',
+    'profiles', 'settlements'
   ];
   readable constant text[] := array[
-    'categories', 'expense_splits', 'expenses', 'groups', 'settlements'
+    'categories', 'expense_splits', 'expenses', 'groups', 'profiles',
+    'settlements'
   ];
   policies constant text[] := array[
     'categories|categories_select|r|{authenticated}|t|((group_id IS NULL) OR public.is_group_member(group_id))',
@@ -124,6 +126,7 @@ declare
     'expenses|expenses_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'groups|groups_select|r|{authenticated}|t|public.is_group_member(id)',
     'members|members_select|r|{authenticated}|t|public.is_group_member(group_id)',
+    'profiles|profiles_select|r|{authenticated}|t|(user_id = ( SELECT auth.uid() AS uid))',
     'settlements|settlements_select|r|{authenticated}|t|public.is_group_member(group_id)'
   ];
   triggers constant text[] := array[
@@ -135,6 +138,7 @@ declare
     'CREATE TRIGGER expenses_category_in_group BEFORE INSERT OR UPDATE OF category_id, group_id ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.expenses_category_in_group()',
     'CREATE TRIGGER expenses_identity BEFORE UPDATE ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
     'CREATE TRIGGER members_identity BEFORE UPDATE ON public.members FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
+    'CREATE TRIGGER profiles_touch BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at()',
     'CREATE TRIGGER settlements_identity BEFORE UPDATE ON public.settlements FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')'
   ];
   me oid := (select r.oid from pg_catalog.pg_roles r where r.rolname = current_user);
@@ -209,8 +213,9 @@ begin
      or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT')
-     or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT') then
-    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts column grants are wrong';
+     or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT')
+     or has_any_column_privilege('authenticated', 'public.account_deletions', 'SELECT') then
+    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts/account_deletions column grants are wrong';
   end if;
 
   -- The view runs as the caller, so the tables' RLS applies.
@@ -264,7 +269,7 @@ begin
      and (p.prosecdef is distinct from (p.oid in (
             'public.is_group_member(uuid)'::regprocedure,
             'public.seed_guest()'::regprocedure,
-            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
             'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
             'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
             'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
@@ -272,13 +277,21 @@ begin
             'public.add_member(uuid, uuid, text, text)'::regprocedure,
             'public.restore_member(uuid, uuid, uuid)'::regprocedure,
             'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
-            'public.remove_member(uuid, uuid, uuid)'::regprocedure))
+            'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+            'public.create_category(uuid, uuid, text, text)'::regprocedure,
+            'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
+            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
+            'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
+            'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
+            'public.set_preferences(text, text, text)'::regprocedure,
+            'public.account_deletion_preview()'::regprocedure,
+            'public.delete_account_data(text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
-               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
                'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
                'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
                'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
@@ -287,6 +300,14 @@ begin
                'public.restore_member(uuid, uuid, uuid)'::regprocedure,
                'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+               'public.create_category(uuid, uuid, text, text)'::regprocedure,
+               'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
+               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
+               'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
+               'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
+               'public.set_preferences(text, text, text)'::regprocedure,
+               'public.account_deletion_preview()'::regprocedure,
+               'public.delete_account_data(text)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -329,6 +350,12 @@ begin
   if n <> 9 then
     raise exception 'ledger: % predefined categories, expected 9', n;
   end if;
+  -- delete_category moves expenses to it (select ... into strict).
+  select count(*) into n from public.categories
+   where group_id is null and name = 'Other';
+  if n <> 1 then
+    raise exception 'ledger: % predefined Other, expected exactly one predefined Other', n;
+  end if;
   select string_agg(b.group_id::text, ', ') into bad
     from (select group_id from public.group_balances
            group by group_id having sum(net_minor) <> 0) b;
@@ -336,7 +363,7 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 8 tables, 6 policies, 9 triggers, view, seed locked down, smoke OK';
+  raise notice 'ledger: 10 tables, 7 policies, 10 triggers, view, seed locked down, smoke OK';
 end
 $$;
 
@@ -350,7 +377,7 @@ $$;
 do $$
 declare
   save constant regprocedure :=
-    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)';
+    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])';
   snap constant regprocedure := 'public.get_group_snapshot(uuid)';
   list constant regprocedure := 'public.get_group_list()';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
@@ -439,6 +466,202 @@ begin
 end
 $$;
 
+-- #11: edits and deletes. One overload each, volatile definers; the
+-- not-found and version codes map to HTTP 404/409 (PostgREST: PTxxx →
+-- xxx); the snapshot carries expenses[].version and capabilities.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('update_expense', 'delete_expense', 'delete_settlement');
+  if n <> 3 then
+    raise exception 'ledger edits: % overloads, expected 3', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('update_expense', 'delete_expense',
+                                  'delete_settlement')
+                and (p.provolatile <> 'v' or not p.prosecdef
+                     or pg_catalog.pg_get_functiondef(p.oid)
+                        not like '%errcode = ''PT404''%')) then
+    raise exception 'ledger edits: volatility, security mode or the 404 code changed';
+  end if;
+  if pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+       not like '%''capabilities'', jsonb_build_object(%''ledger_edit'', true%'
+     or pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+       not like '%''version'', e.version%' then
+    raise exception 'ledger edits: the snapshot lost capabilities.ledger_edit or expenses[].version';
+  end if;
+  raise notice 'ledger edits: update/delete, snapshot version and capabilities OK';
+end
+$$;
+
+-- #10: split types. split_weights is an internal (no EXECUTE for API
+-- roles: the default check above); one overload each; the snapshot lists
+-- the accepted types and carries splits[].input_value.
+do $$
+declare
+  n integer;
+  snap text := pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure);
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'update_expense', 'split_weights');
+  if n <> 3 then
+    raise exception 'split types: % overloads of save_expense/update_expense/split_weights, expected 3', n;
+  end if;
+  if snap not like '%''split_types'', jsonb_build_array(''equal'', ''exact'', ''percentage'', ''shares'')%'
+     or snap not like '%''input_value'', s.input_value::text%' then
+    raise exception 'split types: the snapshot lost capabilities.split_types or splits[].input_value';
+  end if;
+  raise notice 'split types: one overload each, snapshot OK';
+end
+$$;
+
+-- #27: preferences. One set_preferences, a volatile definer; profiles
+-- goes with its user (cascade from auth.users). Table, RLS, policy, grants
+-- and trigger are in the ledger block above.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('set_preferences', 'touch_updated_at');
+  if n <> 2 then
+    raise exception 'preferences: % overloads, expected 2', n;
+  end if;
+  if not exists (select 1 from pg_catalog.pg_proc p
+                  where p.oid = 'public.set_preferences(text, text, text)'::regprocedure
+                    and p.provolatile = 'v' and p.prosecdef) then
+    raise exception 'preferences: set_preferences volatility or security mode changed';
+  end if;
+  if not exists (select 1 from pg_catalog.pg_constraint c
+                  where c.conrelid = 'public.profiles'::regclass and c.contype = 'f'
+                    and c.confrelid = 'auth.users'::regclass
+                    and c.confdeltype = 'c') then
+    raise exception 'preferences: profiles does not cascade from auth.users';
+  end if;
+  raise notice 'preferences: set_preferences, profiles cascade OK';
+end
+$$;
+
+-- #28: deleting an account. Definers with no target argument (the plan
+-- hash is not one); the deletion marker internal;
+-- the FK safety net so the Auth delete succeeds after them, except
+-- groups.owner_id (RESTRICT on purpose); account_deleted_at readable and in
+-- the snapshot.
+do $$
+declare
+  want constant text[] := array[
+    'public.account_deletions.account_deletions_user_id_fkey=c',
+    'public.actor_receipts.actor_receipts_actor_fkey=c',
+    'public.expenses.expenses_created_by_fkey=n',
+    'public.groups.groups_owner_id_fkey=a',
+    'public.guest_seeds.guest_seeds_user_id_fkey=c',
+    'public.ledger_receipts.ledger_receipts_created_by_fkey=c',
+    'public.members.members_user_id_fkey=n',
+    'public.profiles.profiles_user_id_fkey=c',
+    'public.settlements.settlements_created_by_fkey=n'
+  ];
+  found text[];
+begin
+  select array_agg(format('%s.%s=%s', c.conrelid::regclass::text
+                          , c.conname, c.confdeltype)
+                   order by c.conrelid::regclass::text, c.conname)
+    into found
+    from pg_catalog.pg_constraint c
+   where c.contype = 'f' and c.confrelid = 'auth.users'::regclass
+     and c.connamespace = 'public'::regnamespace;
+  if found is distinct from want then
+    raise exception 'delete account: auth.users foreign keys differ: %', found;
+  end if;
+  if (select count(*) from pg_catalog.pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and p.proname in ('account_deletion_preview', 'delete_account_data',
+                           'account_deletion_plan', 'account_deletion_caller',
+                           'account_deletion_fresh',
+                           'account_deletion_plan_hash',
+                           'account_deletion_plan_rows',
+                           'account_deletion_outcomes')) <> 8
+     or exists (select 1 from pg_catalog.pg_proc p
+                 where p.pronamespace = 'public'::regnamespace
+                   and p.proname in ('account_deletion_preview', 'delete_account_data')
+                   and (p.pronargs <> (p.proname = 'delete_account_data')::int
+                        or not p.prosecdef)) then
+    raise exception 'delete account: an overload, an argument or the security mode changed';
+  end if;
+  -- Only sign-in amr methods date a sign-in; the app's SIGN_IN_METHODS
+  -- (lib/account/deletion.ts) is the same list.
+  if pg_catalog.pg_get_functiondef('public.account_deletion_fresh()'::regprocedure)
+     not like '%e ->> ''method'' in (''password'', ''otp'', ''oauth'', ''recovery'')%' then
+    raise exception 'delete account: the sign-in methods changed';
+  end if;
+  if not has_column_privilege('authenticated', 'public.members',
+                              'account_deleted_at', 'SELECT')
+     or pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+        not like '%''account_deleted'', m.account_deleted_at is not null%'
+     or pg_catalog.pg_get_functiondef('public.get_group_list()'::regprocedure)
+        not like '%''account_deleted'', m.account_deleted_at is not null%' then
+    raise exception 'delete account: account_deleted_at not readable or not in the snapshot/list';
+  end if;
+  raise notice 'delete account: no-argument definers, FK safety net, snapshot OK';
+end
+$$;
+
+-- #72: category writes. One overload each, volatile definers; the icon
+-- list is the UI's nine.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('create_category', 'delete_category', 'category_icons');
+  if n <> 3 then
+    raise exception 'category writes: % overloads, expected 3', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('create_category', 'delete_category')
+                and (p.provolatile <> 'v' or not p.prosecdef)) then
+    raise exception 'category writes: volatility or security mode changed';
+  end if;
+  if (select array_agg(x order by x) from unnest(public.category_icons()) x)
+     is distinct from array['bed', 'car', 'ellipsis', 'house', 'shopping-bag',
+                            'shopping-cart', 'ticket', 'utensils', 'zap'] then
+    raise exception 'category writes: category_icons() differs from the UI''s nine';
+  end if;
+  raise notice 'category writes: create/delete, icon list OK';
+end
+$$;
+
+-- #71: the ledger writes, and clean_name (the group and member name
+-- normaliser they call), trim text with trim_ws (JS trim's whitespace),
+-- never btrim (plain spaces only), so a whitespace-only text can't pass.
+do $$
+declare
+  bad text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+    from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'record_settlement', 'create_group',
+                       'update_group', 'add_member', 'rename_member',
+                       'clean_name', 'create_category', 'update_expense')
+     and pg_catalog.pg_get_functiondef(p.oid) like '%btrim(%';
+  if bad is not null then
+    raise exception 'text trim: btrim is back in %', bad;
+  end if;
+  if public.trim_ws(E'\t\u00a0x\u3000\ufeff\n') is distinct from 'x' then
+    raise exception 'text trim: trim_ws no longer strips JS trim''s whitespace';
+  end if;
+  raise notice 'text trim: ledger writes use trim_ws OK';
+end
+$$;
+
 -- #7 behavioural smoke, as a real API caller would run it: role
 -- authenticated with a JWT for a user who exists nowhere. They must not be
 -- a member of an existing group, and every RLS'd table and the balance
@@ -521,7 +744,12 @@ begin
       'select public.add_member($1, gen_random_uuid(), ''x'', ''#000000'')',
       'select public.restore_member($1, gen_random_uuid(), gen_random_uuid())',
       'select public.rename_member($1, gen_random_uuid(), gen_random_uuid(), ''x'')',
-      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())'
+      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())',
+      'select public.create_category($1, gen_random_uuid(), ''x'', ''zap'')',
+      'select public.delete_category($1, gen_random_uuid(), gen_random_uuid(), ''0'')',
+      'select public.update_expense($1, gen_random_uuid(), 1, gen_random_uuid(), ''1'', ''USD'', gen_random_uuid(), array[gen_random_uuid()], current_date, gen_random_uuid(), ''x'')',
+      'select public.delete_expense($1, gen_random_uuid(), 1, gen_random_uuid())',
+      'select public.delete_settlement($1, gen_random_uuid(), gen_random_uuid())'
     ] loop
       begin
         execute call_sql using g;

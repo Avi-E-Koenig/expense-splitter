@@ -213,7 +213,12 @@ function Page({
         ledgerRevision={revision}
       >
         <EditSheet />
-        <LiveBalances group={group} members={members} balances={balances} />
+        <LiveBalances
+          group={group}
+          members={members}
+          balances={balances}
+          suggestions={null}
+        />
         <AddExpenseButton id="sticky-add" inertWhileOpen />
         <LiveActivityList
           group={group}

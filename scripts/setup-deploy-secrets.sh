@@ -9,7 +9,8 @@
 #               Vercel Preview: NEXT_PUBLIC_SUPABASE_URL + _PUBLISHABLE_KEY
 #               (from the STAGING_* entries of the env file)
 #   production  GitHub env "production": secrets SUPABASE_DB_PASSWORD,
-#               VERCEL_TOKEN
+#               VERCEL_TOKEN; var NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+#               (public; release.yml's auth settings check, #45)
 #               Vercel Production: NEXT_PUBLIC_SUPABASE_URL,
 #               NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
 #               NEXT_PUBLIC_TURNSTILE_SITE_KEY
@@ -94,7 +95,7 @@ case "$target" in
       "Vercel Preview: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
     ;;
   production)
-    plan=("GitHub env production: SUPABASE_DB_PASSWORD, VERCEL_TOKEN (secrets)"
+    plan=("GitHub env production: SUPABASE_DB_PASSWORD, VERCEL_TOKEN (secrets), NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (var)"
       "Vercel Production: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_PUBLIC_TURNSTILE_SITE_KEY")
     ;;
 esac
@@ -141,9 +142,10 @@ case "$target" in
   production)
     gh_secret SUPABASE_DB_PASSWORD SUPABASE_DB_PASSWORD production
     gh_secret VERCEL_TOKEN VERCEL_TOKEN production
+    gh_var NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY production
     vercel_env NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_URL production
     vercel_env NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY production
     vercel_env NEXT_PUBLIC_TURNSTILE_SITE_KEY NEXT_PUBLIC_TURNSTILE_SITE_KEY production
     ;;
 esac
-echo "Done. Verify names with: gh secret list --env $target; npx vercel env ls"
+echo "Done. Verify names with: gh secret list --env $target; gh variable list --env $target; npx vercel env ls"

@@ -12,6 +12,7 @@
  * separately: a category added between the two reads changes nothing a
  * balance depends on.
  */
+import { splitTypesOf, type SplitType } from '@/lib/expenses/split-contract'
 import { snapshotLedgerEdit } from '@/lib/ledger/edit-contract'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAll, type Page } from './paginate'
@@ -57,6 +58,8 @@ export interface Dashboard {
   balances: Map<string, Balance> | null
   /** The predefined categories, then the group's own, by name. */
   categories: Category[]
+  /** The split methods save_expense takes (capabilities, #10). */
+  splitTypes: SplitType[]
 }
 
 function bad(what: string): never {
@@ -174,6 +177,7 @@ export async function readDashboard(
       all,
     ),
     categories,
+    splitTypes: splitTypesOf(snapshot),
   }
 }
 

@@ -8,6 +8,8 @@
  * write may have committed, so the form keeps the request and retries it
  * unchanged, never under a new id.
  */
+import { splitRefusal } from './split-contract'
+import { percentText } from './split-draft'
 import type { DraftField, SaveOutcome } from './types'
 
 export interface RpcError {
@@ -69,6 +71,23 @@ const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
   },
 }
 
+/**
+ * The split refusals (#10). The client checks the same rules first, so
+ * these mean the form and the server disagree: say what the server said.
+ */
+function split(code: string, details: string | null | undefined): Rejection {
+  const bp = details && /^\d+$/.test(details) ? BigInt(details) : null
+  const message =
+    code === 'PERCENT_NOT_100' && bp !== null
+      ? `Percentages must add up to 100%. Currently: ${percentText(bp)}%.`
+      : code === 'EXACT_SUM_MISMATCH'
+        ? 'The amounts must add up to the total.'
+        : code === 'ZERO_TOTAL_WEIGHT'
+          ? 'Give at least one person a share.'
+          : 'Check how the expense is split.'
+  return { status: 'rejected', code, field: 'split', message }
+}
+
 /** PARTICIPANTS_INVALID covers several cases: tell them apart. */
 function participants(details: string | null | undefined): Rejection {
   if (details === 'not an active member') {
@@ -103,6 +122,7 @@ export function outcomeOfError(
   if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
   const code = error.message ?? ''
   if (code === 'PARTICIPANTS_INVALID') return participants(error.details)
+  if (splitRefusal(error)) return split(code, error.details)
   const known = MESSAGES[code]
   if (known) return { status: 'rejected', code, ...known }
   // A refusal we don't recognise (e.g. PostgREST's own 4xx): nothing was

@@ -6,6 +6,7 @@ import {
   settleCap,
   settleFingerprint,
   settleShortcuts,
+  suggestedAmount,
   toSettleRequest,
   validateSettleDraft,
 } from './draft'
@@ -51,6 +52,33 @@ describe('settleCap', () => {
     expect(settleCap(ctx, ME, JO)).toBe(0n)
     expect(settleCap(ctx, ME, ME)).toBe(0n)
     expect(settleCap(ctx, ME, 'nobody')).toBe(0n)
+  })
+})
+
+describe('suggestedAmount (the settleAmount URL param)', () => {
+  it('takes a plain positive integer within the live cap', () => {
+    expect(suggestedAmount(ctx, ME, ALEX, '2000')).toBe(2000n)
+    expect(suggestedAmount(ctx, ME, ALEX, '3000')).toBe(3000n)
+  })
+  it.each([
+    ['over the cap (stale)', '3001'],
+    ['zero', '0'],
+    ['negative', '-5'],
+    ['a decimal', '20.00'],
+    ['leading zero', '0200'],
+    ['spaces', ' 200'],
+    ['exponent', '1e3'],
+    ['too long', '1'.repeat(19)],
+    ['absent', null],
+  ])('drops it silently when %s', (_, raw) => {
+    expect(suggestedAmount(ctx, ME, ALEX, raw)).toBeNull()
+  })
+  it('drops it for a pair that cannot settle', () => {
+    expect(suggestedAmount(ctx, ALEX, ME, '100')).toBeNull()
+  })
+  it('prefills the draft with it, else the cap', () => {
+    expect(defaultSettleDraft(ctx, ME, ALEX, 2000n).amount).toBe('20.00')
+    expect(defaultSettleDraft(ctx, ME, ALEX, null).amount).toBe('30.00')
   })
 })
 

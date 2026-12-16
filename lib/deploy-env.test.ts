@@ -12,6 +12,8 @@ const {
   browserSupabaseConfig,
   canUsePrivileged,
   credentialNames,
+  supabaseAdminConfig,
+  hasAdminConfig,
   deployEnvProblems,
   health,
   publicCredentialNames,
@@ -76,6 +78,32 @@ describe('credentialNames', () => {
   ])('names %s', (name) => {
     expect(credentialNames({ [name]: 'x' })).toEqual([name])
   })
+
+  it.each(['FOO_API_KEY', 'STRIPE_API_KEY', 'GITHUB_TOKEN', 'SOME_TOKEN_V2'])(
+    'names an unlisted server-side API key or token: %s (#38)',
+    (name) => {
+      expect(credentialNames({ [name]: 'x' })).toEqual([name])
+    },
+  )
+
+  it('allows only the listed Vercel system tokens, not any VERCEL_ name (#38)', () => {
+    expect(credentialNames({ VERCEL_OIDC_TOKEN: 'x' })).toEqual([])
+    expect(credentialNames({ VERCEL_ARTIFACTS_TOKEN: 'x' })).toEqual([])
+    expect(credentialNames({ VERCEL_SOME_NEW_TOKEN: 'x' })).toEqual([
+      'VERCEL_SOME_NEW_TOKEN',
+    ])
+  })
+
+  // release.yml builds and starts the staging candidate as a preview on an
+  // Actions runner, so the runner's own variables meet this check there.
+  // CI's unit job runs on the same kind of runner with no env of its own:
+  // if GitHub injects a token-named variable, this names it here first.
+  it.runIf(process.env.GITHUB_ACTIONS === 'true')(
+    "an Actions runner's own environment holds no credential-looking name (#38)",
+    () => {
+      expect(credentialNames(process.env)).toEqual([])
+    },
+  )
 
   it('ignores public, empty and unrelated variables', () => {
     expect(
@@ -211,6 +239,66 @@ describe('canUsePrivileged', () => {
         NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
       }),
     ).toBe(false)
+  })
+})
+
+describe('hasAdminConfig', () => {
+  it('is supabaseAdminConfig as a boolean, for pages that only ask', () => {
+    const local = { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }
+    expect(
+      hasAdminConfig({ ...local, SUPABASE_SECRET_KEY: 'sb_secret_x' }),
+    ).toBe(true)
+    expect(hasAdminConfig(local)).toBe(false)
+    expect(
+      hasAdminConfig({
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        SUPABASE_SECRET_KEY: 'sb_secret_x',
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('supabaseAdminConfig', () => {
+  const SECRET = 'sb_secret_x'
+  const local = { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }
+  const production = {
+    VERCEL_ENV: 'production',
+    NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+  }
+
+  it('gives the URL and secret key where privileged code may run', () => {
+    expect(
+      supabaseAdminConfig({ ...production, SUPABASE_SECRET_KEY: SECRET }),
+    ).toEqual({ url: PROD_URL, key: SECRET })
+    expect(
+      supabaseAdminConfig({ ...local, SUPABASE_SECRET_KEY: SECRET }),
+    ).toEqual({ url: 'http://127.0.0.1:54321', key: SECRET })
+  })
+
+  it('throws without a secret key, or with something else in its place', () => {
+    expect(() => supabaseAdminConfig(production)).toThrow(
+      'SUPABASE_SECRET_KEY missing or not a secret key',
+    )
+    expect(() =>
+      supabaseAdminConfig({ ...production, SUPABASE_SECRET_KEY: KEY }),
+    ).toThrow('SUPABASE_SECRET_KEY missing or not a secret key')
+  })
+
+  it('throws wherever privileged code may not run, naming no value', () => {
+    for (const env of [
+      { VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      { NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      { VERCEL: '1', ...local },
+    ]) {
+      let message = ''
+      try {
+        supabaseAdminConfig({ ...env, SUPABASE_SECRET_KEY: SECRET })
+      } catch (e) {
+        message = (e as Error).message
+      }
+      expect(message).toBe('Privileged Supabase access is not allowed here')
+    }
   })
 })
 

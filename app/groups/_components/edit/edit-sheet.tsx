@@ -10,7 +10,9 @@ import {
   type FieldErrors,
 } from '@/lib/expenses/draft'
 import { draftFromRequest } from '@/lib/expenses/draft'
-import { equalPreview } from '@/lib/expenses/preview'
+import { draftPreview } from '@/lib/expenses/preview'
+import type { SplitType } from '@/lib/expenses/split-contract'
+import { splitDefaults } from '@/lib/expenses/split-draft'
 import { editStore, updateSettles } from '@/lib/ledger/edit-requests'
 import {
   DETAIL_FIELDS,
@@ -121,6 +123,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   const store = useMemo(() => editStore(item.id), [item.id])
   const token = useRef<symbol | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(true)
+  const [splitOpen, setSplitOpen] = useState(false)
   const [focusRequest, setFocusRequest] =
     useState<EntryApi['focusRequest']>(null)
   const [conflict, setConflict] = useState<ConflictState>(null)
@@ -167,6 +170,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
 
   const focusField = useCallback((field: DraftField) => {
     if (DETAIL_FIELDS.has(field)) setDetailsOpen(true)
+    if (field === 'split') setSplitOpen(true)
     setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
   }, [])
 
@@ -184,7 +188,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setConflict(null)
     setSent({ args, draft })
     store.write({ userId: ctx.userId, args, sentAt: new Date().toISOString() })
-    const shares = equalPreview(draft, ctx) ?? []
+    const shares = draftPreview(draft, ctx) ?? []
     const category = ctx.categories.find((c) => c.id === draft.categoryId)
     api.applyEdit(
       args.p_request_id,
@@ -333,13 +337,36 @@ function EditForm({ item }: { item: ExpenseItem }) {
     open: () => {},
     close: () => api.closeEdit(),
     draft,
+    // As the add form's (entry-provider.tsx): a split message was about
+    // the amount and participants it was checked against.
     setField: (field, value) => {
       if (inFlight.current) return
       setDraft((d) => ({ ...d, [field]: value }))
+      const key: DraftField =
+        field === 'splitType' || field === 'splitInputs'
+          ? 'split'
+          : (field as DraftField)
+      const stale: DraftField[] =
+        field === 'amount' || field === 'participantIds'
+          ? [key, 'split']
+          : [key]
       setErrors((e) =>
-        e[field as DraftField] ? { ...e, [field]: undefined } : e,
+        stale.some((k) => e[k])
+          ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
+          : e,
       )
     },
+    setSplitType: (type: SplitType) => {
+      if (inFlight.current) return
+      setDraft((d) => ({
+        ...d,
+        splitType: type,
+        splitInputs: splitDefaults(type, d, ctx),
+      }))
+      setErrors((e) => (e.split ? { ...e, split: undefined } : e))
+    },
+    splitOpen,
+    setSplitOpen,
     errors,
     formMessage,
     saving,
@@ -358,7 +385,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     detailsOpen,
     setDetailsOpen,
     focusRequest,
-    preview: equalPreview(draft, ctx),
+    preview: draftPreview(draft, ctx),
     pending: [],
     notice: null,
     dismissNotice: () => {},

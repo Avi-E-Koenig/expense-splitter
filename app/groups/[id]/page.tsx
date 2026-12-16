@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { DashboardSkeleton } from '../_components/dashboard-skeleton'
 import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
 import {
@@ -11,6 +12,7 @@ import {
   describeFilters,
   effectiveFilters,
   filterChips,
+  filtersToSearch,
   isFiltering,
   parseFilters,
   toChartFilters,
@@ -35,6 +37,8 @@ import { GroupHeader } from '../_components/group-header'
 import { EditSheet } from '../_components/edit/edit-sheet'
 import { LedgerEditProvider } from '../_components/edit/ledger-edit'
 import { LiveActivityList, LiveBalances } from '../_components/edit/live'
+import { GroupWelcome } from '../_components/group-welcome'
+import { RememberGroup } from '../_components/remember-group'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
 import {
@@ -67,10 +71,10 @@ export default function GroupPage({
   searchParams,
 }: PageProps<'/groups/[id]'>) {
   return (
-    <main>
-      <Suspense
-        fallback={<p className="text-text-secondary">Loading the group…</p>}
-      >
+    // At least a viewport tall, so the footer below starts under the fold
+    // and doesn't jump when the dashboard streams in (#95).
+    <main className="min-h-svh">
+      <Suspense fallback={<DashboardSkeleton />}>
         <Dashboard params={params} searchParams={searchParams} />
       </Suspense>
     </main>
@@ -126,12 +130,15 @@ async function Dashboard({
   // right column (below lg it slides up over the page instead).
   const page = (
     <>
+      {/* The next sign-in on this device lands here (#51). */}
+      <RememberGroup groupId={id} />
       <GroupHeader
         group={group}
         members={members}
         activity={activity}
         action={ctx && <AddExpenseButton />}
       />
+      <GroupWelcome group={group} members={members} activity={activity} />
       {(ctx || settleCtx) && (
         <div className="mt-4 space-y-2 empty:hidden">
           {ctx && <SaveNotice />}
@@ -143,7 +150,12 @@ async function Dashboard({
           {ctx && <ExpenseSheet />}
           {settleCtx && <SettleSheet />}
           {ctx && <EditSheet />}
-          <LiveBalances group={group} members={members} balances={balances} />
+          <LiveBalances
+            group={group}
+            members={members}
+            balances={balances}
+            suggestions={settleCtx ? activity : null}
+          />
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
           <section aria-labelledby="filters" className="space-y-2">
@@ -183,6 +195,7 @@ async function Dashboard({
             activity={activity}
             filters={filters}
             emptyMessage={emptyMessage}
+            exportHref={`/groups/${id}/export.csv${filtersToSearch(filters)}`}
           />
           <GroupCharts
             group={group}
@@ -303,6 +316,7 @@ function entryContext(
       active: !m.removed,
     })),
     categories: dashboard.categories,
+    splitTypes: dashboard.splitTypes,
   }
 }
 

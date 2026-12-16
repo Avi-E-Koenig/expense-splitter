@@ -10,6 +10,7 @@ import type {
 } from '@/lib/dashboard/rows'
 import { ActivityList, categoryIcon } from './activity-list'
 import { BalanceCard } from './balance-card'
+import { GroupHeader, MAX_AVATARS } from './group-header'
 import { GroupNav } from './group-nav'
 import { LedgerProblem } from './ledger-problem'
 import { MemberBalances } from './member-balances'
@@ -94,6 +95,25 @@ describe('BalanceCard', () => {
 })
 
 describe('MemberBalances', () => {
+  it('shows each member with their coloured initials (spec 47)', () => {
+    const { container } = render(
+      <MemberBalances
+        group={group}
+        members={members}
+        balances={map(
+          balance('alex', { paid: 300n, owed: 200n }),
+          balance('jordan', { paid: 0n, owed: 100n }),
+          balance('taylor', { paid: 100n, owed: 100n }),
+        )}
+      />,
+    )
+    const avatars = container.querySelectorAll('li > span[aria-hidden="true"]')
+    expect([...avatars].map((a) => a.textContent)).toEqual(['AC', 'JP', 'TK'])
+    for (const a of avatars) {
+      expect(a).toHaveStyle({ backgroundColor: '#6366F1' })
+    }
+  })
+
   it('says who owes and who is owed (nets sum to zero)', () => {
     render(
       <MemberBalances
@@ -200,6 +220,31 @@ describe('ActivityList', () => {
     member('gone', 'Gone Person', { removed: true, sortOrder: 3 }),
   ]
 
+  it('offers the CSV of the expenses listed, with the filters, only when there are some (#23)', () => {
+    const { rerender } = render(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[expense]}
+        exportHref="/groups/g/export.csv?from=2024-03-01"
+      />,
+    )
+    const link = screen.getByRole('link', {
+      name: 'Download CSV of the 1 expense listed',
+    })
+    expect(link).toHaveAttribute('href', '/groups/g/export.csv?from=2024-03-01')
+    expect(link).toHaveAttribute('download')
+    rerender(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[]}
+        exportHref="/groups/g/export.csv"
+      />,
+    )
+    expect(screen.queryByRole('link', { name: /Download CSV/ })).toBeNull()
+  })
+
   it('shows a foreign expense in both currencies, and its split on open', async () => {
     render(
       <ActivityList group={group} members={withGone} activity={[expense]} />,
@@ -223,6 +268,22 @@ describe('ActivityList', () => {
     expect(row).toHaveTextContent('Not in this split: Taylor Kim')
     expect(row).toHaveTextContent('1 JPY = 0.0067 USD')
     expect(row).toHaveTextContent('Taylor skipped this one')
+  })
+
+  it("a past settlement keeps a removed member's name, either way round (spec 43)", () => {
+    render(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[
+          { ...settlement, id: 's2', from: 'gone', to: 'alex' },
+          { ...settlement, id: 's3', from: 'jordan', to: 'gone' },
+        ]}
+      />,
+    )
+    const rows = screen.getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Gone Person paid Alex Chen (you)')
+    expect(rows[1]).toHaveTextContent('Jordan Park paid Gone Person')
   })
 
   it('marks settlements and shows no conversion for the group currency', () => {
@@ -249,6 +310,105 @@ describe('ActivityList', () => {
     expect(
       screen.getByText('No expenses or settlements yet.'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('GroupHeader', () => {
+  it('shows the total spent and the count of expenses only (spec 48)', () => {
+    const second: ExpenseItem = {
+      ...expense,
+      id: 'e2',
+      currency: 'USD',
+      amount: 2500n,
+      groupAmount: 2500n,
+    }
+    render(
+      <GroupHeader
+        group={group}
+        members={members}
+        activity={[expense, settlement, second]}
+      />,
+    )
+    // $16.08 + $25.00; the $150.00 settlement is not spending.
+    const header = screen.getByRole('banner')
+    expect(header).toHaveTextContent('$41.08total spent')
+    expect(header).toHaveTextContent('2 expenses')
+    expect(header).not.toHaveTextContent('$191.08')
+  })
+
+  it('one expense reads in the singular', () => {
+    render(<GroupHeader group={group} members={members} activity={[expense]} />)
+    expect(screen.getByRole('banner')).toHaveTextContent('1 expense')
+    expect(screen.getByRole('banner')).not.toHaveTextContent('1 expenses')
+  })
+})
+
+describe('GroupHeader avatars (#94)', () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      member(`m${i}`, `Person ${String.fromCharCode(65 + i)}`, {
+        sortOrder: i,
+      }),
+    )
+  // The avatar stack: the hidden <dd> that overlaps its children.
+  const faces = (container: HTMLElement) =>
+    [...container.querySelectorAll('dd[aria-hidden="true"]')].find((d) =>
+      d.classList.contains('-space-x-1.5'),
+    )!
+
+  it(`shows every face up to ${MAX_AVATARS}`, () => {
+    const { container } = render(
+      <GroupHeader group={group} members={many(MAX_AVATARS)} activity={[]} />,
+    )
+    expect(faces(container).children).toHaveLength(MAX_AVATARS)
+    expect(faces(container)).not.toHaveTextContent('+')
+  })
+
+  it('past that, the first few and a "+N" chip; every name is in the text', () => {
+    const { container } = render(
+      <GroupHeader group={group} members={many(20)} activity={[]} />,
+    )
+    const shown = faces(container).children
+    expect(shown).toHaveLength(MAX_AVATARS)
+    expect(shown[shown.length - 1]).toHaveTextContent(
+      `+${20 - (MAX_AVATARS - 1)}`,
+    )
+    // The chip is text, not a control.
+    expect(screen.queryByRole('button', { name: /\+/ })).toBeNull()
+    const count = screen.getByText(/^20 members/)
+    expect(count).toHaveTextContent(
+      `20 members: ${many(20)
+        .map((m) => m.name)
+        .join(', ')}`,
+    )
+  })
+
+  it('removed members are neither faces nor names', () => {
+    const { container } = render(
+      <GroupHeader
+        group={group}
+        members={[...many(2), member('gone', 'Gone Person', { removed: true })]}
+        activity={[]}
+      />,
+    )
+    expect(faces(container).children).toHaveLength(2)
+    expect(screen.getByRole('banner')).not.toHaveTextContent('Gone Person')
+  })
+})
+
+describe('recurring badge (spec 85)', () => {
+  it('marks a recurring expense, and only that one', () => {
+    render(
+      <ActivityList
+        group={group}
+        members={members}
+        activity={[
+          { ...expense, recurring: 'monthly' },
+          { ...expense, id: 'e3' },
+        ]}
+      />,
+    )
+    expect(screen.getAllByText('Repeats monthly')).toHaveLength(1)
   })
 })
 
@@ -295,7 +455,10 @@ describe('GroupNav', () => {
       'page',
       null,
       null,
+      null,
     ])
+    expect(links()[4]).toHaveAttribute('href', '/groups/new')
+    expect(links()[4]).toHaveAccessibleName('New group')
     expect(links()[0]).toHaveTextContent('you are owed +$216.46')
     expect(links()[1]).toHaveTextContent('you owe −$1.00')
     expect(links()[2]).toHaveTextContent('settled up $0.00')

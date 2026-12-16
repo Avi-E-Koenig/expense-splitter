@@ -334,6 +334,93 @@ describe('save_expense', () => {
       expect(res.status).toBe(200)
     })
 
+    // #71: whitespace is what JS trim() strips (public.trim_ws), not just
+    // the plain spaces btrim removes.
+    it.each([
+      ['a tab', '\t'],
+      ['newlines', '\r\n'],
+      ['NBSP and an ideographic space', '\u00a0\u3000'],
+      ['a BOM', '\ufeff'],
+    ])('DESCRIPTION_INVALID for a description of only %s', async (_l, text) => {
+      await leavesNothing(japan.groupId, async () => {
+        expectError(
+          await saveExpense(
+            alice,
+            await validArgs(japan, { p_description: text }),
+          ),
+          '22023',
+          'DESCRIPTION_INVALID',
+        )
+      })
+    })
+
+    it('stores padded text trimmed (inner whitespace kept); blank notes are null', async () => {
+      const res = await saveExpense(
+        alice,
+        await validArgs(japan, {
+          p_description: '\t\u00a0Dinner\tout\ufeff\n',
+          p_notes: '\u3000\t',
+        }),
+      )
+      expect(res.status).toBe(200)
+      const { rows } = await pool.query(
+        `select description, notes from public.expenses where id = $1`,
+        [(res.body as SaveResult).expense_id],
+      )
+      expect(rows[0]).toEqual({ description: 'Dinner\tout', notes: null })
+    })
+
+    it('space-padded input hashes exactly as the pre-#71 btrim form: v1 receipts keep replaying', async () => {
+      // The hash is still v1. For input whose edge whitespace is plain
+      // spaces (all the app sends: it JS-trims first), trim_ws and btrim
+      // agree, so the stored hash equals the one the old function computed.
+      const args = await validArgs(japan, {
+        p_description: '  Dinner  ',
+        p_notes: ' table 4 ',
+      })
+      const res = await saveExpense(alice, args)
+      expect(res.status).toBe(200)
+      const { rows } = await pool.query<{ stored: string; old: string }>(
+        `select e.request_hash as stored,
+                encode(sha256(convert_to(jsonb_build_object(
+                  'op', 'save_expense', 'v', 1, 'actor', $2::uuid,
+                  'group', $3::uuid, 'amount', $4::text, 'currency', $5::text,
+                  'payer', $6::uuid,
+                  'participants', (select to_jsonb(array_agg(distinct x order by x))
+                                     from unnest($7::uuid[]) x),
+                  'occurred_on', to_char($8::date, 'YYYY-MM-DD'),
+                  'category', $9::uuid,
+                  'description', btrim($10::text),
+                  'notes', nullif(btrim($11::text), ''))::text, 'UTF8')), 'hex') as old
+           from public.expenses e where e.id = $1`,
+        [
+          (res.body as SaveResult).expense_id,
+          alice.id,
+          args.p_group_id,
+          args.p_amount_minor,
+          args.p_currency,
+          args.p_payer_member_id,
+          args.p_participant_ids,
+          args.p_occurred_on,
+          args.p_category_id,
+          args.p_description,
+          args.p_notes,
+        ],
+      )
+      expect(rows[0]!.stored).toBe(rows[0]!.old)
+    })
+
+    it('a tab-padded retry is the same request: it replays', async () => {
+      const args = await validArgs(japan, { p_description: 'Dinner' })
+      const first = await saveExpense(alice, args)
+      const again = await saveExpense(alice, {
+        ...args,
+        p_description: '\tDinner\u00a0',
+      })
+      expect(again.status).toBe(200)
+      expect(again.body).toEqual({ ...(first.body as object), replayed: true })
+    })
+
     it('accepts an old date: there is no lower bound', async () => {
       const res = await saveExpense(
         alice,

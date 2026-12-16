@@ -66,21 +66,25 @@ for (const [width, index] of [
     const shortcutId = await shortcut.getAttribute('id')
     await shortcut.click()
     await expect(sheet(page)).toBeVisible()
-    await expect(page.getByLabel('Amount')).toBeFocused()
-    const cap = cents(await page.getByLabel('Amount').inputValue())
+    await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
+    const cap = cents(
+      await page.getByLabel('Amount', { exact: true }).inputValue(),
+    )
     expect(cap).toBeGreaterThan(1000)
     await expect(sheet(page)).toContainText(`Up to ${usd(cap)}`)
 
     // More than the cap: explained, nothing sent.
-    await page.getByLabel('Amount').fill(((cap + 1) / 100).toFixed(2))
+    await page
+      .getByLabel('Amount', { exact: true })
+      .fill(((cap + 1) / 100).toFixed(2))
     await page
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
-    await expect(page.getByLabel('Amount')).toBeFocused()
+    await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
     await expect(sheet(page)).toContainText(`At most ${usd(cap)}`)
 
     // A partial payment: $10.00.
-    await page.getByLabel('Amount').fill('10')
+    await page.getByLabel('Amount', { exact: true }).fill('10')
     await page
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
@@ -106,7 +110,7 @@ for (const [width, index] of [
 
     // The rest: prefilled with what's left, then square.
     await page.locator(`#${shortcutId}`).click()
-    await expect(page.getByLabel('Amount')).toHaveValue(
+    await expect(page.getByLabel('Amount', { exact: true })).toHaveValue(
       ((cap - 1000) / 100).toFixed(2),
     )
     await page
@@ -142,7 +146,7 @@ test('records a payment between two other members from the general button', asyn
   test.skip(!debtor || !creditor, 'no third-party pair in the seed')
   await from.selectOption({ label: debtor! })
   await to.selectOption({ label: creditor! })
-  await page.getByLabel('Amount').fill('0.01')
+  await page.getByLabel('Amount', { exact: true }).fill('0.01')
   await page
     .getByRole('button', { name: 'Record payment', exact: true })
     .click()

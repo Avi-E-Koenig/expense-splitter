@@ -20,7 +20,9 @@ import {
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
-import { equalPreview, previewDifferences } from '@/lib/expenses/preview'
+import { draftPreview, previewDifferences } from '@/lib/expenses/preview'
+import { splitDefaults } from '@/lib/expenses/split-draft'
+import type { SplitType } from '@/lib/expenses/split-contract'
 import {
   clearUnconfirmed,
   readLastCategory,
@@ -80,6 +82,7 @@ export interface EntryApi {
   close: () => void
   draft: Draft
   setField: <K extends keyof Draft>(field: K, value: Draft[K]) => void
+  setSplitType: (type: SplitType) => void
   errors: FieldErrors
   /** A message about the whole save (not one field). */
   formMessage: string | null
@@ -98,8 +101,10 @@ export interface EntryApi {
   detailsOpen: boolean
   setDetailsOpen: (open: boolean) => void
   /** The field to focus next (set after a failed submit). */
+  splitOpen: boolean
+  setSplitOpen: (open: boolean) => void
   focusRequest: { field: DraftField; seq: number } | null
-  preview: ReturnType<typeof equalPreview>
+  preview: ReturnType<typeof draftPreview>
   pending: PendingRow[]
   notice: Notice | null
   dismissNotice: () => void
@@ -180,10 +185,22 @@ function EntryState({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formMessage, setFormMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState<SaveExpenseArgs | null>(null)
+  const [unconfirmed, setUnconfirmedState] = useState<SaveExpenseArgs | null>(
+    null,
+  )
+  // Read by the group fix-up in the same pass as a restore: a ref, set at
+  // once, not the state (which lands a render later).
+  const unconfirmedRef = useRef<SaveExpenseArgs | null>(null)
+  const setUnconfirmed = useCallback((args: SaveExpenseArgs | null) => {
+    unconfirmedRef.current = args
+    setUnconfirmedState(args)
+  }, [])
   const [confirmingNew, setConfirmingNew] = useState(false)
   const [stale, setStale] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  // The split method panel ("Split equally ▾"): opened with Details when a
+  // split error needs focus.
+  const [splitOpen, setSplitOpen] = useState(false)
   const [focusRequest, setFocusRequest] =
     useState<EntryApi['focusRequest']>(null)
   const [pending, setPending] = useState<PendingRow[]>([])
@@ -202,6 +219,12 @@ function EntryState({
   // that answers late still settles its own storage record (settle closes
   // over its own ctx), but must not navigate or move focus.
   const live = useRef(true)
+  // The context of the latest render: a save that answers late resets
+  // the next draft from this, not from the one it was sent with.
+  const latestCtx = useRef(ctx)
+  useEffect(() => {
+    latestCtx.current = ctx
+  }, [ctx])
   useEffect(() => {
     live.current = true
     return () => {
@@ -218,6 +241,7 @@ function EntryState({
        from storage, which the server render can't see */
     if (stored) {
       setDraft(draftFromRequest(stored.args, ctx))
+      if (stored.args.p_split_type) setSplitOpen(true)
       dateDefaulted.current = false
       setUnconfirmed(stored.args)
       edited.current = false
@@ -284,11 +308,13 @@ function EntryState({
   }, [pending, isDone, known])
 
   // The group changed under the draft (after a refresh): keep what is still
-  // valid, drop what isn't.
+  // valid, drop what isn't. Not while the draft is an untouched unconfirmed
+  // request: it must show what Try again sends (a removed member is marked,
+  // not dropped), until the user resolves it or edits.
   useEffect(() => {
     const active = new Set(ctx.members.filter((m) => m.active).map((m) => m.id))
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- derived fix-up when the server's member list changes
     setDraft((d) => {
+      if (unconfirmedRef.current && !edited.current) return d
       const participantIds = d.participantIds.filter((id) => active.has(id))
       const payerId = active.has(d.payerId) ? d.payerId : ctx.meId
       const categoryId = ctx.categories.some((c) => c.id === d.categoryId)
@@ -366,16 +392,45 @@ function EntryState({
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
+      const key: DraftField =
+        field === 'splitType' || field === 'splitInputs'
+          ? 'split'
+          : (field as DraftField)
+      // The amount and the participants are what a split is checked
+      // against: its message was about the old ones.
+      const stale: DraftField[] =
+        field === 'amount' || field === 'participantIds'
+          ? [key, 'split']
+          : [key]
       setErrors((e) =>
-        e[field as DraftField] ? { ...e, [field]: undefined } : e,
+        stale.some((k) => e[k])
+          ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
+          : e,
       )
     },
     [],
   )
 
+  /** A new split method starts from a valid split (one share each…). */
+  const setSplitType = useCallback(
+    (type: SplitType) => {
+      if (inFlight.current) return
+      edited.current = true
+      setDraft((d) => ({
+        ...d,
+        splitType: type,
+        splitInputs: splitDefaults(type, d, ctx),
+      }))
+      setConfirmingNew(false)
+      setErrors((e) => (e.split ? { ...e, split: undefined } : e))
+    },
+    [ctx],
+  )
+
   const focusField = useCallback((field: DraftField) => {
     // A field inside the collapsed Details must be visible before focus.
     if (DETAIL_FIELDS.has(field)) setDetailsOpen(true)
+    if (field === 'split') setSplitOpen(true)
     setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
   }, [])
 
@@ -383,7 +438,7 @@ function EntryState({
     (
       args: SaveExpenseArgs,
       outcome: SaveOutcome,
-      previewed: ReturnType<typeof equalPreview>,
+      previewed: ReturnType<typeof draftPreview>,
       retry: boolean,
     ) => {
       if (outcome.status === 'unknown' || !settles(outcome, retry)) {
@@ -465,21 +520,23 @@ function EntryState({
           ? `${text} The saved shares differ from the preview.`
           : text,
       )
-      setDraft({ ...defaultDraft(ctx, args.p_category_id) })
+      // The next draft starts from the page as it is NOW, not as it was
+      // when this save was sent: midnight may have passed meanwhile (#65).
+      setDraft({ ...defaultDraft(latestCtx.current, args.p_category_id) })
       dateDefaulted.current = true
       setErrors({})
       setFormMessage(null)
       setStale(false)
       setDetailsOpen(false)
     },
-    [ctx, focusField],
+    [ctx, focusField, setUnconfirmed],
   )
 
   const send = useCallback(
     async (plan: SendPlan) => {
       if (plan.kind !== 'send' || inFlight.current) return
       const { args } = plan
-      const previewed = equalPreview(draftFromRequest(args, ctx), ctx)
+      const previewed = draftPreview(draftFromRequest(args, ctx), ctx)
       inFlight.current = true
       setSaving(true)
       setConfirmingNew(false)
@@ -518,7 +575,7 @@ function EntryState({
         close()
       }
     },
-    [ctx, settle, close],
+    [ctx, settle, close, setUnconfirmed],
   )
 
   const build = useCallback(
@@ -590,7 +647,7 @@ function EntryState({
     setPending((rows) => rows.filter((r) => r.state !== 'unknown'))
     setNotice(null)
     setFormMessage(null)
-  }, [ctx.userId, ctx.groupId, unconfirmed])
+  }, [ctx.userId, ctx.groupId, unconfirmed, setUnconfirmed])
 
   const refreshGroup = useCallback(() => {
     setStale(false)
@@ -606,6 +663,7 @@ function EntryState({
     close,
     draft,
     setField,
+    setSplitType,
     errors,
     formMessage,
     saving,
@@ -619,8 +677,10 @@ function EntryState({
     refreshGroup,
     detailsOpen,
     setDetailsOpen,
+    splitOpen,
+    setSplitOpen,
     focusRequest,
-    preview: equalPreview(draft, ctx),
+    preview: draftPreview(draft, ctx),
     pending: visiblePending,
     notice,
     dismissNotice: () => setNotice(null),

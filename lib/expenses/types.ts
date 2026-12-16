@@ -4,6 +4,7 @@
  * wire (the RPC, the action, localStorage), never JS numbers.
  */
 import type { CurrencyCode } from '@/lib/money/currencies'
+import type { SplitArgs, SplitType } from './split-contract'
 
 /** A member as the form needs them. `active` = not removed. */
 export interface EntryMember {
@@ -31,6 +32,11 @@ export interface EntryContext {
   meId: string
   /** Today in the user's zone, YYYY-MM-DD. */
   today: string
+  /**
+   * The split methods save_expense takes (the snapshot's
+   * capabilities.split_types, #10). Absent: equal only.
+   */
+  splitTypes?: readonly SplitType[]
 }
 
 /** The form's values, as typed. Everything a user can change. */
@@ -42,10 +48,16 @@ export interface Draft {
   occurredOn: string
   categoryId: string
   notes: string
+  splitType: SplitType
+  /** Per member, as typed: an amount, a percentage or a share count. */
+  splitInputs: Record<string, string>
 }
 
-/** save_expense's arguments (supabase/migrations/*_save_expense.sql). */
-export interface SaveExpenseArgs {
+/**
+ * save_expense's arguments (supabase/migrations/*_save_expense.sql). The
+ * split arguments (#10) are sent only for a non-equal split.
+ */
+export interface SaveExpenseArgs extends SplitArgs {
   p_group_id: string
   p_request_id: string
   p_amount_minor: string
@@ -74,6 +86,7 @@ export type DraftField =
   | 'description'
   | 'payerId'
   | 'participantIds'
+  | 'split'
   | 'occurredOn'
   | 'categoryId'
   | 'notes'
@@ -82,6 +95,7 @@ export type DraftField =
 export const DETAIL_FIELDS: ReadonlySet<DraftField> = new Set([
   'payerId',
   'participantIds',
+  'split',
   'occurredOn',
   'categoryId',
   'notes',
