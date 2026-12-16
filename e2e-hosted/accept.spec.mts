@@ -10,10 +10,10 @@
 // confirmation, links, password policy. The forms are covered locally.
 //
 // CI logs are public to repo readers, so no failure may print a token
-// hash, an access token or a password: link navigation runs inside
-// masked() (Playwright's errors and call logs carry full URLs, query
-// included), URL checks compare and print the path only, and assertions
-// see status and error code, never a response body.
+// hash, an access token or a password. Link navigation and the password
+// fills run inside masked(): Playwright's errors and call logs carry full
+// URLs (query included) and fill() values. URL checks compare and print
+// the path only. Assertions see status and error code, never a body.
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import {
@@ -154,8 +154,11 @@ test('sign-up confirmation and password reset work against hosted Auth', async (
     )
     await waitForPath(page, '/update-password', (p) => p === '/update-password')
     const form = page.locator('form:visible')
-    await form.getByLabel('New password', { exact: true }).fill(second)
-    await form.getByLabel('Repeat the new password').fill(second)
+    // Playwright's fill() logs the value it types on failure.
+    await masked(page, 'filling the new password failed', async () => {
+      await form.getByLabel('New password', { exact: true }).fill(second)
+      await form.getByLabel('Repeat the new password').fill(second)
+    })
     await form.getByRole('button', { name: 'Save password' }).click()
     await expect(
       page.locator('main:visible').getByText('Your password is updated.'),
