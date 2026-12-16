@@ -1,5 +1,6 @@
 import {
   convertAt,
+  noPaymentFits,
   manualRateMessage,
   parseFxPair,
   rateError,
@@ -206,5 +207,21 @@ describe('rateView', () => {
     expect(view({ minor: 1n, manualText: '0.001' })).toMatchObject({
       converted: 0n,
     })
+  })
+})
+
+describe('noPaymentFits (money.max_original’s question)', () => {
+  it('is true only when no positive payment converts within the cap', () => {
+    expect(noPaymentFits(1n, '2', 'EUR', 'USD')).toBe(true) // €0.01 → $0.02
+    expect(noPaymentFits(1n, '1.5', 'EUR', 'USD')).toBe(true) // 1.5 → 2
+    expect(noPaymentFits(1n, '1.4', 'EUR', 'USD')).toBe(false) // 1.4 → 1
+    expect(noPaymentFits(2n, '2', 'EUR', 'USD')).toBe(false)
+  })
+
+  it('looks past amounts that round to 0 alone (§6)', () => {
+    // At 0.01 a cent of EUR is 0 cents, but 50 → 0.5 → 0 and 51 → 1: fits.
+    expect(noPaymentFits(1n, '0.01', 'EUR', 'USD')).toBe(false)
+    // KWD→JPY at the 1e9 max rate: one fils is ¥1,000,000, over ¥1.
+    expect(noPaymentFits(1n, '1000000000', 'KWD', 'JPY')).toBe(true)
   })
 })

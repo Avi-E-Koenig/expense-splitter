@@ -10,8 +10,13 @@
  * bigint minor units, and a converted amount is rounded once, half-even
  * (lib/money/convert.ts, money.convert's TS twin).
  */
-import { convertMinor, type Rational } from '../money/convert'
-import { parseDecimal } from '../money/decimal'
+import {
+  convertMinor,
+  minorUnitFactor,
+  roundHalfEven,
+  type Rational,
+} from '../money/convert'
+import { MAX_ABS_AMOUNT_MINOR, parseDecimal } from '../money/decimal'
 import { MoneyInputError } from '../money/errors'
 import type { CurrencyCode } from '../money/currencies'
 import { isFarFrom, validateManualRate } from './manual'
@@ -84,6 +89,32 @@ export function convertAt(
     if (error instanceof MoneyInputError) return null
     throw error
   }
+}
+
+/**
+ * True when no positive payment in `from` converts to a positive amount
+ * within `cap` (group minor units, > 0) at `rate` (docs/fx.md §6, the
+ * RPC's NO_PAYMENT_FITS): the largest x in [1, one transaction's max] with
+ * conv(x) ≤ cap doesn't exist or converts to 0. Exact, unchecked
+ * conversion (money.convert_exact) and a binary search over x, as
+ * money.max_original does: conv is non-decreasing in x.
+ */
+export function noPaymentFits(
+  cap: bigint,
+  rate: string,
+  from: CurrencyCode,
+  to: CurrencyCode,
+): boolean {
+  const f = minorUnitFactor(storedRate(rate), from, to)
+  const conv = (x: bigint) => roundHalfEven(x * f.num, f.den)
+  let lo = 0n // conv(lo) ≤ cap (conv(0) = 0)
+  let hi = MAX_ABS_AMOUNT_MINOR + 1n // beyond the range
+  while (hi - lo > 1n) {
+    const mid = (lo + hi) / 2n
+    if (conv(mid) <= cap) lo = mid
+    else hi = mid
+  }
+  return lo === 0n || conv(lo) === 0n
 }
 
 /** What a typed manual rate's refusal says, by lib/money's code. */

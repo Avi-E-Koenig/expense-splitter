@@ -12,11 +12,12 @@ import {
   parseAmount,
 } from '@/lib/money/decimal'
 import { validateManualRate } from '@/lib/fx/manual'
-import { rateError, type RateView } from '@/lib/fx/quote'
+import { noPaymentFits, rateError, type RateView } from '@/lib/fx/quote'
 import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { MoneyInputError } from '@/lib/money/errors'
 import { formatMoney } from '@/lib/money/format'
 import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
+import { noPaymentFitsMessage } from './outcome'
 import type {
   RecordSettlementArgs,
   SettleContext,
@@ -286,6 +287,19 @@ export function validateSettleDraft(
     const one = cap > MAX_ABS_AMOUNT_MINOR ? MAX_ABS_AMOUNT_MINOR : cap
     if (converted === 0n) {
       errors.amount = `At this rate that's less than the smallest amount in ${ctx.currency}. Enter a larger amount.`
+    } else if (
+      from &&
+      to &&
+      pairOk &&
+      rate?.kind === 'foreign' &&
+      rate.rate !== null &&
+      converted !== null &&
+      converted > one &&
+      noPaymentFits(one, rate.rate, currency, ctx.currency)
+    ) {
+      // Not an amount problem: no amount in this currency fits (§6, the
+      // RPC's NO_PAYMENT_FITS). Point at the currency picker instead.
+      errors.currency = noPaymentFitsMessage(currency)
     } else if (from && to && pairOk && converted !== null && converted > one) {
       errors.amount = `That's about ${formatMoney(converted, ctx.currency, locale)} at this rate: at most ${formatMoney(one, ctx.currency, locale)} can be settled.`
     }

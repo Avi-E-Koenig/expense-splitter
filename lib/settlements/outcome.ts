@@ -21,6 +21,11 @@ import { formatMoney } from '@/lib/money/format'
 import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import type { SettleOutcome } from './types'
 
+/** NO_PAYMENT_FITS's words, for the RPC's refusal and the form's own check. */
+export function noPaymentFitsMessage(currency: string): string {
+  return `No payment in ${currency} fits this balance at this rate. Record it in the group's currency instead.`
+}
+
 type Rejection = Extract<SettleOutcome, { status: 'rejected' }>
 
 const CHANGED = 'Balances changed since this page loaded. Refresh to see them.'
@@ -105,7 +110,9 @@ export function settleOutcomeOfError(
       status: 'rejected',
       code,
       field: 'currency',
-      message: `No payment in ${isCurrencyCode(currency) ? currency : 'this currency'} fits this balance at this rate. Record it in the group's currency instead.`,
+      message: noPaymentFitsMessage(
+        isCurrencyCode(currency) ? currency : 'this currency',
+      ),
     }
   }
   if (code === 'AMOUNT_EXCEEDS_BALANCE') {

@@ -385,6 +385,42 @@ describe('a payment in another currency (#12)', () => {
     ).toBe("That's about $30.01 at this rate: at most $30.00 can be settled.")
   })
 
+  it('points at the currency when no payment in it fits (§6 NO_PAYMENT_FITS)', () => {
+    // A $0.01 balance at a manual 2 USD/EUR: even €0.01 is $0.02.
+    const tiny: SettleContext = {
+      ...ctx,
+      members: [member(1, 'You', -1n), member(2, 'Alex', 1n)],
+    }
+    const d = pay('0.01', '2')
+    const v = rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: 1n,
+      manualText: '2',
+      quote: quote('1.1'),
+    })
+    const errors = validateSettleDraft(d, tiny, v)
+    expect(errors.amount).toBeUndefined()
+    expect(errors.currency).toBe(
+      "No payment in EUR fits this balance at this rate. Record it in the group's currency instead.",
+    )
+    expect(firstSettleError(errors)).toBe('currency')
+    // At 1.5, €0.01 is $0.015 → $0.02 (half-even): still none fits.
+    // At 1.4, €0.01 is $0.014 → $0.01: that fits, so a larger one is an
+    // amount problem.
+    const d2 = pay('0.02', '1.4')
+    const v2 = rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: 2n,
+      manualText: '1.4',
+      quote: quote('1.1'),
+    })
+    const e2 = validateSettleDraft(d2, tiny, v2)
+    expect(e2.currency).toBeUndefined()
+    expect(e2.amount).toMatch(/at most \$0\.01 can be settled/)
+  })
+
   it('refuses a payment that converts to nothing', () => {
     const d = pay('0.01', '0.4')
     expect(validateSettleDraft(d, ctx, view(d)).amount).toMatch(
