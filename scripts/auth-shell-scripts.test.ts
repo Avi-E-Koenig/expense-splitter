@@ -1071,6 +1071,8 @@ describe('check-prod-auth.sh', () => {
       expect(status).toBe(0)
       expect(out).toContain('prod auth: OK (settings only')
       expect(calls.map((c) => c.method)).toEqual(['GET'])
+      // -q first: no ~/.curlrc can add a request or change the method.
+      expect(calls[0].args[0]).toBe('-q')
     })
 
     it('names each setting that is off', () => {
@@ -1100,10 +1102,19 @@ describe('check-prod-auth.sh', () => {
     })
   })
 
-  it('refuses an unknown argument before any call', () => {
+  // Exactly no argument, or exactly one --settings-only: anything else
+  // could fall through to the probes that create users.
+  it.each([
+    [['--settings']],
+    [['']],
+    [['', '--settings-only']],
+    [['--settings-only', '']],
+    [['--settings-only', '--settings-only']],
+    [['--settings-only', 'extra']],
+  ])('refuses the arguments %j before any call', (args) => {
     const { status, out, calls } = runScript(
       'scripts/check-prod-auth.sh',
-      ['--settings'],
+      args,
       sandbox().home,
       env,
       {},
@@ -1111,5 +1122,18 @@ describe('check-prod-auth.sh', () => {
     expect(status).toBe(1)
     expect(out).toContain('usage: scripts/check-prod-auth.sh [--settings-only]')
     expect(calls).toEqual([])
+  })
+
+  it('reads no curl config on any call, probes included', () => {
+    const { status, calls } = check({
+      [`GET ${PROD_URL}/auth/v1/settings`]: { status: 200, body: settings },
+      [`POST ${PROD_URL}/auth/v1/signup`]: {
+        status: 400,
+        body: { error_code: 'captcha_failed' },
+      },
+    })
+    expect(status).toBe(0)
+    expect(calls.length).toBe(3)
+    for (const call of calls) expect(call.args[0]).toBe('-q')
   })
 })
