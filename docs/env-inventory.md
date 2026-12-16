@@ -43,16 +43,17 @@ Same settings as production except: public sign-up **off**, anonymous sign-in **
 
 Both environments accept deployments from `main` only. No account-wide Supabase access token: migrations connect with the target's own database password.
 
-| Name                                            | Kind   | Where                           | Purpose                                                     |
-| ----------------------------------------------- | ------ | ------------------------------- | ----------------------------------------------------------- |
-| `SUPABASE_DB_PASSWORD`                          | Secret | env `staging`, env `production` | Migrations (`scripts/db-push.sh`), one password per project |
-| `SUPABASE_PROJECT_REF`                          | Var    | env `staging`, env `production` | Must equal the ref in `supabase/targets.json`               |
-| `SUPABASE_DB_POOLER_HOST`                       | Var    | env `staging`, env `production` | Pooler host for migrations                                  |
-| `NEXT_PUBLIC_SUPABASE_URL`, `…_PUBLISHABLE_KEY` | Var    | env `staging`                   | Build the release candidate against staging                 |
-| `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                     |
-| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                              |
+| Name                                            | Kind   | Where                           | Purpose                                                                                                                                                   |
+| ----------------------------------------------- | ------ | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPABASE_DB_PASSWORD`                          | Secret | env `staging`, env `production` | Migrations (`scripts/db-push.sh`), one password per project                                                                                               |
+| `SUPABASE_PROJECT_REF`                          | Var    | env `staging`, env `production` | Must equal the ref in `supabase/targets.json`                                                                                                             |
+| `SUPABASE_DB_POOLER_HOST`                       | Var    | env `staging`, env `production` | Pooler host for migrations                                                                                                                                |
+| `NEXT_PUBLIC_SUPABASE_URL`, `…_PUBLISHABLE_KEY` | Var    | env `staging`                   | Build the release candidate against staging                                                                                                               |
+| `SUPABASE_SECRET_KEY`                           | Secret | env `staging`                   | Hosted auth acceptance (#75): test users via the admin API. Staging's key only; set once by the maintainer (release.md), not by `setup-deploy-secrets.sh` |
+| `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                                                                                                                   |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                                                                                                                            |
 
-The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
+The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. In the release, staging's `SUPABASE_SECRET_KEY` is set on the hosted acceptance step only. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
 
 ## Private file only
 
