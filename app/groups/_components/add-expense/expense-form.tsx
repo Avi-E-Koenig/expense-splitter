@@ -3,7 +3,9 @@
 import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
 import { formatMoney } from '@/lib/money/format'
+import { amountMinor, draftCurrency } from '@/lib/expenses/draft'
 import type { DraftField } from '@/lib/expenses/types'
+import { CurrencySelect, RatePreview } from '../fx/rate-fields'
 import { useEntry } from './entry-provider'
 import { METHOD_LABEL, SplitMethod } from './split-method'
 
@@ -59,6 +61,14 @@ export function ExpenseForm() {
     m.active ? m.name : `${m.name} (no longer in the group)`
   const name = (id: string) => ctx.members.find((m) => m.id === id)?.name ?? ''
   const selected = draft.participantIds.length
+  // The expense's own currency (#12): shares and the amount are in it.
+  const currency = draftCurrency(draft, ctx)
+  const foreign = e.rate?.kind === 'foreign'
+  const convertedId = `${fid('amount')}-converted`
+  const amountDescribedBy =
+    [errors.amount && `${fid('amount')}-error`, foreign && convertedId]
+      .filter(Boolean)
+      .join(' ') || undefined
 
   return (
     <form
@@ -85,14 +95,46 @@ export function ExpenseForm() {
             value={draft.amount}
             readOnly={e.saving}
             onChange={(ev) => e.setField('amount', ev.target.value)}
-            {...err('amount')}
+            aria-invalid={errors.amount ? true : undefined}
+            aria-describedby={amountDescribedBy}
           />
-          {/* One currency until #12 (FX): shown, not a choice. */}
-          <span className="shrink-0 rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
-            {ctx.currency}
-          </span>
+          {e.rate ? (
+            <CurrencySelect
+              id={fid('currency')}
+              value={currency}
+              disabled={e.saving}
+              invalid={Boolean(errors.currency)}
+              describedBy={
+                errors.currency ? `${fid('currency')}-error` : undefined
+              }
+              onChange={(c) =>
+                e.setField('currency', c === ctx.currency ? undefined : c)
+              }
+            />
+          ) : (
+            // An edit keeps its currency (#20 decides cross-currency edits).
+            <span className="shrink-0 rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
+              {currency}
+            </span>
+          )}
         </div>
         <FieldError id={`${fid('amount')}-error`} text={errors.amount} />
+        <FieldError id={`${fid('currency')}-error`} text={errors.currency} />
+        {e.rate && (
+          <RatePreview
+            idBase={uid}
+            view={e.rate}
+            from={currency}
+            to={ctx.currency}
+            minorFrom={amountMinor(draft, ctx)}
+            locale={locale}
+            manualRate={draft.manualRate ?? ''}
+            disabled={e.saving}
+            error={errors.rate}
+            convertedId={convertedId}
+            onManualRate={(text) => e.setField('manualRate', text)}
+          />
+        )}
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -129,7 +171,7 @@ export function ExpenseForm() {
                   {s.memberId === draft.payerId ? ' (paid)' : ''}
                 </span>
                 <span className="tabular-nums">
-                  {formatMoney(s.minor, ctx.currency, locale)}
+                  {formatMoney(s.minor, currency, locale)}
                 </span>
               </li>
             ))}

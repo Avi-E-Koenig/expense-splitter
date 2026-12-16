@@ -11,6 +11,7 @@
  * trusted. A storage failure (private mode, quota) only loses the
  * convenience, never the save.
  */
+import { manualRateArgShape } from '@/lib/fx/write-contract'
 import { SplitError, splitArgsShape, splitWeights } from './split-contract'
 import {
   readStored as read,
@@ -64,6 +65,7 @@ function isArgs(v: unknown, groupId: string): v is SaveExpenseArgs {
     isString(a.p_description) &&
     (a.p_notes === null || isString(a.p_notes)) &&
     splitArgsShape(a) !== null &&
+    manualRateArgShape(a) !== null &&
     splitValuesValid(a as unknown as SaveExpenseArgs)
   )
 }

@@ -32,7 +32,7 @@ export interface EntryContext {
   groupId: string
   /** The page's number-format locale (#27); en-US when absent. */
   locale?: string
-  /** The group's currency: the only one save_expense takes until #12. */
+  /** The group's currency: what balances are kept in. */
   currency: CurrencyCode
   members: EntryMember[]
   categories: EntryCategory[]
@@ -59,6 +59,13 @@ export interface Draft {
   splitType: SplitType
   /** Per member, as typed: an amount, a percentage or a share count. */
   splitInputs: Record<string, string>
+  /**
+   * The expense's currency (#12). Absent: the group's. An edit (#11)
+   * never sets it: its currency is fixed.
+   */
+  currency?: CurrencyCode
+  /** A typed rate, "1 currency = rate group currency" (#12); '' = market. */
+  manualRate?: string
 }
 
 /**
@@ -95,6 +102,8 @@ export interface SavedExpense extends Partial<WriteFx> {
 
 export type DraftField =
   | 'amount'
+  | 'currency'
+  | 'rate'
   | 'description'
   | 'payerId'
   | 'participantIds'
