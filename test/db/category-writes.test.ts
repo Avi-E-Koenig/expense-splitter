@@ -129,6 +129,15 @@ describe('category writes', () => {
       expect((await create(guest, 'Visa fees')).status).toBe(200)
     })
 
+    it('stores the name in NFC', async () => {
+      const id = await newCategory('Cre\u0300me')
+      const { rows } = await pool.query(
+        `select name from public.categories where id = $1`,
+        [id],
+      )
+      expect(rows[0].name).toBe('Cr\u00e8me')
+    })
+
     it('members see it through RLS; strangers do not', async () => {
       const id = await newCategory('Seen')
       const mine = await rest(member, `categories?select=id&id=eq.${id}`)
@@ -149,6 +158,8 @@ describe('category writes', () => {
     describe('DUPLICATE_NAME', () => {
       beforeAll(async () => {
         await newCategory('Dup')
+        await newCategory('Caf\u00e9')
+        await newCategory('\u03bf\u03b4\u03bf\u03c2')
       })
 
       it.each([
@@ -156,6 +167,10 @@ describe('category writes', () => {
         ['a different case and padding', '\tdUP '],
         ['a predefined name', 'food & drink'],
         ['Other', ' OTHER '],
+        // One rule for every layer: NFC, then case-folded.
+        ['the decomposed form of a composed name', 'Cafe\u0301'],
+        ['its upper case, decomposed', 'CAFE\u0301'],
+        ['Greek final sigma in upper case', '\u039f\u0394\u039f\u03a3'],
       ])('%s', async (_l, name) => {
         expectError(await create(owner, name), '22023', 'DUPLICATE_NAME')
       })

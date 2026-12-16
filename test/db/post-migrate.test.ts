@@ -417,6 +417,12 @@ describe('post-migrate checks', () => {
     ],
     // #72: category writes.
     [
+      'the predefined Other renamed',
+      `update public.categories set name = 'Misc'
+        where group_id is null and name = 'Other'`,
+      /exactly one predefined Other/,
+    ],
+    [
       'create_category for anon',
       'grant execute on function public.create_category(uuid, uuid, text, text) to anon',
       /definer\/EXECUTE wrong/,
