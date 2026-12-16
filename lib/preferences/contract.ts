@@ -109,6 +109,25 @@ function normalised(tag: string): string | null {
 }
 
 /**
+ * A set_preferences answer, strictly: every field present and valid, or
+ * null. A write is only reported (and its theme applied) when the row
+ * really is one; reads stay permissive (mergePreferences).
+ */
+export function parseStoredPreferences(row: unknown): Preferences | null {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+  const r = row as Record<string, unknown>
+  const currency = r.default_currency
+  if (currency !== null && !isCurrencyCode(currency)) return null
+  if (!isOneOf(NUMBER_FORMATS, r.number_format)) return null
+  if (!isOneOf(THEMES, r.theme)) return null
+  return {
+    defaultCurrency: currency,
+    numberFormat: r.number_format,
+    theme: r.theme,
+  }
+}
+
+/**
  * The first locale of an Accept-Language header that Intl supports, or
  * the fallback. Weights are honoured; an entry whose weight is malformed
  * or out of range is ignored, q=0 means "not this one", and '*' is skipped.

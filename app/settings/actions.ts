@@ -18,16 +18,21 @@ import {
  * Never throws to the client.
  */
 export async function savePreferencesAction(
+  /** The account the page was rendered for: a stale tab can't write another's. */
+  expectedUserId: string,
   args: SetPreferencesArgs,
 ): Promise<SaveOutcome> {
-  if (!isSetPreferencesArgs(args)) return rejected('BAD_REQUEST')
+  if (typeof expectedUserId !== 'string' || !isSetPreferencesArgs(args)) {
+    return rejected('BAD_REQUEST')
+  }
   try {
     const supabase = await createActionClient()
     const { data: claims, error: claimsError } = await supabase.auth.getClaims()
     if (claimsError && isRetryable(claimsError)) return { status: 'unknown' }
-    if (typeof claims?.claims?.sub !== 'string') {
-      return rejected('NOT_AUTHENTICATED')
-    }
+    const userId = claims?.claims?.sub
+    if (typeof userId !== 'string') return rejected('NOT_AUTHENTICATED')
+    // Signed in as someone else since the page loaded.
+    if (userId !== expectedUserId) return rejected('SESSION_CHANGED')
     const { data, error, status } = await supabase.rpc(
       'set_preferences',
       args as never,

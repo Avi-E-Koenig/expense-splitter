@@ -86,10 +86,24 @@ describe('saveOutcome', () => {
     expect(saveOutcome([row], null, 200).status).toBe('unknown')
   })
 
-  it('a row with unexpected values merges to the defaults', () => {
-    expect(saveOutcome({ theme: 'sepia' }, null, 200)).toEqual({
+  it.each([
+    ['an empty object', {}],
+    ['an unknown theme', { ...row, theme: 'sepia' }],
+    ['an unknown format', { ...row, number_format: 'de-DE' }],
+    ['an unknown currency', { ...row, default_currency: 'XXX' }],
+    ['a missing currency key', { number_format: 'auto', theme: 'dark' }],
+  ])('%s is not a confirmed save (unknown)', (_, body) => {
+    expect(saveOutcome(body, null, 200).status).toBe('unknown')
+  })
+
+  it('a null currency is a valid row (no preference)', () => {
+    expect(saveOutcome({ ...row, default_currency: null }, null, 200)).toEqual({
       status: 'saved',
-      preferences: DEFAULT_PREFERENCES,
+      preferences: {
+        ...DEFAULT_PREFERENCES,
+        numberFormat: '1.234,56',
+        theme: 'dark',
+      },
     })
   })
 })

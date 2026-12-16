@@ -5,7 +5,7 @@
 import { unansweredStatus } from '@/lib/auth/unanswered'
 import { isCurrencyCode } from '@/lib/money/currencies'
 import {
-  mergePreferences,
+  parseStoredPreferences,
   NUMBER_FORMATS,
   PREFERENCE_ERRORS,
   THEMES,
@@ -24,6 +24,8 @@ const MESSAGES: Record<string, string> = {
   NUMBER_FORMAT_INVALID: "That number format isn't one of the choices.",
   THEME_INVALID: "That theme isn't one of the choices.",
   UNAVAILABLE: "Settings can't be saved yet. Try again later.",
+  SESSION_CHANGED:
+    "You're signed in as someone else now. Reload the page to see their settings.",
   BAD_REQUEST: "That change couldn't be saved. Reload and try again.",
 }
 
@@ -69,8 +71,7 @@ export function saveOutcome(
       ? rejected(code)
       : { status: 'unknown' }
   }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return { status: 'unknown' }
-  }
-  return { status: 'saved', preferences: mergePreferences(data) }
+  // Only a row that really is one confirms the save.
+  const preferences = parseStoredPreferences(data)
+  return preferences ? { status: 'saved', preferences } : { status: 'unknown' }
 }

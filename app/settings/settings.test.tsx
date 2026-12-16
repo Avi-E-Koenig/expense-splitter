@@ -6,7 +6,12 @@ import {
   type Preferences,
 } from '@/lib/preferences/contract'
 import { chooseTheme, THEME_STORAGE_KEY } from '@/lib/theme'
-import { changedFields, SettingsForm } from './_components/settings-form'
+import {
+  changedFields,
+  pendingChanges,
+  reconcile,
+  SettingsForm,
+} from './_components/settings-form'
 
 const action = vi.hoisted(() => ({ savePreferencesAction: vi.fn() }))
 vi.mock('@/app/settings/actions', () => action)
@@ -39,6 +44,7 @@ function renderForm(
 ) {
   render(
     <SettingsForm
+      userId="u1"
       initial={initial}
       currencies={['USD', 'EUR', 'JPY']}
       autoLocale="de-DE"
@@ -90,7 +96,7 @@ describe('SettingsForm', () => {
     renderForm()
     await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
-    expect(action.savePreferencesAction).toHaveBeenCalledWith({
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
       p_default_currency: null,
       p_number_format: null,
       p_theme: 'dark',
@@ -107,7 +113,7 @@ describe('SettingsForm', () => {
     renderForm({ ...DEFAULT_PREFERENCES, defaultCurrency: 'EUR' })
     await userEvent.selectOptions(screen.getByLabelText('Default currency'), '')
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
-    expect(action.savePreferencesAction).toHaveBeenCalledWith({
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
       p_default_currency: '',
       p_number_format: null,
       p_theme: null,
@@ -152,29 +158,139 @@ describe('SettingsForm', () => {
   })
 })
 
+describe('SettingsForm: unconfirmed saves and refreshed preferences', () => {
+  it('a lost save is resent even after going back to the saved value', async () => {
+    action.savePreferencesAction.mockResolvedValueOnce({ status: 'unknown' })
+    renderForm()
+    const select = screen.getByLabelText('Default currency')
+    await userEvent.selectOptions(select, 'EUR')
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "couldn't confirm",
+    )
+    // Back to the original: the lost EUR may have committed, so this is
+    // still a change to send.
+    action.savePreferencesAction.mockResolvedValueOnce(saved({}))
+    await userEvent.selectOptions(select, '')
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(action.savePreferencesAction).toHaveBeenLastCalledWith('u1', {
+      p_default_currency: '',
+      p_number_format: null,
+      p_theme: null,
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Settings saved.',
+    )
+    // Confirmed: now nothing is pending.
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(screen.getByRole('status')).toHaveTextContent('no changes')
+  })
+
+  it('is locked while saving', async () => {
+    let answer: (v: unknown) => void = () => {}
+    action.savePreferencesAction.mockReturnValueOnce(
+      new Promise((r) => (answer = r)),
+    )
+    renderForm()
+    await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(screen.getByRole('radio', { name: 'Light' })).toBeDisabled()
+    expect(screen.getByLabelText('Default currency')).toBeDisabled()
+    answer(saved({ theme: 'dark' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Settings saved.',
+    )
+    expect(screen.getByRole('radio', { name: 'Light' })).toBeEnabled()
+  })
+
+  it('newer saved preferences fill untouched fields and keep edits', async () => {
+    const props = {
+      userId: 'u1',
+      currencies: ['USD', 'EUR'] as const,
+      autoLocale: 'en-US',
+      disabled: false,
+    }
+    const { rerender } = render(
+      <SettingsForm {...props} initial={DEFAULT_PREFERENCES} />,
+    )
+    // An unsaved edit to the number format.
+    await userEvent.click(screen.getByRole('radio', { name: /^1\.234,56/ }))
+    // The header toggle saved Dark meanwhile; the page refreshed.
+    rerender(
+      <SettingsForm
+        {...props}
+        initial={{ ...DEFAULT_PREFERENCES, theme: 'dark' }}
+      />,
+    )
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /^1\.234,56/ })).toBeChecked()
+    // Dark is now the baseline: only the format is sent.
+    action.savePreferencesAction.mockResolvedValueOnce(
+      saved({ theme: 'dark', numberFormat: '1.234,56' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
+      p_default_currency: null,
+      p_number_format: '1.234,56',
+      p_theme: null,
+    })
+  })
+})
+
+describe('pendingChanges and reconcile', () => {
+  const base = DEFAULT_PREFERENCES
+  it('unconfirmed fields are sent with their current value', () => {
+    expect(pendingChanges(base, base, new Set(['defaultCurrency']))).toEqual({
+      defaultCurrency: null,
+    })
+  })
+  it('an unconfirmed field keeps its value through a refresh', () => {
+    const form = { ...base, theme: 'dark' as const }
+    const next = { ...base, theme: 'light' as const }
+    // theme was sent (unconfirmed) and then put back to the saved value.
+    expect(reconcile(base, base, next, new Set(['theme']))).toEqual(base)
+    expect(reconcile(form, base, next, new Set())).toEqual(form)
+    expect(reconcile(base, base, next, new Set())).toEqual(next)
+  })
+})
+
 describe('ThemeSync', () => {
-  it("applies the profile's theme once per session, then saves toggles", () => {
+  it("applies the account's saved theme once per session, then saves toggles", () => {
     action.savePreferencesAction.mockResolvedValue(saved({}))
-    const { unmount } = render(<ThemeSync theme="dark" />)
+    const { unmount } = render(<ThemeSync userId="u1" theme="dark" />)
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
 
     chooseTheme('light')
-    expect(action.savePreferencesAction).toHaveBeenCalledWith({
+    expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
       p_default_currency: null,
       p_number_format: null,
       p_theme: 'light',
     })
     unmount()
 
-    // Same session: the device's own choice (light) stands.
-    render(<ThemeSync theme="dark" />)
+    // Same session and account: the device's own choice (light) stands.
+    render(<ThemeSync userId="u1" theme="dark" />)
     expect(document.documentElement).toHaveAttribute('data-theme', 'light')
   })
 
-  it('without a readable profile it does nothing, and toggles stay local', () => {
-    render(<ThemeSync theme={null} />)
-    chooseTheme('dark')
-    expect(action.savePreferencesAction).not.toHaveBeenCalled()
-    expect(sessionStorage.getItem('theme-synced')).toBeNull()
+  it('another account in the same session gets its own theme', () => {
+    const { unmount } = render(<ThemeSync userId="u1" theme="dark" />)
+    unmount()
+    render(<ThemeSync userId="u2" theme="light" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+  })
+
+  it("nothing saved yet: the device's own choice stands", () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    document.documentElement.setAttribute('data-theme', 'dark')
+    render(<ThemeSync userId="u1" theme={null} />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
+
+  it('an explicitly saved System does clear a local choice', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    render(<ThemeSync userId="u1" theme="system" />)
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
   })
 })

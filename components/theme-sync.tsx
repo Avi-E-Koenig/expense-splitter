@@ -9,32 +9,41 @@ import {
   savedTheme,
 } from '@/lib/theme'
 
-const SYNCED_KEY = 'theme-synced'
+/** Per account: a second account in the same tab syncs its own theme. */
+export const syncedKey = (userId: string) => `theme-synced:${userId}`
 
 /**
- * The theme preference (#27) on a signed-in page:
- * - Once per browser session, the profile's theme is applied on this
- *   device if it differs (a new device, or a change made elsewhere). A
- *   new device shows its own default for a moment first: the inline
- *   script only knows localStorage.
- * - While mounted, the header's toggle saves its choice to the profile
- *   too, so the next device (or session) gets it.
- * Rendered only where the profile could be read (`theme` is null
- * otherwise): before the migration it does nothing.
+ * The theme preference (#27) on a signed-in page whose profile could be
+ * read:
+ * - Once per browser session and account, a theme the account has saved
+ *   is applied on this device if it differs (a new device, or a change
+ *   made elsewhere). With nothing saved yet (no row), the device's own
+ *   choice stands. A new device shows its own default for a moment
+ *   first: the inline script only knows localStorage.
+ * - While mounted, the header's toggle saves its choice to this account's
+ *   profile; the action refuses it if the session is someone else's now.
  */
-export function ThemeSync({ theme }: { theme: ThemePreference | null }) {
+export function ThemeSync({
+  userId,
+  theme,
+}: {
+  userId: string
+  /** The theme the account saved, or null when it saved none. */
+  theme: ThemePreference | null
+}) {
   useEffect(() => {
-    if (theme === null) return
     let synced = false
     try {
-      synced = sessionStorage.getItem(SYNCED_KEY) === '1'
-      sessionStorage.setItem(SYNCED_KEY, '1')
+      synced = sessionStorage.getItem(syncedKey(userId)) === '1'
+      sessionStorage.setItem(syncedKey(userId), '1')
     } catch {
       // No storage: sync on every load instead.
     }
-    if (!synced && savedTheme() !== theme) applyThemePreference(theme)
+    if (!synced && theme !== null && savedTheme() !== theme) {
+      applyThemePreference(theme)
+    }
     return registerThemeSaver((t) => {
-      void savePreferencesAction({
+      void savePreferencesAction(userId, {
         p_default_currency: null,
         p_number_format: null,
         p_theme: t,
@@ -42,6 +51,6 @@ export function ThemeSync({ theme }: { theme: ThemePreference | null }) {
         // Best effort: the choice is already saved on this device.
       })
     })
-  }, [theme])
+  }, [userId, theme])
   return null
 }

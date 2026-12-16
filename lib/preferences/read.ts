@@ -9,8 +9,11 @@ import {
 } from './contract'
 
 export type PreferencesRead =
-  /** The row (or the defaults, before the first save). */
-  | { status: 'ok'; preferences: Preferences }
+  /**
+   * The row's preferences, or the defaults before the first save. `saved`
+   * says which: a default isn't a choice (ThemeSync won't apply it).
+   */
+  | { status: 'ok'; preferences: Preferences; saved: boolean }
   /** The schema isn't there yet: settings can't be saved. */
   | { status: 'unavailable'; preferences: Preferences }
   /** Signed out, or the read failed: the defaults, for now. */
@@ -29,5 +32,9 @@ export function preferencesOfRead(
       preferences: DEFAULT_PREFERENCES,
     }
   }
-  return { status: 'ok', preferences: mergePreferences(data) }
+  return {
+    status: 'ok',
+    preferences: mergePreferences(data),
+    saved: data !== null && data !== undefined,
+  }
 }

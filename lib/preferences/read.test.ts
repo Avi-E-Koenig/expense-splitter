@@ -9,6 +9,7 @@ describe('preferencesOfRead', () => {
     ).toEqual({
       status: 'ok',
       preferences: { ...DEFAULT_PREFERENCES, theme: 'dark' },
+      saved: true,
     })
   })
 
@@ -16,6 +17,7 @@ describe('preferencesOfRead', () => {
     expect(preferencesOfRead(null, null)).toEqual({
       status: 'ok',
       preferences: DEFAULT_PREFERENCES,
+      saved: false,
     })
   })
 

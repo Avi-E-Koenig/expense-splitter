@@ -35,7 +35,12 @@ async function Settings() {
   const [read, h] = await Promise.all([loadPreferences(), headers()])
   return (
     <>
-      <ThemeSync theme={read.status === 'ok' ? read.preferences.theme : null} />
+      {read.status === 'ok' && (
+        <ThemeSync
+          userId={userId}
+          theme={read.saved ? read.preferences.theme : null}
+        />
+      )}
       {read.status === 'unavailable' && (
         <p className="rounded-md border border-border bg-bg-secondary p-3 text-sm">
           Settings can&rsquo;t be saved yet. Amounts use the format shown as
@@ -48,6 +53,7 @@ async function Settings() {
         </p>
       )}
       <SettingsForm
+        userId={userId}
         initial={read.preferences}
         currencies={SUPPORTED_CURRENCIES}
         autoLocale={acceptLanguageLocale(h.get('accept-language'))}
