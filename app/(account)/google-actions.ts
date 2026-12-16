@@ -9,8 +9,10 @@ import {
   GOOGLE_FLOW_MAX_AGE,
   GOOGLE_FLOW_PATH,
   type GoogleFlow,
-  encodeGoogleFlow,
+  isFlowId,
   isGoogleStartUrl,
+  sealGoogleFlow,
+  verifierCookieOf,
 } from '@/lib/auth/google-flow'
 import { landingPath, safeNext } from '@/lib/auth/redirect'
 import { supabasePublicConfig } from '@/lib/deploy-env'
@@ -33,12 +35,17 @@ const GUEST_CHANGED =
   'Who’s signed in here changed since this page opened. Reload it and check the account.'
 
 /**
- * Records the round trip for /auth/callback, then leaves for Google. Only
- * after Auth gave a start URL we recognise: a refusal leaves no cookie.
+ * Records the round trip for /auth/callback, sealed with the flow's code
+ * verifier (google-flow.ts), then leaves for Google. Only after Auth gave
+ * a start URL we recognise and the verifier was written: otherwise no
+ * cookie and a message.
  */
-async function leaveFor(url: string, flow: GoogleFlow): Promise<never> {
+async function leaveFor(url: string, flow: GoogleFlow): Promise<GoogleState> {
   const store = await cookies()
-  store.set(GOOGLE_FLOW_COOKIE, encodeGoogleFlow(flow), {
+  // The verifier supabase-js just wrote through this store.
+  const verifier = verifierCookieOf(store.getAll(), flow.flow)
+  if (!verifier) return { message: GENERIC_ERROR }
+  store.set(GOOGLE_FLOW_COOKIE, sealGoogleFlow(flow, verifier), {
     httpOnly: true,
     sameSite: 'lax',
     secure: serverCookieOptions(process.env).secure,
@@ -60,7 +67,7 @@ export async function continueWithGoogle(
 ): Promise<GoogleState> {
   if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
   const rawNext = text(data, 'next')
-  let url: string | null = null
+  let start: { url: string; flow: string } | null = null
   try {
     const supabase = await createActionClient()
     const { data: started, error } = await supabase.auth.signInWithOAuth({
@@ -68,15 +75,23 @@ export async function continueWithGoogle(
       options: { redirectTo: await callbackUrl(), skipBrowserRedirect: true },
     })
     const { url: supabaseUrl } = supabasePublicConfig(process.env)
-    if (!error && isGoogleStartUrl(started?.url, 'sign-in', supabaseUrl))
-      url = started.url
+    if (
+      !error &&
+      isGoogleStartUrl(started?.url, 'sign-in', supabaseUrl) &&
+      isFlowId(started.flowId)
+    )
+      start = { url: started.url, flow: started.flowId }
   } catch {
     // A broken config or cookie write: the same generic message.
   }
-  if (!url) return { message: GENERIC_ERROR }
+  if (!start) return { message: GENERIC_ERROR }
   // Without a next, "/": landingPath() can't see the account's groups
   // before it's signed in. redirect() throws, so this is outside the try.
-  return leaveFor(url, { mode: 'sign-in', next: safeNext(rawNext) })
+  return leaveFor(start.url, {
+    mode: 'sign-in',
+    next: safeNext(rawNext),
+    flow: start.flow,
+  })
 }
 
 /**
@@ -91,7 +106,7 @@ export async function saveGuestWithGoogle(
   data: FormData,
 ): Promise<GoogleState> {
   if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
-  let start: { url: string; guest: string } | GoogleState = {
+  let start: { url: string; guest: string; flow: string } | GoogleState = {
     message: GENERIC_ERROR,
   }
   try {
@@ -110,8 +125,12 @@ export async function saveGuestWithGoogle(
         options: { redirectTo: await callbackUrl() },
       })
       const { url: supabaseUrl } = supabasePublicConfig(process.env)
-      if (!error && isGoogleStartUrl(started?.url, 'link', supabaseUrl))
-        start = { url: started.url, guest: user.id }
+      if (
+        !error &&
+        isGoogleStartUrl(started?.url, 'link', supabaseUrl) &&
+        isFlowId(started.flowId)
+      )
+        start = { url: started.url, guest: user.id, flow: started.flowId }
     }
   } catch {
     start = { message: GENERIC_ERROR }
@@ -122,5 +141,6 @@ export async function saveGuestWithGoogle(
     guest: start.guest,
     // The guest's last group: the same user, so it's still theirs after.
     next: await landingPath(),
+    flow: start.flow,
   })
 }

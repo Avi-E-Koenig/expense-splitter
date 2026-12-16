@@ -1,14 +1,20 @@
 /**
  * Google sign-in and a guest saving their demo with Google (#18 part B).
- * Pure helpers shared by the Google actions and /auth/callback.
+ * Server-only helpers shared by the Google actions and /auth/callback.
  *
  * Before sending the browser to Google, the action records what the
  * round trip is for in an httpOnly cookie scoped to /auth/callback: a
- * sign-in, or a guest's link (with the guest's id). The callback reads it
- * once, always clears it, and for a link accepts only a session for that
- * same guest, no longer anonymous. Supabase's redirect_to stays exactly
- * the callback URL, so the allow-list never has to match a query string.
+ * sign-in, or a guest's link (with the guest's id), plus the PKCE flow id
+ * supabase-js gave it. The record is sealed with an HMAC keyed by that
+ * flow's code verifier (its cookie value), so it needs no new secret and
+ * is bound to the PKCE transaction: a record edited in the browser, or
+ * one from another flow, doesn't open, and the callback then refuses
+ * without exchanging anything. The callback exchanges the code with that
+ * flow id only, reads the record once and always clears it. Supabase's
+ * redirect_to stays exactly the callback URL, so the allow-list never has
+ * to match a query string.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isUuid } from '@/lib/uuid'
 import { safeNext } from './redirect'
 
@@ -18,19 +24,55 @@ export const GOOGLE_FLOW_PATH = '/auth/callback'
 export const GOOGLE_FLOW_MAX_AGE = 10 * 60
 
 export type GoogleFlow =
-  | { mode: 'sign-in'; next: string }
-  | { mode: 'link'; guest: string; next: string }
+  | { mode: 'sign-in'; next: string; flow: string }
+  | { mode: 'link'; guest: string; next: string; flow: string }
 
 const MAX_LENGTH = 2400
+/** supabase-js's PKCE flow ids (auth-js PKCE_FLOW_ID_PATTERN). */
+const FLOW_ID = /^[a-zA-Z0-9_-]{8,64}$/
+const MAC = /^[0-9a-f]{64}$/
 
-export const encodeGoogleFlow = (flow: GoogleFlow) => JSON.stringify(flow)
+export const isFlowId = (v: unknown): v is string =>
+  typeof v === 'string' && FLOW_ID.test(v)
+
+/** The cookie that holds a flow's code verifier: <storage key>-flow-<id>-code-verifier. */
+export function verifierCookieOf(
+  cookies: { name: string; value: string }[],
+  flowId: string,
+): string | null {
+  const suffix = `-flow-${flowId}-code-verifier`
+  const found = cookies.filter(
+    (c) => c.name.startsWith('sb-') && c.name.endsWith(suffix),
+  )
+  return found.length === 1 && found[0].value ? found[0].value : null
+}
+
+const macOf = (flow: GoogleFlow, verifier: string) =>
+  createHmac('sha256', verifier)
+    .update(
+      JSON.stringify([
+        flow.mode,
+        flow.mode === 'link' ? flow.guest : '',
+        flow.next,
+        flow.flow,
+      ]),
+    )
+    .digest('hex')
+
+/** The cookie value: the record and its MAC under the flow's verifier. */
+export const sealGoogleFlow = (flow: GoogleFlow, verifier: string) =>
+  JSON.stringify({ ...flow, mac: macOf(flow, verifier) })
 
 /**
- * The flow the cookie names, or null for anything else: not JSON, an
- * unknown mode, extra keys, a guest that isn't a user id. `next` is made
- * safe again: the cookie came back from the browser.
+ * The record the cookie holds, if it opens: strict JSON with only the
+ * expected keys, a guest that is a user id, a flow id whose verifier
+ * cookie is present, and a MAC that matches under that verifier. Anything
+ * else is null. `next` is made safe again: it came back from the browser.
  */
-export function parseGoogleFlow(raw: string | undefined): GoogleFlow | null {
+export function openGoogleFlow(
+  raw: string | undefined,
+  cookies: { name: string; value: string }[],
+): GoogleFlow | null {
   if (typeof raw !== 'string' || !raw || raw.length > MAX_LENGTH) return null
   let value: unknown
   try {
@@ -42,15 +84,25 @@ export function parseGoogleFlow(raw: string | undefined): GoogleFlow | null {
     return null
   const v = value as Record<string, unknown>
   const keys = Object.keys(v).sort().join(',')
-  if (typeof v.next !== 'string') return null
-  const next = safeNext(v.next)
-  if (v.mode === 'sign-in' && keys === 'mode,next') {
-    return { mode: 'sign-in', next }
+  if (typeof v.next !== 'string' || !isFlowId(v.flow)) return null
+  if (typeof v.mac !== 'string' || !MAC.test(v.mac)) return null
+  let flow: GoogleFlow
+  if (v.mode === 'sign-in' && keys === 'flow,mac,mode,next') {
+    flow = { mode: 'sign-in', next: v.next, flow: v.flow }
+  } else if (
+    v.mode === 'link' &&
+    keys === 'flow,guest,mac,mode,next' &&
+    isUuid(v.guest)
+  ) {
+    flow = { mode: 'link', guest: v.guest, next: v.next, flow: v.flow }
+  } else {
+    return null
   }
-  if (v.mode === 'link' && keys === 'guest,mode,next' && isUuid(v.guest)) {
-    return { mode: 'link', guest: v.guest, next }
-  }
-  return null
+  const verifier = verifierCookieOf(cookies, flow.flow)
+  if (!verifier) return null
+  const expected = Buffer.from(macOf(flow, verifier), 'hex')
+  if (!timingSafeEqual(expected, Buffer.from(v.mac, 'hex'))) return null
+  return { ...flow, next: safeNext(flow.next) }
 }
 
 /**

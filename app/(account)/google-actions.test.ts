@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GOOGLE_FLOW_COOKIE, parseGoogleFlow } from '@/lib/auth/google-flow'
+import { GOOGLE_FLOW_COOKIE, openGoogleFlow } from '@/lib/auth/google-flow'
 
 // D4: Google can't run in CI, so Auth is a mock. Real Google is Avi's one
 // manual check on production.
@@ -24,9 +24,13 @@ vi.mock('@/lib/auth/last-group', () => ({
 }))
 type Set = { name: string; value: string; options: Record<string, unknown> }
 const set: Set[] = []
+// What the action's cookie store holds: supabase-js writes the flow's
+// verifier through it (the mocks below do the same).
+const jar = new Map<string, string>()
+const jarCookies = () => [...jar].map(([name, value]) => ({ name, value }))
 vi.mock('next/headers', () => ({
   cookies: async () => ({
-    getAll: () => [],
+    getAll: jarCookies,
     set: (name: string, value: string, options: Record<string, unknown>) =>
       set.push({ name, value, options }),
   }),
@@ -45,6 +49,11 @@ const SUPABASE = 'http://127.0.0.1:54321'
 const AUTHORIZE = `${SUPABASE}/auth/v1/authorize?provider=google&code_challenge=c`
 const GOOGLE = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x'
 const GUEST = '5b0b6b9e-8f1c-4a57-9d3e-2f4a1c0e7b11'
+const FLOW = '0123456789abcdef0123456789abcdef'
+const writesVerifier = (url: string) => async () => {
+  jar.set(`sb-127-auth-token-flow-${FLOW}-code-verifier`, 'base64-dmVy')
+  return { data: { provider: 'google', url, flowId: FLOW }, error: null }
+}
 
 const form = (fields: Record<string, string>) => {
   const data = new FormData()
@@ -61,27 +70,23 @@ const flowCookie = () => {
     path: '/auth/callback',
     maxAge: 600,
   })
-  return parseGoogleFlow(cookie.value)
+  // Sealed under the verifier that was written: the callback can open it.
+  return openGoogleFlow(cookie.value, jarCookies())
 }
 
 beforeEach(() => {
   live = true
   set.length = 0
+  jar.clear()
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPABASE)
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test')
   for (const fn of Object.values(auth)) fn.mockReset()
-  auth.signInWithOAuth.mockResolvedValue({
-    data: { provider: 'google', url: AUTHORIZE },
-    error: null,
-  })
+  auth.signInWithOAuth.mockImplementation(writesVerifier(AUTHORIZE))
   auth.getUser.mockResolvedValue({
     data: { user: { id: GUEST, is_anonymous: true } },
     error: null,
   })
-  auth.linkIdentity.mockResolvedValue({
-    data: { provider: 'google', url: GOOGLE },
-    error: null,
-  })
+  auth.linkIdentity.mockImplementation(writesVerifier(GOOGLE))
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -111,14 +116,18 @@ describe('continueWithGoogle', () => {
         skipBrowserRedirect: true,
       },
     })
-    expect(flowCookie()).toEqual({ mode: 'sign-in', next: '/groups/x?tab=1' })
+    expect(flowCookie()).toEqual({
+      mode: 'sign-in',
+      next: '/groups/x?tab=1',
+      flow: FLOW,
+    })
   })
 
   it('keeps an unsafe next out of the cookie', async () => {
     await expect(
       continueWithGoogle({}, form({ next: '/a/..//evil.example' })),
     ).rejects.toThrow('REDIRECT')
-    expect(flowCookie()).toEqual({ mode: 'sign-in', next: '/' })
+    expect(flowCookie()).toEqual({ mode: 'sign-in', next: '/', flow: FLOW })
   })
 
   it.each([
@@ -134,6 +143,29 @@ describe('continueWithGoogle', () => {
     })
     expect(set).toEqual([])
   })
+
+  it.each([
+    [
+      'no verifier was written',
+      async () => ({ data: { url: AUTHORIZE, flowId: FLOW }, error: null }),
+    ],
+    [
+      'no flow id came back',
+      async () => {
+        jar.set(`sb-127-auth-token-flow-${FLOW}-code-verifier`, 'v')
+        return { data: { url: AUTHORIZE, flowId: null }, error: null }
+      },
+    ],
+  ])(
+    'when %s, nothing can be sealed: no cookie, no leaving',
+    async (_n, impl) => {
+      auth.signInWithOAuth.mockImplementation(impl)
+      expect(await continueWithGoogle({}, form({}))).toEqual({
+        message: expect.stringMatching(/went wrong/),
+      })
+      expect(set).toEqual([])
+    },
+  )
 
   it('a throwing client is the same message', async () => {
     auth.signInWithOAuth.mockRejectedValue(new Error('network'))
@@ -156,6 +188,7 @@ describe('saveGuestWithGoogle', () => {
       mode: 'link',
       guest: GUEST,
       next: '/groups/g1',
+      flow: FLOW,
     })
   })
 
