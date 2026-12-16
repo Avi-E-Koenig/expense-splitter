@@ -78,9 +78,14 @@ All are SECURITY DEFINER, with `search_path ''`. EXECUTE is revoked from `public
   7. `MEMBER_ACCOUNT_DELETED` (`account_deleted_at` set);
   8. `MEMBER_REMOVED` (`removed_at` set and `p_email` non-null);
   9. `DUPLICATE_EMAIL`.
-- **Removed members can't get an email.** A removed row has no email (rule 5), and it can't be given one, so restoring a member never brings back an invite set while they were removed. To invite a removed member, the owner restores them and then sets the email: by name with `add_member(..., p_email)`, or by id with `restore_member`, then `set_member_email`. A null `p_email` on a removed row is a no-op that succeeds, so cancelling an invite is always safe.
+- **Removed members can't get an email.** A removed row has no email (rule 5), and it can't be given one, so restoring a member never brings back an invite set while they were removed. To invite a removed member, the owner restores them and then sets the email: by name with `add_member(..., p_email)`, or by id with `restore_member`, then `set_member_email`. - **Which code wins.** Checks 5–9 run in the order listed and the first failure wins, whatever `p_email` is (null included):
+  - removed and linked (a linked member can be removed, keeping `user_id`) → `MEMBER_LINKED`;
+  - removed and account deleted → `MEMBER_ACCOUNT_DELETED`;
+  - removed, unlinked and not deleted, with a non-null `p_email` → `MEMBER_REMOVED`;
+  - removed, unlinked and not deleted, with a null `p_email` → succeeds as a no-op (below).
+    So a null "cancel" succeeds only on a row that could hold an invite. Linked and deleted rows refuse it the same way they refuse an address.
 - **Hash:** `{op: 'set_member_email', v: 1, actor, group, member, email}`, where `email` is the normalized address or null.
-- **Bumps `ledger_revision`**, since `invite_pending` changes.
+- **Bumps `ledger_revision` only when the stored email changes.** A call that stores what is already there writes its receipt and returns the current revision unchanged, and it doesn't bump. That covers null on a row without an email (any removed row; an active row with no invite) and the same normalized address again. A change, which flips `invite_pending` or swaps the address, bumps once.
 - Returns `{group_id, member_id, invite_pending, replayed, ledger_revision}`.
 
 ### `remove_member` (changed)
@@ -155,7 +160,9 @@ Every one of them settles its request, so the app may drop the request id. In th
 - **These never link:** an already-linked row, a removed row, an `account_deleted_at` row, a row in a group where the user is already a member.
 - **Repeat claim:** a second claim returns `[]` with no bump.
 - **Remove and restore:** remove clears the email; a restore by name without an email gives `invite_pending` false; the claim doesn't link it.
-  - **Regression, remove → set → restore:** `set_member_email` with an address on the removed row gives `MEMBER_REMOVED`, and the row keeps no email. After `restore_member`, `invite_pending` is false and the claim links nothing. With null on the removed row, the call succeeds and nothing changes.
+  - **Regression, remove → set → restore:** `set_member_email` with an address on the removed row gives `MEMBER_REMOVED`, and the row keeps no email. After `restore_member`, `invite_pending` is false and the claim links nothing. With null on the removed row, the call succeeds, nothing changes, and `ledger_revision` stays the same.
+  - **Precedence:** on a removed and linked row, `set_member_email` gives `MEMBER_LINKED` for null and for an address; on a removed and account-deleted row, `MEMBER_ACCOUNT_DELETED` for both.
+  - **No-op bump:** null on an active row without an email, and the same address set twice under different request ids, both leave `ledger_revision` unchanged. A real change bumps it exactly once.
 - **CHECK:** a direct insert or update (as the table owner, bypassing the RPCs) of an invalid address (`Sam@Example.com`, `x`, a non-ASCII one) fails with `check_violation`. Null passes.
 - **No enumeration:**
   - `set_member_email` and `add_member` give byte-identical results (apart from ids and revision) for an address with an account and one without;
