@@ -24,6 +24,7 @@ const UNSAFE = /[\\\u0000- \u007f]/
  */
 export const PROTECTED_PREFIXES: readonly string[] = [
   '/groups',
+  '/settings',
   '/update-password',
 ]
 

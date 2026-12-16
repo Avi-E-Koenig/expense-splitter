@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { useId } from 'react'
 import { memberLabels, money, moneyAxis, toMajor } from '@/lib/charts/format'
 import { linearScale } from '@/lib/charts/scale'
@@ -27,6 +28,7 @@ export function MemberChart({
   /** Shown when there is nothing to chart. */
   emptyMessage?: string
 }) {
+  const locale = useNumberLocale()
   const [box, width] = useWidth(640)
   const hatch = `hatch-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   // Two marks per member: paid at 2i, share at 2i + 1.
@@ -40,14 +42,16 @@ export function MemberChart({
   const { ticks, labels: tickLabels } = moneyAxis(
     Math.max(0, ...values),
     currency,
+    4,
+    locale,
   )
   const x = linearScale([0, ticks.at(-1)!], [M.left, width - M.right])
 
   const label = (mark: number) => {
     const r = rows[Math.floor(mark / 2)]
     return mark % 2 === 0
-      ? [r.name, `Paid ${money(r.paid, currency)}`]
-      : [r.name, `Share ${money(r.share, currency)}`]
+      ? [r.name, `Paid ${money(r.paid, currency, locale)}`]
+      : [r.name, `Share ${money(r.share, currency, locale)}`]
   }
   const barY = (mark: number) =>
     M.top + Math.floor(mark / 2) * ROW + 8 + (mark % 2) * (BAR + 4)
@@ -59,7 +63,7 @@ export function MemberChart({
   )
   const summary =
     fronted && fronted.paid > fronted.share
-      ? `${fronted.name} fronted the most: paid ${money(fronted.paid, currency)} against a ${money(fronted.share, currency)} share.`
+      ? `${fronted.name} fronted the most: paid ${money(fronted.paid, currency, locale)} against a ${money(fronted.share, currency, locale)} share.`
       : 'Everyone paid exactly their share.'
 
   // Distinct short labels; the export (which has no tooltips) gets a key
@@ -86,8 +90,8 @@ export function MemberChart({
           columns={['Member', 'Paid', 'Share']}
           rows={rows.map((r) => [
             r.removed ? `${r.name} (removed)` : r.name,
-            money(r.paid, currency),
-            money(r.share, currency),
+            money(r.paid, currency, locale),
+            money(r.share, currency, locale),
           ])}
         />
       }

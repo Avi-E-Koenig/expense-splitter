@@ -2,7 +2,7 @@
 
 import { Moon, Sun } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
-import { getTheme, setTheme, subscribeToTheme } from '@/lib/theme'
+import { chooseTheme, getTheme, subscribeToTheme } from '@/lib/theme'
 
 // The server can't know the theme, so its snapshot is null: the button
 // renders without aria-pressed, then React fills it in right after
@@ -18,7 +18,7 @@ export function ThemeToggle() {
       type="button"
       aria-label="Dark theme"
       aria-pressed={theme === null ? undefined : theme === 'dark'}
-      onClick={() => setTheme(getTheme() === 'dark' ? 'light' : 'dark')}
+      onClick={() => chooseTheme(getTheme() === 'dark' ? 'light' : 'dark')}
       className="inline-flex size-11 items-center justify-center rounded-md border border-border text-text-secondary hover:bg-bg-tertiary hover:text-text-primary"
     >
       <Moon aria-hidden className="size-5 dark:hidden" strokeWidth={1.75} />

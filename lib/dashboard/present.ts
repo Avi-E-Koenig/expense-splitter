@@ -1,18 +1,27 @@
 /**
  * Display helpers for the dashboard. Pure, so server and tests agree.
  *
- * The locale is fixed (en-US): the page is server-rendered, and a locale
- * taken from the server's environment could differ from the visitor's.
- * Per-visitor locales come with settings (#27).
+ * Amounts take the page's locale (#27: resolved on the server, the same
+ * for the HTML and the hydrated page), en-US by default; never the
+ * server's own environment, which could differ from the visitor's. Dates
+ * stay en-US.
  */
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 
-const LOCALE = 'en-US'
+const LOCALE = FALLBACK_LOCALE
 
-/** An amount's magnitude, with its currency's own decimals (JPY 0, USD 2). */
-export function money(minor: bigint, currency: CurrencyCode): string {
-  return formatMoney(minor < 0n ? -minor : minor, currency, LOCALE)
+/**
+ * An amount's magnitude, with its currency's own decimals (JPY 0, USD 2),
+ * in `locale` (the page's number format, #27; en-US by default).
+ */
+export function money(
+  minor: bigint,
+  currency: CurrencyCode,
+  locale: string = LOCALE,
+): string {
+  return formatMoney(minor < 0n ? -minor : minor, currency, locale)
 }
 
 export type Tone = 'owed' | 'owe' | 'settled'
@@ -25,10 +34,14 @@ export interface Position {
 }
 
 /** A net balance as tone + sign + magnitude: positive = others owe you. */
-export function position(net: bigint, currency: CurrencyCode): Position {
+export function position(
+  net: bigint,
+  currency: CurrencyCode,
+  locale: string = LOCALE,
+): Position {
   const tone: Tone = net > 0n ? 'owed' : net < 0n ? 'owe' : 'settled'
   const sign = tone === 'owed' ? '+' : tone === 'owe' ? '−' : ''
-  return { tone, sign, amount: money(net, currency) }
+  return { tone, sign, amount: money(net, currency, locale) }
 }
 
 const dayFormat = new Intl.DateTimeFormat(LOCALE, {

@@ -6,6 +6,7 @@
  * payment.
  */
 import { formatMoney } from '@/lib/money/format'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import type { RecordedSettlement, SettleContext } from './types'
 
 export function settledMessage(
@@ -17,7 +18,8 @@ export function settledMessage(
   const isMe = (id: string) => id === ctx.meId
   const from = result.from_member
   const to = result.to_member
-  const money = (minor: string) => formatMoney(BigInt(minor), ctx.currency)
+  const money = (minor: string) =>
+    formatMoney(BigInt(minor), ctx.currency, ctx.locale ?? FALLBACK_LOCALE)
 
   const who = isMe(from)
     ? `you paid ${name(to)}`

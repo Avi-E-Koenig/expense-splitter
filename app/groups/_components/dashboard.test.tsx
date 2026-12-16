@@ -71,7 +71,13 @@ describe('BalanceCard', () => {
     [{ paid: 1000n, owed: 1500n }, 'You owe', '−$5.00'],
     [{ paid: 1000n, owed: 1000n }, 'You are settled up', '$0.00'],
   ])('%o: words, sign and amount', (parts, words, amount) => {
-    render(<BalanceCard group={group} balance={balance('alex', parts)} />)
+    render(
+      <BalanceCard
+        locale="en-US"
+        group={group}
+        balance={balance('alex', parts)}
+      />,
+    )
     const card = screen.getByRole('region', { name: 'Your balance' })
     expect(card).toHaveTextContent(words)
     expect(card).toHaveTextContent(amount)
@@ -80,6 +86,7 @@ describe('BalanceCard', () => {
   it('shows what you paid and your share', () => {
     render(
       <BalanceCard
+        locale="en-US"
         group={group}
         balance={balance('alex', {
           paid: 112304n,
@@ -98,6 +105,7 @@ describe('MemberBalances', () => {
   it('shows each member with their coloured initials (spec 47)', () => {
     const { container } = render(
       <MemberBalances
+        locale="en-US"
         group={group}
         members={members}
         balances={map(
@@ -117,6 +125,7 @@ describe('MemberBalances', () => {
   it('says who owes and who is owed (nets sum to zero)', () => {
     render(
       <MemberBalances
+        locale="en-US"
         group={group}
         members={members}
         balances={map(
@@ -136,6 +145,7 @@ describe('MemberBalances', () => {
     const gone = member('gone', 'Gone Person', { removed: true })
     const { rerender } = render(
       <MemberBalances
+        locale="en-US"
         group={group}
         members={[gone]}
         balances={map(balance('gone'))}
@@ -144,6 +154,7 @@ describe('MemberBalances', () => {
     expect(screen.queryByText(/Gone Person/)).toBeNull()
     rerender(
       <MemberBalances
+        locale="en-US"
         group={group}
         members={[gone]}
         balances={map(balance('gone', { paid: 250n }))}
@@ -159,6 +170,7 @@ describe('MemberBalances', () => {
     expect(() =>
       render(
         <MemberBalances
+          locale="en-US"
           group={group}
           members={members}
           balances={map(balance('alex'))}
@@ -222,6 +234,7 @@ describe('ActivityList', () => {
   it('offers the CSV of the expenses listed, with the filters, only when there are some (#23)', () => {
     const { rerender } = render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={withGone}
         activity={[expense]}
@@ -235,6 +248,7 @@ describe('ActivityList', () => {
     expect(link).toHaveAttribute('download')
     rerender(
       <ActivityList
+        locale="en-US"
         group={group}
         members={withGone}
         activity={[]}
@@ -246,7 +260,12 @@ describe('ActivityList', () => {
 
   it('shows a foreign expense in both currencies, and its split on open', async () => {
     render(
-      <ActivityList group={group} members={withGone} activity={[expense]} />,
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withGone}
+        activity={[expense]}
+      />,
     )
     // The first item is the row; the split's own items follow it.
     const row = screen.getAllByRole('listitem')[0]
@@ -272,6 +291,7 @@ describe('ActivityList', () => {
   it("a past settlement keeps a removed member's name, either way round (spec 43)", () => {
     render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={withGone}
         activity={[
@@ -287,7 +307,12 @@ describe('ActivityList', () => {
 
   it('marks settlements and shows no conversion for the group currency', () => {
     render(
-      <ActivityList group={group} members={members} activity={[settlement]} />,
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={members}
+        activity={[settlement]}
+      />,
     )
     const row = screen.getByRole('listitem')
     expect(row).toHaveTextContent('Jordan Park paid Alex Chen (you)')
@@ -299,13 +324,21 @@ describe('ActivityList', () => {
   it('counts, and has an empty state', () => {
     const { rerender } = render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={withGone}
         activity={[expense, settlement]}
       />,
     )
     expect(screen.getByText('1 expense · 1 settlement')).toBeInTheDocument()
-    rerender(<ActivityList group={group} members={members} activity={[]} />)
+    rerender(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={members}
+        activity={[]}
+      />,
+    )
     expect(
       screen.getByText('No expenses or settlements yet.'),
     ).toBeInTheDocument()
@@ -323,6 +356,7 @@ describe('GroupHeader', () => {
     }
     render(
       <GroupHeader
+        locale="en-US"
         group={group}
         members={members}
         activity={[expense, settlement, second]}
@@ -336,7 +370,14 @@ describe('GroupHeader', () => {
   })
 
   it('one expense reads in the singular', () => {
-    render(<GroupHeader group={group} members={members} activity={[expense]} />)
+    render(
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={members}
+        activity={[expense]}
+      />,
+    )
     expect(screen.getByRole('banner')).toHaveTextContent('1 expense')
     expect(screen.getByRole('banner')).not.toHaveTextContent('1 expenses')
   })
@@ -357,7 +398,12 @@ describe('GroupHeader avatars (#94)', () => {
 
   it(`shows every face up to ${MAX_AVATARS}`, () => {
     const { container } = render(
-      <GroupHeader group={group} members={many(MAX_AVATARS)} activity={[]} />,
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={many(MAX_AVATARS)}
+        activity={[]}
+      />,
     )
     expect(faces(container).children).toHaveLength(MAX_AVATARS)
     expect(faces(container)).not.toHaveTextContent('+')
@@ -365,7 +411,12 @@ describe('GroupHeader avatars (#94)', () => {
 
   it('past that, the first few and a "+N" chip; every name is in the text', () => {
     const { container } = render(
-      <GroupHeader group={group} members={many(20)} activity={[]} />,
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={many(20)}
+        activity={[]}
+      />,
     )
     const shown = faces(container).children
     expect(shown).toHaveLength(MAX_AVATARS)
@@ -385,6 +436,7 @@ describe('GroupHeader avatars (#94)', () => {
   it('removed members are neither faces nor names', () => {
     const { container } = render(
       <GroupHeader
+        locale="en-US"
         group={group}
         members={[...many(2), member('gone', 'Gone Person', { removed: true })]}
         activity={[]}
@@ -399,6 +451,7 @@ describe('recurring badge (spec 85)', () => {
   it('marks a recurring expense, and only that one', () => {
     render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={members}
         activity={[
@@ -448,16 +501,19 @@ describe('GroupNav', () => {
     )
 
   it('marks the open group with aria-current and states each net in words', () => {
-    render(<GroupNav groups={groups} />)
+    render(<GroupNav locale="en-US" groups={groups} />)
     expect(links().map((l) => l.getAttribute('aria-current'))).toEqual([
       null,
       'page',
       null,
       null,
       null,
+      null,
     ])
     expect(links()[4]).toHaveAttribute('href', '/groups/new')
     expect(links()[4]).toHaveAccessibleName('New group')
+    expect(links()[5]).toHaveAttribute('href', '/settings')
+    expect(links()[5]).toHaveAccessibleName('Settings')
     expect(links()[0]).toHaveTextContent('you are owed +$216.46')
     expect(links()[1]).toHaveTextContent('you owe −$1.00')
     expect(links()[2]).toHaveTextContent('settled up $0.00')
@@ -466,15 +522,20 @@ describe('GroupNav', () => {
     expect(links()[1]).toHaveAttribute('href', '/groups/g2')
   })
 
+  it("formats each net in the page's locale (#27)", () => {
+    render(<GroupNav locale="de-DE" groups={groups} />)
+    expect(links()[0]).toHaveTextContent(/you are owed \+216,46\s\$/)
+  })
+
   it('matches an upper-case UUID in the URL', () => {
     const id = '591e30b5-c2c0-4c23-b9fd-609c2b5c7eba'
     pathname.value = `/groups/${id.toUpperCase()}`
-    render(<GroupNav groups={[{ ...group, id, yourNet: 0n }]} />)
+    render(<GroupNav locale="en-US" groups={[{ ...group, id, yourNet: 0n }]} />)
     expect(links()[0]).toHaveAttribute('aria-current', 'page')
   })
 
   it('choosing a group closes the list and returns focus to the button', async () => {
-    render(<GroupNav groups={groups} />)
+    render(<GroupNav locale="en-US" groups={groups} />)
     const button = screen.getByRole('button', {
       name: /Groups:\s*Apartment 4B/,
     })
@@ -489,7 +550,7 @@ describe('GroupNav', () => {
   })
 
   it('opens the mobile disclosure, and a new URL closes it', async () => {
-    const { rerender } = render(<GroupNav groups={groups} />)
+    const { rerender } = render(<GroupNav locale="en-US" groups={groups} />)
     const button = screen.getByRole('button', {
       name: /Groups:\s*Apartment 4B/,
     })
@@ -501,7 +562,7 @@ describe('GroupNav', () => {
     ).not.toHaveClass('hidden')
 
     pathname.value = '/groups/g3'
-    rerender(<GroupNav groups={groups} />)
+    rerender(<GroupNav locale="en-US" groups={groups} />)
     expect(
       screen.getByRole('button', { name: /Groups:\s*Birthday/ }),
     ).toHaveAttribute('aria-expanded', 'false')

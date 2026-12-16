@@ -37,6 +37,55 @@ export function setTheme(theme: Theme): void {
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
+/** Back to following the OS: the saved choice is removed. */
+export function clearTheme(): void {
+  document.documentElement.removeAttribute('data-theme')
+  try {
+    localStorage.removeItem(THEME_STORAGE_KEY)
+  } catch {
+    // Storage unavailable: nothing was saved there.
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT))
+}
+
+/** The choice saved on this device: light, dark, or system (none). */
+export function savedTheme(): Theme | 'system' {
+  try {
+    return parseTheme(localStorage.getItem(THEME_STORAGE_KEY)) ?? 'system'
+  } catch {
+    return (
+      parseTheme(document.documentElement.getAttribute('data-theme')) ??
+      'system'
+    )
+  }
+}
+
+type ThemeSaver = (theme: Theme | 'system') => void
+let saver: ThemeSaver | null = null
+
+/**
+ * Where a manual choice is also saved (#27: the profile), while a
+ * signed-in page has one registered. Returns the unregister function.
+ */
+export function registerThemeSaver(save: ThemeSaver): () => void {
+  saver = save
+  return () => {
+    if (saver === save) saver = null
+  }
+}
+
+/** A manual choice: applied and saved here, and on the profile if any. */
+export function chooseTheme(theme: Theme | 'system'): void {
+  applyThemePreference(theme)
+  saver?.(theme)
+}
+
+/** Applies a profile's theme preference (#27) on this device. */
+export function applyThemePreference(theme: Theme | 'system'): void {
+  if (theme === 'system') clearTheme()
+  else setTheme(theme)
+}
+
 /**
  * Notifies on anything that can change the visible theme: a toggle here, a
  * toggle in another tab (storage event) or an OS switch while following it.

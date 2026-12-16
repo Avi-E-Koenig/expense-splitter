@@ -22,9 +22,12 @@ const SURFACE = {
 
 /** Your position in the group first: net, then what you paid vs. your share. */
 export function BalanceCard({
+  locale,
   group,
   balance,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   group: Group
   balance: Balance
 }) {
@@ -44,7 +47,11 @@ export function BalanceCard({
         <div className="min-w-0">
           <p className="text-sm text-text-secondary">{HEADLINE[tone]}</p>
           <p className="text-3xl font-medium">
-            <SignedAmount net={balance.net} currency={group.currency} />
+            <SignedAmount
+              locale={locale}
+              net={balance.net}
+              currency={group.currency}
+            />
           </p>
           <p className="mt-1 text-xs text-text-secondary">{DETAIL[tone]}</p>
         </div>
@@ -53,13 +60,21 @@ export function BalanceCard({
         <div>
           <dt className="text-text-secondary">You paid</dt>
           <dd className="font-medium">
-            <Money minor={balance.paid} currency={group.currency} />
+            <Money
+              locale={locale}
+              minor={balance.paid}
+              currency={group.currency}
+            />
           </dd>
         </div>
         <div>
           <dt className="text-text-secondary">Your share</dt>
           <dd className="font-medium">
-            <Money minor={balance.owed} currency={group.currency} />
+            <Money
+              locale={locale}
+              minor={balance.owed}
+              currency={group.currency}
+            />
           </dd>
         </div>
       </dl>

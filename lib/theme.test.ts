@@ -1,6 +1,10 @@
 import {
+  applyThemePreference,
+  chooseTheme,
   getTheme,
   parseTheme,
+  registerThemeSaver,
+  savedTheme,
   setTheme,
   subscribeToTheme,
   THEME_SCRIPT,
@@ -147,5 +151,45 @@ describe('subscribeToTheme', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'other' }))
     expect(onChange).not.toHaveBeenCalled()
     unsubscribe()
+  })
+})
+
+describe('the theme preference (#27)', () => {
+  beforeEach(() => {
+    mockOs(false)
+    localStorage.clear()
+    html().removeAttribute('data-theme')
+  })
+
+  it('system clears the saved choice; light and dark save it', () => {
+    applyThemePreference('dark')
+    expect(html()).toHaveAttribute('data-theme', 'dark')
+    expect(savedTheme()).toBe('dark')
+    applyThemePreference('system')
+    expect(html()).not.toHaveAttribute('data-theme')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+    expect(savedTheme()).toBe('system')
+  })
+
+  it('a choice is also handed to the registered saver, until it unregisters', () => {
+    const save = vi.fn()
+    const unregister = registerThemeSaver(save)
+    chooseTheme('dark')
+    expect(save).toHaveBeenCalledWith('dark')
+    unregister()
+    chooseTheme('light')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(html()).toHaveAttribute('data-theme', 'light')
+  })
+
+  it("an older saver's unregister doesn't remove a newer one", () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const unregisterFirst = registerThemeSaver(first)
+    registerThemeSaver(second)
+    unregisterFirst()
+    chooseTheme('dark')
+    expect(second).toHaveBeenCalledWith('dark')
+    expect(first).not.toHaveBeenCalled()
   })
 })

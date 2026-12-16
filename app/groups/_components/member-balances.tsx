@@ -16,10 +16,13 @@ const YOUR_VERB = { owed: 'are owed', owe: 'owe', settled: 'settled up' }
  * that can settle ("Pay Alex"). Outside one, those render nothing.
  */
 export function MemberBalances({
+  locale,
   group,
   members,
   balances,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   group: Group
   members: Member[]
   balances: Map<string, Balance>
@@ -68,6 +71,7 @@ export function MemberBalances({
                 <span>{(m.isYou ? YOUR_VERB : VERB)[tone]}</span>
                 {tone !== 'settled' && (
                   <SignedAmount
+                    locale={locale}
                     net={value}
                     currency={group.currency}
                     className="font-medium"
