@@ -1,8 +1,9 @@
 import Link from 'next/link'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { ThemeSync } from '@/components/theme-sync'
 import { loadGroupList } from '@/lib/dashboard/queries'
-import { pageLocale } from '@/lib/preferences/server'
+import { loadPreferences, pageLocale } from '@/lib/preferences/server'
 import { GroupNav } from './_components/group-nav'
 
 /**
@@ -50,6 +51,17 @@ function PrivacyLink() {
 async function Nav() {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
-  const [groups, locale] = await Promise.all([loadGroupList(), pageLocale()])
-  return <GroupNav groups={groups} locale={locale} />
+  const [groups, locale, read] = await Promise.all([
+    loadGroupList(),
+    pageLocale(),
+    loadPreferences(),
+  ])
+  return (
+    <>
+      {/* The profile's theme (#27), applied once per session; the header's
+          toggle saves to it while a group page is open. */}
+      <ThemeSync theme={read.status === 'ok' ? read.preferences.theme : null} />
+      <GroupNav groups={groups} locale={locale} />
+    </>
+  )
 }
