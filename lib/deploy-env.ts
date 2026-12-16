@@ -26,11 +26,11 @@ const CREDENTIAL_NAME =
   /SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|ACCESS_TOKEN|DATABASE_URL|POSTGRES_/
 
 /**
- * Extra names that are never public. Server-side these stay allowed by
- * name (Vercel's own VERCEL_OIDC_TOKEN is one), but in a browser variable
- * an API key or token is always a leak. PUBLISHABLE_KEY and SITE_KEY pass.
+ * API key and token names. In a browser variable always a leak; server-side
+ * a credential too, except Vercel's own listed system tokens
+ * (VERCEL_SYSTEM_TOKENS). PUBLISHABLE_KEY and SITE_KEY pass.
  */
-const PUBLIC_CREDENTIAL_NAME = /API_KEY|TOKEN/
+const API_KEY_OR_TOKEN_NAME = /API_KEY|TOKEN/
 /** Values that must never ship in a NEXT_PUBLIC_* (browser) variable. */
 const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
 const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
@@ -93,6 +93,13 @@ export function supabaseRefOf(env: Env): string | null {
   return HOSTED_SUPABASE_HOST.exec(url.hostname)?.[1] ?? null
 }
 
+/**
+ * Vercel's own system variables whose names look like a credential but
+ * that Vercel itself injects into every deployment, previews included (#38).
+ * By exact name: a new VERCEL_*_TOKEN is not trusted until it's listed.
+ */
+const VERCEL_SYSTEM_TOKENS = new Set(['VERCEL_OIDC_TOKEN'])
+
 /** Names (never values) of set variables that look like credentials. */
 export function credentialNames(env: Env): string[] {
   return Object.keys(env)
@@ -100,7 +107,10 @@ export function credentialNames(env: Env): string[] {
     .filter(
       (name) =>
         FORBIDDEN_OUTSIDE_PRODUCTION.has(name) ||
-        (!name.startsWith('NEXT_PUBLIC_') && CREDENTIAL_NAME.test(name)),
+        (!name.startsWith('NEXT_PUBLIC_') &&
+          (CREDENTIAL_NAME.test(name) ||
+            (API_KEY_OR_TOKEN_NAME.test(name) &&
+              !VERCEL_SYSTEM_TOKENS.has(name)))),
     )
     .sort()
 }
@@ -119,7 +129,7 @@ export function publicCredentialNames(env: Env): string[] {
       return (
         FORBIDDEN_OUTSIDE_PRODUCTION.has(bare) ||
         CREDENTIAL_NAME.test(bare) ||
-        PUBLIC_CREDENTIAL_NAME.test(bare) ||
+        API_KEY_OR_TOKEN_NAME.test(bare) ||
         SECRET_VALUE.test(env[name]!.trim())
       )
     })
