@@ -776,6 +776,33 @@ describe('post-migrate checks', () => {
          check (rate > 0 and rate <= 1000000000)`,
       /fx: constraints differ/,
     ],
+    // NOT NULL is no pg_constraint row on PG17: pinned per column.
+    [
+      'fx_snapshot_rates.rate nullable',
+      'alter table public.fx_snapshot_rates alter column rate drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.provider_updated_at nullable',
+      'alter table public.fx_snapshots alter column provider_updated_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.next_update_at nullable',
+      'alter table public.fx_snapshots alter column next_update_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.fetched_at nullable',
+      'alter table public.fx_snapshots alter column fetched_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'quote under the default collation',
+      `alter table public.fx_snapshot_rates
+         alter column quote type text collate "default"`,
+      /fx: columns, NOT NULL or collation differ/,
+    ],
     [
       'no cap on next_update_at',
       'alter table public.fx_snapshots drop constraint fx_snapshots_check',

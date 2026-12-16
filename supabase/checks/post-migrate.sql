@@ -803,6 +803,28 @@ begin
   if found is distinct from want then
     raise exception 'fx: constraints differ: %', found;
   end if;
+  -- NOT NULL is no pg_constraint row on PG17, so it is pinned here: every
+  -- column of both tables is required (a CHECK accepts NULL), and quote
+  -- compares byte-wise (COLLATE "C", what fx_pair's lookups use).
+  select array_agg(format('%s.%s|%s|%s', c.relname, a.attname, a.attnotnull,
+                          a.attcollation::regcollation)
+                   order by c.relname, a.attname)
+    into found
+    from pg_catalog.pg_attribute a
+    join pg_catalog.pg_class c on c.oid = a.attrelid
+   where c.oid in ('public.fx_snapshots'::regclass,
+                   'public.fx_snapshot_rates'::regclass)
+     and a.attnum > 0 and not a.attisdropped;
+  if found is distinct from array[
+       'fx_snapshot_rates.quote|t|"C"',
+       'fx_snapshot_rates.rate|t|-',
+       'fx_snapshot_rates.snapshot_id|t|-',
+       'fx_snapshots.fetched_at|t|-',
+       'fx_snapshots.id|t|-',
+       'fx_snapshots.next_update_at|t|-',
+       'fx_snapshots.provider_updated_at|t|-'] then
+    raise exception 'fx: columns, NOT NULL or collation differ: %', found;
+  end if;
 
   select count(*) into n from pg_catalog.pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname = 'fx_pair';

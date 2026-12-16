@@ -3,6 +3,8 @@
 // once, half-even, 12 decimals) and fx_pair, the one read path, as real
 // users through the API. Snapshots are written here as the table owner
 // (pool), as the later refresher RPCs will: no API role can write them.
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { roundHalfEven } from '@/lib/money/convert'
 import { anonymousUser, permanentUser, rest, rows, type User } from './api'
 import { expectError, rpc } from './groups'
@@ -292,6 +294,49 @@ describe('fx_pair', () => {
       const res = await pair(user, from, to)
       expect(res.status).toBe(400)
       expect(res.body).toMatchObject({ message })
+    }
+  })
+
+  it('finds each leg through the (snapshot_id, quote) key', async () => {
+    // fx_pair's own query, from the migration, with its two locals as
+    // parameters. Seq scans off: on tables this small the planner would
+    // scan anyway; the point is whether the key CAN serve the lookup
+    // (with quote under another collation than the comparison, it can't).
+    const migration = readFileSync(
+      fileURLToPath(
+        new URL(
+          '../../supabase/migrations/20261215200013_fx_snapshots.sql',
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    )
+    const query = /^ {2}select s\.id, s\.provider_updated_at[\s\S]*?limit 1;$/m
+      .exec(migration)![0]
+      .replace(/\s+into v_snapshot\n/, '\n')
+      .replace(/v_from/g, '$1::text')
+      .replace(/v_to/g, '$2::text')
+      .replace(/;$/, '')
+    await snapshot('2026-12-15T00:00:01Z', { EUR: '0.9', JPY: '150' })
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('set local enable_seqscan = off')
+      const { rows: plan } = await client.query<{ 'QUERY PLAN': string }>(
+        `explain (costs off) ${query}`,
+        ['EUR', 'JPY'],
+      )
+      const text = plan.map((p) => p['QUERY PLAN']).join('\n')
+      // Both legs (rf, rt) are read through the key with quote as an
+      // index condition, whatever join order the planner picks; quote is
+      // never a mere filter.
+      const conditions = text.match(/Index Cond: .*quote = /g) ?? []
+      expect(conditions, text).toHaveLength(2)
+      expect(text).not.toMatch(/Filter: .*quote/)
+      expect(text).not.toMatch(/Seq Scan on fx_snapshot_rates/)
+    } finally {
+      await client.query('rollback')
+      client.release()
     }
   })
 

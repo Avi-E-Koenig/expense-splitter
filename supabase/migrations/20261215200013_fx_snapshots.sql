@@ -34,10 +34,12 @@ create table public.fx_snapshots (
 
 -- 1 USD = rate quote. Same bounds as expenses.fx_rate: NaN by name (it
 -- sorts above every number), > 0 and <= 1e9 (so neither infinity), at most
--- 12 decimals. quote: a supported code other than USD.
+-- 12 decimals. quote: a supported code other than USD, COLLATE "C" so
+-- fx_pair's byte-wise lookups (quote collate "C" = …) can use the primary
+-- key; under the default collation they could not.
 create table public.fx_snapshot_rates (
   snapshot_id bigint not null references public.fx_snapshots (id),
-  quote text not null
+  quote text collate "C" not null
     check (quote <> 'USD' and money.minor_units(quote) >= 0),
   rate numeric not null
     check (rate <> 'NaN' and rate > 0 and rate <= 1000000000
