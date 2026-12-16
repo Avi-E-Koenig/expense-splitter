@@ -165,6 +165,25 @@ describe('CategoriesManager: adding', () => {
     )
   })
 
+  it('an icon refusal focuses the chosen icon, which carries the error', async () => {
+    action.createCategoryAction.mockResolvedValue({
+      status: 'rejected',
+      code: 'ICON_INVALID',
+      field: 'icon',
+      message: 'Choose an icon.',
+    })
+    render(<CategoriesManager {...props} />)
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'X')
+    await userEvent.click(screen.getByRole('button', { name: 'Add category' }))
+    const dots = screen.getByRole('radio', { name: 'Dots' })
+    await waitFor(() => expect(dots).toHaveFocus())
+    expect(dots).toHaveAccessibleDescription('Choose an icon.')
+    expect(screen.getByRole('group', { name: 'Icon' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+  })
+
   it('at 50 the form is off and says why', () => {
     const many: GroupCategory[] = Array.from({ length: 50 }, (_, i) => ({
       id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,

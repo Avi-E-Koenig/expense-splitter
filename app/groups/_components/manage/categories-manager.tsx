@@ -301,14 +301,24 @@ function AddCategory({
   const [refusedAt, setRefusedAt] = useState<number | null>(null)
   const full = ownCount >= CATEGORY_LIMIT
   const blocked = full || refusedAt === ownCount
-  // The name field takes focus after a send, but it is disabled while the
-  // send is pending: focus it once that's over.
+  // After a send, focus goes to the name (saved: ready for the next one;
+  // refused on the name) or to the chosen icon (refused on the icon). Both
+  // are disabled while the send is pending: focus once that's over.
+  const iconGroup = useRef<HTMLFieldSetElement>(null)
+  // Set before the send, read once it's over: the rejection is state from
+  // the same update as `pending`, so the target can't race the await.
   const refocus = useRef(false)
   useEffect(() => {
     if (create.pending || !refocus.current) return
     refocus.current = false
-    nameField.current?.focus()
-  }, [create.pending])
+    if (create.rejection?.field === 'icon') {
+      iconGroup.current
+        ?.querySelector<HTMLInputElement>('input:checked')
+        ?.focus()
+    } else {
+      nameField.current?.focus()
+    }
+  }, [create.pending, create.rejection])
 
   const fieldError = (field: 'name' | 'icon') =>
     create.rejection?.field === field ? create.rejection.message : undefined
@@ -326,6 +336,7 @@ function AddCategory({
     }
     setNameError(undefined)
     const trimmed = name.trim()
+    refocus.current = true
     const outcome = await create.submit({
       p_group_id: groupId,
       p_name: trimmed,
@@ -342,9 +353,6 @@ function AddCategory({
       setRefusedAt(ownCount)
       router.refresh()
     }
-    // Saved: ready for the next one. Refused: back to the name, unless
-    // the icon was the problem. Once the form is enabled again.
-    refocus.current = outcome.status !== 'rejected' || outcome.field !== 'icon'
   }
 
   return (
@@ -389,6 +397,7 @@ function AddCategory({
           <FieldError id={`${id}-name-error`} text={shownNameError} />
         </div>
         <fieldset
+          ref={iconGroup}
           aria-describedby={iconError ? `${id}-icon-error` : undefined}
           aria-invalid={iconError ? true : undefined}
         >
@@ -405,6 +414,8 @@ function AddCategory({
                   value={i.name}
                   checked={icon === i.name}
                   onChange={() => setIcon(i.name)}
+                  // Focus lands on a radio, so the error is said there too.
+                  aria-describedby={iconError ? `${id}-icon-error` : undefined}
                   className="sr-only"
                 />
                 <CategoryIcon name={i.name} />
