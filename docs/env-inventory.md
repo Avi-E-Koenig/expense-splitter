@@ -52,6 +52,7 @@ Both environments accept deployments from `main` only. No account-wide Supabase 
 | `SUPABASE_SECRET_KEY`                           | Secret | env `staging`                   | Hosted auth acceptance (#75): test users via the admin API. Staging's key only; set once by the maintainer (release.md), not by `setup-deploy-secrets.sh` |
 | `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                                                                                                                   |
 | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                                                                                                                            |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`          | Var    | env `production`                | The release's read-only auth settings check (#45)                                                                                                         |
 
 The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. In the release, staging's `SUPABASE_SECRET_KEY` is set on the hosted acceptance step only. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
 
