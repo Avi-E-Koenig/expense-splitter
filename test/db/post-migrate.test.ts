@@ -452,8 +452,13 @@ describe('post-migrate checks', () => {
       /account_deleted_at not readable or not in the snapshot\/list/,
     ],
     [
+      'the deletion marker readable',
+      'grant select on public.account_deletions to authenticated',
+      /account_deletions column grants are wrong/,
+    ],
+    [
       'delete_account_data for anon',
-      'grant execute on function public.delete_account_data() to anon',
+      'grant execute on function public.delete_account_data(text) to anon',
       /definer\/EXECUTE wrong/,
     ],
     // #27: preferences.

@@ -1,10 +1,10 @@
 // Deleting an account (#28) as real users through the API:
-// account_deletion_preview() and delete_account_data(), no-argument
-// SECURITY DEFINERs on auth.uid(). Owned groups pass to the oldest active,
-// linked, non-anonymous member (created_at, then id) or are deleted, even
+// account_deletion_preview() and delete_account_data(p_plan), SECURITY
+// DEFINERs on auth.uid() (no target id; p_plan is the preview's hash).
+// Owned groups pass to the oldest active, linked, non-anonymous member (created_at, then id) or are deleted, even
 // unsettled; every member row of the user becomes name-only
 // (account_deleted_at); created_by goes, receipts and the guest seed go.
-// A re-run returns [] and writes nothing. Afterwards the Auth user can be
+// A re-run returns [] and deletes nothing. Afterwards the Auth user can be
 // deleted (delete from auth.users stands in for auth.admin.deleteUser).
 import { randomUUID } from 'node:crypto'
 import { anonymousUser, permanentUser, rest, type User } from './api'
@@ -56,7 +56,14 @@ async function blockedOnAdvisoryLock(fn: string, ms = 5_000) {
 }
 
 const preview = (who: User | null) => rpc(who, 'account_deletion_preview', {})
-const deleteData = (who: User | null) => rpc(who, 'delete_account_data', {})
+type Preview = { plan: string | null; groups: Outcome[] }
+const planOf = async (who: User | null) =>
+  who ? (((await preview(who)).body as Preview | null)?.plan ?? null) : null
+/** As the app does: confirm the plan the preview just showed. */
+const deleteData = async (who: User | null, plan?: string | null) =>
+  rpc(who, 'delete_account_data', {
+    p_plan: plan === undefined ? await planOf(who) : plan,
+  })
 
 /** Add a member by name as `owner`, linked to `user` (as #19 would). */
 async function linked(
@@ -94,6 +101,86 @@ async function spend(owner: User, g: CreateResult, participants: string[]) {
   })
   expect(res.status).toBe(200)
   return (res.body as { expense_id: string }).expense_id
+}
+
+/**
+ * delete_account_data inside a held transaction, as the app would call it:
+ * a fresh amr in the claims and the plan the preview shows right now.
+ */
+async function deleteInTransaction(
+  tx: Awaited<ReturnType<typeof userTransaction>>,
+  who: User,
+) {
+  const plan = await planOf(who)
+  await tx.query(`select set_config('request.jwt.claims', $1, true)`, [
+    JSON.stringify({
+      sub: who.id,
+      role: 'authenticated',
+      is_anonymous: false,
+      amr: [{ method: 'password', timestamp: Math.floor(Date.now() / 1000) }],
+    }),
+  ])
+  await tx.query(`select public.delete_account_data($1)`, [plan])
+}
+
+/**
+ * A permanent user whose sign-in is `ageSeconds` old: the session's amr
+ * claim is backdated, then the session is refreshed, so the new JWT
+ * carries the old timestamp (as a long-lived browser session would).
+ */
+async function agedUser(ageSeconds: number): Promise<User> {
+  const api = process.env.API_URL!
+  const key = process.env.PUBLISHABLE_KEY!
+  const service = process.env.SERVICE_ROLE_KEY!
+  const email = `aged-${randomUUID()}@example.test`
+  const password = randomUUID()
+  const post = async (path: string, body: unknown, admin = false) => {
+    const res = await fetch(`${api}${path}`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        apikey: admin ? service : key,
+        ...(admin ? { authorization: `Bearer ${service}` } : {}),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    expect(res.status).toBe(200)
+    return (await res.json()) as {
+      access_token: string
+      refresh_token: string
+      user: { id: string }
+    }
+  }
+  await post(
+    '/auth/v1/admin/users',
+    { email, password, email_confirm: true },
+    true,
+  )
+  const first = await post('/auth/v1/token?grant_type=password', {
+    email,
+    password,
+    gotrue_meta_security: { captcha_token: 'test-token' },
+  })
+  const { session_id } = JSON.parse(
+    Buffer.from(first.access_token.split('.')[1]!, 'base64url').toString(),
+  ) as { session_id: string }
+  const { rowCount } = await pool.query(
+    `update auth.mfa_amr_claims
+        set created_at = now() - make_interval(secs => $2),
+            updated_at = now() - make_interval(secs => $2)
+      where session_id = $1`,
+    [session_id, ageSeconds],
+  )
+  expect(rowCount).toBe(1)
+  const refreshed = await post('/auth/v1/token?grant_type=refresh_token', {
+    refresh_token: first.refresh_token,
+  })
+  return {
+    id: refreshed.user.id,
+    token: refreshed.access_token,
+    anonymous: false,
+  }
 }
 
 describe('delete account', () => {
@@ -146,8 +233,9 @@ describe('delete account', () => {
       void high
       const rev = await revision(g.group_id)
       const res = await preview(me)
+      expect((res.body as Preview).plan).toMatch(/^[0-9a-f]{64}$/)
       expect(res.status).toBe(200)
-      expect(res.body).toEqual([
+      expect((res.body as Preview).groups).toEqual([
         {
           group_id: g.group_id,
           name: 'Flat',
@@ -230,7 +318,7 @@ describe('delete account', () => {
     const other = await linked(me, g.group_id, 'Guesty', guest)
     await spend(me, g, [g.member_id, other])
     const p = await preview(me)
-    expect(p.body).toEqual([
+    expect((p.body as Preview).groups).toEqual([
       {
         group_id: g.group_id,
         name: 'Solo',
@@ -240,7 +328,7 @@ describe('delete account', () => {
       },
     ])
     const res = await deleteData(me)
-    expect(res.body).toEqual(p.body)
+    expect(res.body).toEqual((p.body as Preview).groups)
     const { rowCount } = await pool.query(
       `select 1 from public.groups where id = $1`,
       [g.group_id],
@@ -334,6 +422,100 @@ describe('delete account', () => {
     ).rejects.toThrow(/groups_owner_id_fkey/)
   })
 
+  describe('GPT on #114: freshness and the confirmed plan', () => {
+    it('REAUTH_REQUIRED through PostgREST when the sign-in is over 10 minutes old', async () => {
+      const me = await agedUser(601)
+      const g = await newGroup(me)
+      expectError(await deleteData(me), '42501', 'REAUTH_REQUIRED')
+      // Nothing happened: still my group, no marker.
+      expect((await rest(me, 'groups?select=id')).body).toEqual([
+        { id: g.group_id },
+      ])
+      const { rows } = await pool.query(
+        `select 1 from public.account_deletions where user_id = $1`,
+        [me.id],
+      )
+      expect(rows).toEqual([])
+    })
+
+    it('a sign-in 9 minutes old is fresh enough', async () => {
+      const me = await agedUser(540)
+      await newGroup(me)
+      expect((await deleteData(me)).status).toBe(200)
+      await pool.query(`delete from auth.users where id = $1`, [me.id])
+    })
+
+    it('PLAN_CHANGED when the successor leaves between preview and delete', async () => {
+      const me = await permanentUser()
+      const heir = await permanentUser()
+      const g = await newGroup(me)
+      const heirMember = await linked(me, g.group_id, 'Heir', heir)
+      await spend(me, g, [g.member_id, heirMember])
+      const shown = await planOf(me)
+      // The heir leaves: the transfer would now be a deletion of debts.
+      await pool.query(
+        `update public.members set removed_at = now() where id = $1`,
+        [heirMember],
+      )
+      expectError(await deleteData(me, shown), '22023', 'PLAN_CHANGED')
+      expect((await rest(me, 'groups?select=id')).body).toEqual([
+        { id: g.group_id },
+      ])
+      // Confirming the new plan deletes it.
+      const fresh = await planOf(me)
+      expect(fresh).not.toBe(shown)
+      const done = await deleteData(me, fresh)
+      expect((done.body as Outcome[])[0]).toMatchObject({
+        outcome: 'delete',
+        unsettled: true,
+      })
+    })
+
+    it('PLAN_CHANGED for a missing plan, or a new owned group', async () => {
+      const me = await permanentUser()
+      await newGroup(me)
+      expectError(await deleteData(me, null), '22023', 'PLAN_CHANGED')
+      const shown = await planOf(me)
+      await newGroup(me, { p_name: 'Late' })
+      expectError(await deleteData(me, shown), '22023', 'PLAN_CHANGED')
+    })
+
+    it('a retry after the data step needs no new confirmation', async () => {
+      const me = await permanentUser()
+      await newGroup(me)
+      const shown = await planOf(me)
+      expect((await deleteData(me, shown)).status).toBe(200)
+      // The Auth delete "failed": the app retries with the old plan.
+      const again = await deleteData(me, shown)
+      expect(again.status).toBe(200)
+      expect(again.body).toEqual([])
+    })
+
+    it('the deletion marker: set by delete (not preview), upserted on a re-run, gone with the Auth user', async () => {
+      const me = await permanentUser()
+      await newGroup(me)
+      const marker = async () =>
+        (
+          await pool.query<{ started_at: Date }>(
+            `select started_at from public.account_deletions where user_id = $1`,
+            [me.id],
+          )
+        ).rows
+      await preview(me)
+      expect(await marker()).toEqual([])
+      await deleteData(me)
+      const [first] = await marker()
+      expect(first).toBeDefined()
+      await deleteData(me)
+      const [second] = await marker()
+      expect(second!.started_at.getTime()).toBeGreaterThanOrEqual(
+        first!.started_at.getTime(),
+      )
+      await pool.query(`delete from auth.users where id = $1`, [me.id])
+      expect(await marker()).toEqual([])
+    })
+  })
+
   describe('races, under the locks', () => {
     it('create_group waits behind it on the owned-groups lock', async () => {
       const me = await permanentUser()
@@ -341,7 +523,7 @@ describe('delete account', () => {
       const A = await userTransaction(me)
       let aEnded = false
       try {
-        await A.query(`select public.delete_account_data()`)
+        await deleteInTransaction(A, me)
         const B = rpc(me, 'create_group', {
           p_request_id: randomUUID(),
           p_name: 'Late',
@@ -370,7 +552,7 @@ describe('delete account', () => {
       const A = await userTransaction(me)
       let aEnded = false
       try {
-        await A.query(`select public.delete_account_data()`)
+        await deleteInTransaction(A, me)
         const B = rpc(owner, 'add_member', {
           p_group_id: g.group_id,
           p_request_id: randomUUID(),
