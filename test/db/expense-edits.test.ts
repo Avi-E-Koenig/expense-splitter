@@ -370,7 +370,8 @@ describe('expense edits and deletes', () => {
       const f = await seededGroup(user, 'grp_japan_2024')
       const { rows } = await pool.query<{ id: string; payer: string }>(
         `select id, payer_member_id as payer from public.expenses
-          where group_id = $1 and currency = 'JPY' limit 1`,
+          where group_id = $1 and currency = 'JPY' and split_type = 'equal'
+          limit 1`,
         [f.groupId],
       )
       const e = rows[0]!
@@ -398,6 +399,58 @@ describe('expense edits and deletes', () => {
       })
       expect((res.body as UpdateResult).group_amount_minor).toBe('2010')
     })
+  })
+
+  it('SPLIT_TYPE_NOT_EDITABLE (400) for a non-equal expense until #10; its splits stay', async () => {
+    const user = await anonymousUser()
+    const f = await seededGroup(user, 'grp_apt_4b')
+    const { rows } = await pool.query<{ id: string; payer: string }>(
+      `select id, payer_member_id as payer from public.expenses
+        where group_id = $1 and split_type = 'exact' limit 1`,
+      [f.groupId],
+    )
+    const e = rows[0]!
+    const splitsBefore = await pool.query(
+      `select member_id, input_value::text, share_minor::text, owed_minor::text
+         from public.expense_splits where expense_id = $1 order by member_id`,
+      [e.id],
+    )
+    const before = await expenseRow(e.id)
+    const res = await rpc(user, 'update_expense', {
+      p_group_id: f.groupId,
+      p_expense_id: e.id,
+      p_expected_version: before!.version,
+      p_request_id: randomUUID(),
+      p_amount_minor: '1000',
+      p_currency: f.currency,
+      p_payer_member_id: e.payer,
+      p_participant_ids: f.members.map((m) => m.id),
+      p_occurred_on: today(),
+      p_category_id: await otherCategory(),
+      p_description: 'Rent',
+    })
+    expectStatus(res, 400, 'SPLIT_TYPE_NOT_EDITABLE')
+    expect(await expenseRow(e.id)).toEqual(before)
+    expect(
+      (
+        await pool.query(
+          `select member_id, input_value::text, share_minor::text, owed_minor::text
+             from public.expense_splits where expense_id = $1 order by member_id`,
+          [e.id],
+        )
+      ).rows,
+    ).toEqual(splitsBefore.rows)
+    // Deleting one is still allowed.
+    expect(
+      (
+        await rpc(user, 'delete_expense', {
+          p_group_id: f.groupId,
+          p_expense_id: e.id,
+          p_expected_version: before!.version,
+          p_request_id: randomUUID(),
+        })
+      ).status,
+    ).toBe(200)
   })
 
   describe('delete_expense', () => {
@@ -604,27 +657,44 @@ describe('expense edits and deletes', () => {
       ]
     }
 
+    /**
+     * A holds `first` open; B runs `second` and must wait on the group
+     * lock (proved in pg_locks); A commits; B's outcome is returned.
+     * Cleanup: A ends exactly once, before B, because B's rollback queues
+     * behind its blocked call while A still holds the lock.
+     */
     async function race(
       first: { fn: string; args: unknown[] },
       second: { fn: string; args: unknown[] },
     ): Promise<string> {
       const A = await held(owner, first.fn, first.args)
+      let aEnded = false
+      const endA = async (how: 'commit' | 'rollback') => {
+        if (aEnded) return
+        aEnded = true
+        await A.tx.done(how)
+      }
       try {
         await A.result
         const B = await held(member, second.fn, second.args)
+        const outcome = B.result.then(
+          () => 'ok',
+          (e: Error) => e.message,
+        )
         try {
-          expect(await waitsOnAdvisoryLock(B.tx.pid)).toBe(true)
-          await A.tx.done('commit')
-          const err = await B.result.then(
-            () => null,
-            (e: Error) => e.message,
-          )
-          return err ?? 'ok'
+          try {
+            expect(await waitsOnAdvisoryLock(B.tx.pid)).toBe(true)
+            await endA('commit')
+          } finally {
+            await endA('rollback').catch(() => {})
+          }
+          return await outcome
         } finally {
+          await outcome
           await B.tx.done('rollback').catch(() => {})
         }
       } finally {
-        await A.tx.done('rollback').catch(() => {})
+        await endA('rollback').catch(() => {})
       }
     }
 
