@@ -102,8 +102,16 @@ export function splitArgsShape(a: Record<string, unknown>): 0 | 2 | null {
  * that moves amounts between people hash the same as the original. Plain
  * code-unit order equals Postgres uuid order for canonical lowercase
  * UUIDs (see lib/money/types.ts).
+ *
+ * Each value is hashed as its WEIGHT, an integer string: exact as minor
+ * units, percentage as basis points, shares as the count (#10, the
+ * orchestrator's decision). So "33.3" and "33.30" are the same request and
+ * a reformatted retry replays; input_value still stores what was typed.
+ * Equal has no values. A value the server would refuse throws, as
+ * splitWeights does (SPLIT_VALUES_INVALID, naming the member).
  */
 export function canonicalSplit(
+  type: SplitType,
   participantIds: readonly string[],
   values: readonly string[],
 ): { participants: string[]; split_values: string[] } {
@@ -112,7 +120,10 @@ export function canonicalSplit(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   return {
     participants: pairs.map(([id]) => id),
-    split_values: pairs.map(([, v]) => v),
+    split_values:
+      type === 'equal'
+        ? []
+        : pairs.map(([id, value]) => String(valueWeight(type, id, value))),
   }
 }
 
@@ -137,6 +148,30 @@ export class SplitError extends Error {
 }
 
 /**
+ * One value's weight, or SPLIT_VALUES_INVALID naming the member: exact
+ * minor units, percentage basis points, shares 0..SHARES_MAX.
+ */
+function valueWeight(
+  type: Exclude<SplitType, 'equal'>,
+  id: string,
+  value: string,
+): bigint {
+  switch (type) {
+    case 'exact':
+      if (EXACT_PATTERN.test(value)) return BigInt(value)
+      break
+    case 'percentage':
+      if (PERCENT_PATTERN.test(value)) return percentToBasisPoints(value)
+      break
+    case 'shares':
+      if (SHARES_PATTERN.test(value) && BigInt(value) <= SHARES_MAX)
+        return BigInt(value)
+      break
+  }
+  throw new SplitError('SPLIT_VALUES_INVALID', id)
+}
+
+/**
  * The server's reduction to allocate weights, in its order: per-value
  * grammar (SPLIT_VALUES_INVALID, first bad member), then the type's total
  * (EXACT_SUM_MISMATCH / PERCENT_NOT_100), then ZERO_TOTAL_WEIGHT.
@@ -151,42 +186,13 @@ export function splitWeights(
     order: r.order,
     weight,
   })
-  let parts: AllocationPart[]
-  switch (type) {
-    case 'equal':
-      return rows.map((r) => part(r, 1n))
-    case 'exact':
-      parts = rows.map((r) => {
-        if (!EXACT_PATTERN.test(r.value))
-          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
-        return part(r, BigInt(r.value))
-      })
-      {
-        const sum = parts.reduce((s, p) => s + p.weight, 0n)
-        if (sum !== amountMinor)
-          throw new SplitError('EXACT_SUM_MISMATCH', String(sum))
-      }
-      break
-    case 'percentage':
-      parts = rows.map((r) => {
-        if (!PERCENT_PATTERN.test(r.value))
-          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
-        return part(r, percentToBasisPoints(r.value))
-      })
-      {
-        const total = parts.reduce((s, p) => s + p.weight, 0n)
-        if (total !== 10000n)
-          throw new SplitError('PERCENT_NOT_100', String(total))
-      }
-      break
-    case 'shares':
-      parts = rows.map((r) => {
-        if (!SHARES_PATTERN.test(r.value) || BigInt(r.value) > SHARES_MAX)
-          throw new SplitError('SPLIT_VALUES_INVALID', r.id)
-        return part(r, BigInt(r.value))
-      })
-      break
-  }
+  if (type === 'equal') return rows.map((r) => part(r, 1n))
+  const parts = rows.map((r) => part(r, valueWeight(type, r.id, r.value)))
+  const total = parts.reduce((sum, p) => sum + p.weight, 0n)
+  if (type === 'exact' && total !== amountMinor)
+    throw new SplitError('EXACT_SUM_MISMATCH', String(total))
+  if (type === 'percentage' && total !== 10000n)
+    throw new SplitError('PERCENT_NOT_100', String(total))
   if (parts.every((p) => p.weight === 0n))
     throw new SplitError('ZERO_TOTAL_WEIGHT')
   return parts
