@@ -60,7 +60,13 @@ function run(url, i) {
       '--chrome-flags=--headless=new --incognito --no-sandbox',
       '--quiet',
     ],
-    { env: { ...process.env, CHROME_PATH: chrome }, stdio: 'inherit' },
+    // chrome-launcher on WSL makes its profile folders relative to the
+    // working directory: keep them in the temp folder.
+    {
+      cwd: out,
+      env: { ...process.env, CHROME_PATH: chrome },
+      stdio: 'inherit',
+    },
   )
   return JSON.parse(readFileSync(file, 'utf8'))
 }
