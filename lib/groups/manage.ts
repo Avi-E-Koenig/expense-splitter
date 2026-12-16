@@ -37,7 +37,7 @@ export function nextSwatch(used: readonly string[]): string {
   return (SWATCHES.find((s) => !taken.has(s.hex)) ?? SWATCHES[0]).hex
 }
 
-export type ManageField = 'name' | 'description' | 'currency' | 'color'
+export type ManageField = 'name' | 'description' | 'currency' | 'color' | 'icon'
 
 export interface RpcError {
   code?: string
@@ -150,6 +150,24 @@ export const RPC_REFUSALS = new Set([
 ])
 
 /**
+ * The same, for the category RPCs (20261215200007_category_writes.sql,
+ * #14): what they raise, plus NAME_INVALID (clean_name), NOT_A_MEMBER
+ * (authorize_group) and IDEMPOTENCY_CONFLICT (group_receipt). The test keeps it in step.
+ */
+export const CATEGORY_REFUSALS = new Set([
+  'NULL_INPUT',
+  'NAME_INVALID',
+  'ICON_INVALID',
+  'INVALID_REVISION',
+  'NOT_A_MEMBER',
+  'DUPLICATE_NAME',
+  'CATEGORY_LIMIT',
+  'CATEGORY_NOT_FOUND',
+  'STALE_REVISION',
+  'IDEMPOTENCY_CONFLICT',
+])
+
+/**
  * Whether an outcome settles the request it answered, so its id may be
  * dropped: a save, or a refusal on the allow-list above. Anything else
  * (a PostgREST 401 "JWT expired", no session, another user, a malformed
@@ -159,7 +177,7 @@ export const RPC_REFUSALS = new Set([
 export function settlesRequest(outcome: ManageOutcome<unknown>): boolean {
   if (outcome.status === 'saved') return true
   if (outcome.status === 'unknown') return false
-  return RPC_REFUSALS.has(outcome.code)
+  return RPC_REFUSALS.has(outcome.code) || CATEGORY_REFUSALS.has(outcome.code)
 }
 
 /**
