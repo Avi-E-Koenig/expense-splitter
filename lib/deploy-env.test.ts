@@ -29,6 +29,10 @@ const STAGING_URL = 'https://stagstagstagstagstag.supabase.co'
 const KEY = 'sb_publishable_x'
 const SITE_KEY = '0x4AAAAAAAexample'
 
+// Google sign-in is on (lib/features.ts), so a production build needs
+// the flow secret (#18 part B).
+const FLOW_SECRET = { AUTH_FLOW_SECRET: 'f'.repeat(32) }
+
 describe('supabaseRefOf', () => {
   it('reads the ref of a hosted project, "local" for a local stack', () => {
     expect(supabaseRefOf({ NEXT_PUBLIC_SUPABASE_URL: PROD_URL })).toBe(
@@ -436,6 +440,7 @@ describe('deployEnvProblems', () => {
       VERCEL_ENV: 'production',
       NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      ...FLOW_SECRET,
     }
     expect(deployEnvProblems(base)).toEqual([
       'NEXT_PUBLIC_TURNSTILE_SITE_KEY missing',
@@ -461,6 +466,7 @@ describe('deployEnvProblems', () => {
         NEXT_PUBLIC_SUPABASE_URL:
           VERCEL_ENV === 'production' ? PROD_URL : STAGING_URL,
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+        ...(VERCEL_ENV === 'production' ? FLOW_SECRET : {}),
       }
       for (const bad of [
         '0x4short',
@@ -502,6 +508,7 @@ describe('deployEnvProblems', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
+        ...FLOW_SECRET,
       }),
     ).toEqual([])
   })
@@ -580,8 +587,9 @@ describe('deployEnvProblems', () => {
           true,
         ),
       ).toBe(false)
-      // The shipped flag is off.
-      expect(googleSignInAvailable({ ...prod, ...secret })).toBe(false)
+      // The shipped flag is on.
+      expect(googleSignInAvailable({ ...prod, ...secret })).toBe(true)
+      expect(googleSignInAvailable(prod)).toBe(false)
     })
 
     it('stays a credential a preview may not hold', () => {
@@ -598,8 +606,11 @@ describe('deployEnvProblems', () => {
       ).toEqual(['Credentials in a preview: AUTH_FLOW_SECRET'])
     })
 
-    it('the default reads the shipped flag (off), so merging needs no secret', () => {
-      expect(deployEnvProblems(prod)).toEqual([])
+    it('the default reads the shipped flag (on), so production needs the secret', () => {
+      expect(deployEnvProblems(prod)).toEqual([PROBLEM])
+      expect(deployEnvProblems({ ...prod, AUTH_FLOW_SECRET: SECRET })).toEqual(
+        [],
+      )
     })
   })
 
@@ -622,6 +633,7 @@ describe('health', () => {
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
         SUPABASE_SECRET_KEY: 'x',
+        ...FLOW_SECRET,
       }),
     ).toEqual({ status: 200, body: { ok: true } })
   })
