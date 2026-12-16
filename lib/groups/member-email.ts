@@ -1,24 +1,30 @@
 /**
  * Members by email (#19): the RPC contract's types and the client-side
  * email check. docs/members-email.md is the contract; the migration (L1)
- * implements it. The DB normalizes the same way (lower(trim_ws(x))) and
- * is the authority: this check only lets a form answer before it sends.
+ * implements it. The DB's public.normalize_member_email is the authority;
+ * a differential test keeps the two equal, so a form can answer before it
+ * sends.
  */
 
 /** members.email's length check (core_schema). */
 export const MEMBER_EMAIL_MAX = 320
 
 /**
- * The normalized address, or null when it fails the shape check the RPCs
- * apply (EMAIL_INVALID): 1–320 characters after trimming, one `@`, a
- * non-empty local part and domain, no whitespace. Not RFC 5322: a wrong
- * but well-formed address simply never links.
+ * The normalized address, or null when the RPCs would raise EMAIL_INVALID:
+ * trimmed (String.prototype.trim strips exactly what the DB's trim_ws
+ * strips), then printable ASCII only (0x21–0x7E, so `.length` equals PG's
+ * char_length and no locale can change the case fold), 1–320 characters,
+ * exactly one `@` with something on both sides, and A–Z folded to a–z
+ * (the DB uses translate(), not lower()). Not RFC 5322.
  */
 export function normalizeMemberEmail(input: string): string | null {
-  // String.prototype.trim strips exactly what the DB's trim_ws strips.
-  const email = input.trim().toLowerCase()
+  const email = input.trim()
   if (email.length < 1 || email.length > MEMBER_EMAIL_MAX) return null
-  return /^[^\s@]+@[^\s@]+$/.test(email) ? email : null
+  if (!/^[\x21-\x7e]+$/.test(email)) return null
+  if (!/^[^@]+@[^@]+$/.test(email)) return null
+  return email.replace(/[A-Z]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) + 32),
+  )
 }
 
 /** add_member, with #19's optional email (omitted or null: name only). */
