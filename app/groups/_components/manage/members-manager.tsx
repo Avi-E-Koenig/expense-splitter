@@ -636,8 +636,11 @@ function AddMember({
       p_email: normalized,
     })
     if (outcome.status === 'saved') {
+      // A restore names the member it brought back, marked if their
+      // account was deleted (#28); the typed name may differ in case.
+      const back = removed.find((m) => m.id === outcome.result.member_id)
       const added = outcome.result.restored
-        ? `${name.trim()} was in the group before: restored, with their history.`
+        ? `${back ? memberName(back) : name.trim()} was in the group before: restored, with their history.`
         : `${name.trim()} added.`
       setStatus(
         normalized

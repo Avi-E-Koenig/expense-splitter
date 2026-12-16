@@ -31,11 +31,12 @@ async function createGroup(page: Page, name: string) {
   return page.url()
 }
 
-async function addMember(page: Page, name: string) {
+/** `said`: the name the status uses (a restore names the stored one). */
+async function addMember(page: Page, name: string, said = name) {
   const form = page.getByRole('form', { name: 'Add a member' })
   await form.getByLabel('Name').fill(name)
   await form.getByRole('button', { name: 'Add member' }).click()
-  await expect(form.getByRole('status')).toContainText(name)
+  await expect(form.getByRole('status')).toContainText(said)
 }
 
 const members = (page: Page) =>
@@ -128,10 +129,10 @@ test('rename, remove at zero, re-add restores, currency, delete', async ({
   await expect(members(page)).toHaveCount(1)
 
   // Adding the same name (any case) restores them, with their history.
-  await addMember(page, 'kai lee')
+  await addMember(page, 'kai lee', 'Kai Lee')
   await expect(
     page.getByRole('form', { name: 'Add a member' }).getByRole('status'),
-  ).toContainText('restored, with their history')
+  ).toContainText('Kai Lee was in the group before: restored')
   await expect(members(page)).toHaveCount(2)
   await expect(members(page).getByText('Kai Lee')).toBeVisible()
 

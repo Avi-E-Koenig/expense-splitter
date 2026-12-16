@@ -164,6 +164,28 @@ describe('MembersManager', () => {
     ).toBeVisible()
   })
 
+  it('names a restored deleted account with the mark (#28)', async () => {
+    action.addMemberAction.mockResolvedValue(
+      saved({ member_id: 'm3', restored: true }),
+    )
+    render(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) =>
+          m.id === 'm3' ? { ...m, accountDeleted: true } : m,
+        )}
+      />,
+    )
+    await userEvent.type(screen.getByLabelText('Name'), 'jo{Enter}')
+    expect(
+      await screen.findByText(
+        'Jo (deleted account) was in the group before: restored, with their history.',
+      ),
+    ).toBeVisible()
+  })
+
   it('names every colour, and picks one no active member uses', () => {
     renderIt()
     const colours = within(screen.getByRole('group', { name: 'Colour' }))
