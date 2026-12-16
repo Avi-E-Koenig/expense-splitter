@@ -206,6 +206,28 @@ describe('validateDraft and the request', () => {
     expect(fingerprint(a)).not.toBe(fingerprint(b))
   })
 
+  // #10: the hash covers weights, so a reformatted value is a retry.
+  it('the fingerprint treats "33.3" and "33.30" as the same save', () => {
+    const typed = toRequest(
+      draft({
+        splitType: 'percentage',
+        splitInputs: inputs('33.3', '33.35', '33.35'),
+      }),
+      ctx,
+      id(7),
+    )
+    const padded = toRequest(
+      draft({
+        splitType: 'percentage',
+        splitInputs: inputs('33.30', '33.35', '33.35'),
+      }),
+      ctx,
+      id(8),
+    )
+    expect(typed.p_split_values).not.toEqual(padded.p_split_values)
+    expect(fingerprint(typed)).toBe(fingerprint(padded))
+  })
+
   it('the preview never disagrees with the request: same weights, same allocate', () => {
     fc.assert(
       fc.property(
