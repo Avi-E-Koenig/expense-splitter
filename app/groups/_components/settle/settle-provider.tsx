@@ -20,6 +20,7 @@ import {
   settleDraftFromRequest,
   settleFingerprint,
   settleShortcuts,
+  suggestedAmount,
   toSettleRequest,
   validateSettleDraft,
   type SettleErrors,
@@ -47,6 +48,8 @@ export const SETTLE_VALUE = 'settlement'
 const ADD_PARAM = 'add'
 export const FROM_PARAM = 'settleFrom'
 export const TO_PARAM = 'settleTo'
+/** A suggestion's amount (#26), minor units: validated before any use. */
+export const AMOUNT_PARAM = 'settleAmount'
 /** The always-present "Record a payment" button: focus falls back to it. */
 export const RECORD_BUTTON_ID = 'record-payment-button'
 
@@ -72,7 +75,7 @@ interface SettleApi {
   isOpen: boolean
   /** Open the form, for a pair or blank; `invoker` gets focus back. */
   open: (
-    pair?: { fromId: string; toId: string } | null,
+    pair?: { fromId: string; toId: string; amount?: bigint } | null,
     invoker?: HTMLElement | null,
   ) => void
   close: () => void
@@ -146,6 +149,7 @@ function SettleState({
   const isOpen = params.get(ADD_PARAM) === SETTLE_VALUE
   const urlFrom = params.get(FROM_PARAM) ?? ''
   const urlTo = params.get(TO_PARAM) ?? ''
+  const urlAmount = params.get(AMOUNT_PARAM)
   const openRef = useRef(isOpen)
   useEffect(() => {
     openRef.current = isOpen
@@ -219,13 +223,28 @@ function SettleState({
   // draft for it, its amount the pair's cap. Opening without one (the
   // general button, Review, Fix it) keeps the draft as it is. Never over
   // an unconfirmed payment: that has to be retried or discarded first.
-  const pair = isOpen && (urlFrom || urlTo) ? `${urlFrom}|${urlTo}` : null
+  const pair =
+    isOpen && (urlFrom || urlTo) ? `${urlFrom}|${urlTo}|${urlAmount}` : null
+  // The draft a pair starts from: the URL's suggested amount if it is
+  // still valid for THIS pair and the live balances, else the cap.
+  const prefill = useCallback(
+    (fromId: string, toId: string) =>
+      defaultSettleDraft(
+        ctx,
+        fromId,
+        toId,
+        fromId === urlFrom && toId === urlTo
+          ? suggestedAmount(ctx, fromId, toId, urlAmount)
+          : null,
+      ),
+    [ctx, urlFrom, urlTo, urlAmount],
+  )
   useEffect(() => {
     // The in-memory state, not storage: storage may be unavailable (private
     // mode) or cleared by another tab while this one still holds the
     // request its Try again would send.
     if (pair === null || inFlight.current || unconfirmedRef.current) return
-    setDraft(defaultSettleDraft(ctx, urlFrom, urlTo))
+    setDraft(prefill(urlFrom, urlTo))
     amountEdited.current = false
     dateDefaulted.current = true
     edited.current = false
@@ -243,10 +262,10 @@ function SettleState({
     setDraft((d) => {
       const next = amountEdited.current
         ? d
-        : { ...d, amount: defaultSettleDraft(ctx, d.fromId, d.toId).amount }
+        : { ...d, amount: prefill(d.fromId, d.toId).amount }
       return next.amount === d.amount ? d : next
     })
-  }, [ctx, unconfirmed])
+  }, [prefill, unconfirmed])
 
   useEffect(() => {
     if (!dateDefaulted.current) return
@@ -281,10 +300,13 @@ function SettleState({
   }, [pending, isDone])
 
   const urlWith = useCallback(
-    (pairTo: { fromId: string; toId: string } | null | false) => {
+    (
+      pairTo: { fromId: string; toId: string; amount?: bigint } | null | false,
+    ) => {
       const next = new URLSearchParams(params.toString())
       next.delete(FROM_PARAM)
       next.delete(TO_PARAM)
+      next.delete(AMOUNT_PARAM)
       if (pairTo === false) {
         next.delete(ADD_PARAM)
       } else {
@@ -292,6 +314,9 @@ function SettleState({
         if (pairTo) {
           next.set(FROM_PARAM, pairTo.fromId)
           next.set(TO_PARAM, pairTo.toId)
+          if (pairTo.amount !== undefined && pairTo.amount > 0n) {
+            next.set(AMOUNT_PARAM, pairTo.amount.toString())
+          }
         }
       }
       const q = next.toString()
@@ -338,14 +363,14 @@ function SettleState({
         const next = { ...d, [field]: value }
         // A new pair, amount untouched: prefill its cap.
         if ((field === 'fromId' || field === 'toId') && !amountEdited.current) {
-          next.amount = defaultSettleDraft(ctx, next.fromId, next.toId).amount
+          next.amount = prefill(next.fromId, next.toId).amount
         }
         return next
       })
       setConfirmingNew(false)
       setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e))
     },
-    [ctx],
+    [prefill],
   )
 
   const focusField = useCallback((field: SettleField) => {

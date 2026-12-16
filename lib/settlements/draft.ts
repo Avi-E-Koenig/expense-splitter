@@ -58,13 +58,35 @@ export function paymentCap(
   return cap > MAX_ABS_AMOUNT_MINOR ? MAX_ABS_AMOUNT_MINOR : cap
 }
 
-/** A draft for one pair, its amount prefilled with what one payment can be. */
+/**
+ * A suggested amount from the URL (#26's settleAmount: minor units, as a
+ * suggestion card wrote it). It is user input like any URL: used only if
+ * it is a plain positive integer that fits the pair's live one-payment
+ * cap; otherwise null, silently, and the prefill is the cap. So a stale
+ * link (the balances moved on) can never prefill more than may be paid.
+ */
+export function suggestedAmount(
+  ctx: SettleContext,
+  fromId: string,
+  toId: string,
+  raw: string | null,
+): bigint | null {
+  if (raw === null || !/^[1-9]\d{0,17}$/.test(raw)) return null
+  const amount = BigInt(raw)
+  return amount <= paymentCap(ctx, fromId, toId) ? amount : null
+}
+
+/**
+ * A draft for one pair, its amount prefilled with what one payment can be,
+ * or with a (validated) suggested amount.
+ */
 export function defaultSettleDraft(
   ctx: SettleContext,
   fromId: string,
   toId: string,
+  suggested: bigint | null = null,
 ): SettleDraft {
-  const cap = paymentCap(ctx, fromId, toId)
+  const cap = suggested ?? paymentCap(ctx, fromId, toId)
   return {
     fromId,
     toId,
