@@ -235,7 +235,7 @@ describe('post-migrate checks', () => {
     // #8: the ledger write contract, save_expense, get_group_snapshot.
     [
       'save_expense for anon',
-      'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text) to anon',
+      'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[]) to anon',
       /definer\/EXECUTE wrong/,
     ],
     [
@@ -282,7 +282,8 @@ describe('post-migrate checks', () => {
       `create or replace function public.save_expense(
          p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
          p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
-         p_category_id uuid, p_description text, p_notes text default null)
+         p_category_id uuid, p_description text, p_notes text default null,
+         p_split_type text default 'equal', p_split_values text[] default null)
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /accepted a stranger/,
@@ -292,8 +293,9 @@ describe('post-migrate checks', () => {
       `create or replace function public.get_group_snapshot(p_group_id uuid)
        returns jsonb language sql stable security invoker
        set search_path = '' as $$
-         -- 'capabilities', jsonb_build_object('ledger_edit', true)
-         -- 'version', e.version
+         -- 'capabilities', jsonb_build_object('ledger_edit', true,
+         -- 'split_types', jsonb_build_array('equal', 'exact', 'percentage', 'shares'))
+         -- 'version', e.version  'input_value', s.input_value::text
          select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
@@ -403,7 +405,8 @@ describe('post-migrate checks', () => {
       `create or replace function public.save_expense(
          p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
          p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
-         p_category_id uuid, p_description text, p_notes text default null)
+         p_category_id uuid, p_description text, p_notes text default null,
+         p_split_type text default 'equal', p_split_values text[] default null)
        returns jsonb language plpgsql volatile security definer
        set search_path = '' as $$ begin
          if btrim(p_description) = '' then return null; end if;
@@ -417,6 +420,37 @@ describe('post-migrate checks', () => {
        returns text language plpgsql immutable security invoker
        set search_path = '' as $$ begin return btrim(name); end $$`,
       /btrim is back in public.clean_name/,
+    ],
+    // #10: split types.
+    [
+      'the old save_expense left behind',
+      `create function public.save_expense(
+         p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
+         p_category_id uuid, p_description text, p_notes text default null)
+       returns jsonb language sql volatile security definer
+       set search_path = '' as $$ select null::jsonb $$;
+       revoke all on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)
+         from public, anon, authenticated, service_role;
+       grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text)
+         to authenticated`,
+      // The first guard to see it: an EXECUTE grant on an unlisted signature.
+      /definer\/EXECUTE wrong: .*public\.save_expense\(uuid,uuid,text,text,uuid,uuid\[\],date,uuid,text,text\)/,
+    ],
+    [
+      'split_weights callable by authenticated',
+      'grant execute on function public.split_weights(text, text[], uuid[], bigint, text) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'the snapshot without split_types',
+      `create or replace function public.get_group_snapshot(p_group_id uuid)
+       returns jsonb language sql stable set search_path = ''
+       as $$
+         -- 'version', e.version
+         select jsonb_build_object(
+           'capabilities', jsonb_build_object('ledger_edit', true)) $$`,
+      /lost capabilities.split_types/,
     ],
     // #11: edits and deletes.
     [
@@ -449,7 +483,8 @@ describe('post-migrate checks', () => {
          p_request_id uuid, p_amount_minor text, p_currency text,
          p_payer_member_id uuid, p_participant_ids uuid[],
          p_occurred_on date, p_category_id uuid, p_description text,
-         p_notes text default null)
+         p_notes text default null, p_split_type text default null,
+         p_split_values text[] default null)
        returns jsonb language plpgsql volatile security definer
        set search_path = '' as $$ begin
          if btrim(p_description) = '' then return null; end if;
