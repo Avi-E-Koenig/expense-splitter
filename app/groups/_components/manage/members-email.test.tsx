@@ -318,6 +318,58 @@ describe('one write per row (#127 review)', () => {
   })
 })
 
+describe('a pending rename (#127 review, round 2)', () => {
+  it('can’t be dismissed or resubmitted, and its row waits', async () => {
+    const reply = held()
+    action.renameMemberAction.mockReturnValue(reply.promise)
+    renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename Kai' }))
+    const field = screen.getByLabelText('New name for Kai')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Kai Lee{Enter}')
+    expect(field).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    // Escape doesn't close it: the email and remove actions stay hidden.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByLabelText('New name for Kai')).toBeVisible()
+    for (const name of [
+      'Change email for Kai',
+      'Cancel invite for Kai',
+      'Remove Kai',
+    ]) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+    await userEvent.keyboard('{Enter}')
+    expect(action.renameMemberAction).toHaveBeenCalledTimes(1)
+    // Its refusal lands on the form it belongs to.
+    reply.answer(
+      refused(
+        'DUPLICATE_NAME',
+        'Someone in this group already has that name.',
+        'name',
+      ),
+    )
+    expect(
+      await screen.findByText('Someone in this group already has that name.'),
+    ).toBeVisible()
+    expect(screen.getByLabelText('New name for Kai')).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('New name for Kai')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rename Kai' })).toHaveFocus()
+  })
+
+  it('a saved rename closes the form', async () => {
+    action.renameMemberAction.mockResolvedValue(saved({ member_id: 'm2' }))
+    renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename Kai' }))
+    await userEvent.type(screen.getByLabelText('New name for Kai'), 'x{Enter}')
+    await screen.findByRole('button', { name: 'Rename Kai' })
+    expect(screen.queryByLabelText('New name for Kai')).toBeNull()
+  })
+})
+
 describe('one current message (#127 review)', () => {
   it('a row change supersedes the add form’s "Invite pending"', async () => {
     action.addMemberAction.mockResolvedValue(

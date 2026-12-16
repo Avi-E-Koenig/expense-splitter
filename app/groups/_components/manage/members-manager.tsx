@@ -212,7 +212,7 @@ function MemberRow({
   // One write per row at a time: a rename, email form or remove started
   // during another would unmount its alert and focus target, or race the
   // same member.
-  const rowBusy = remove.pending || cancelInvite.pending
+  const rowBusy = remove.pending || cancelInvite.pending || rename.pending
 
   // Closing the rename form returns focus to the button that opened it,
   // once that button is back in the DOM.
@@ -223,9 +223,15 @@ function MemberRow({
     renameButton.current?.focus()
   }, [renaming])
 
-  function closeRename() {
+  function finishRename() {
     returnFocus.current = true
     setRenaming(false)
+  }
+
+  /** Escape or Cancel: not while a rename is out (its answer owns the form). */
+  function closeRename() {
+    if (rename.pending) return
+    finishRename()
   }
 
   // The same for the email form, back to Add email / Change email (one
@@ -280,6 +286,7 @@ function MemberRow({
 
   async function onRename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (rename.pending) return
     const field = event.currentTarget.querySelector<HTMLElement>('input')
     if (!name.trim()) {
       setNameError('Enter a name.')
@@ -294,7 +301,7 @@ function MemberRow({
     })
     if (outcome.status === 'saved') {
       router.refresh()
-      closeRename()
+      finishRename()
     } else {
       field?.focus()
     }
@@ -351,6 +358,7 @@ function MemberRow({
             maxLength={LIMITS.memberName}
             autoComplete="off"
             autoFocus
+            readOnly={rename.pending}
             onChange={(e) => setName(e.target.value)}
             className={input}
             {...invalid(`${id}-name`, renameError)}
@@ -364,7 +372,12 @@ function MemberRow({
             <button type="submit" disabled={rename.pending} className={primary}>
               {rename.pending ? 'Saving…' : 'Save name'}
             </button>
-            <button type="button" onClick={closeRename} className={secondary}>
+            <button
+              type="button"
+              onClick={closeRename}
+              disabled={rename.pending}
+              className={secondary}
+            >
               Cancel
             </button>
           </div>
