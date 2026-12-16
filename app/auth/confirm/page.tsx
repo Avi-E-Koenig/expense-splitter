@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { NOBODY, parseLinkQuery, type LinkType } from '@/lib/auth/email-link'
+import { isRetryable } from '@/lib/auth/forms'
 import { createReadOnlyClient } from '@/lib/supabase/server'
 import { confirmEmailLink } from './actions'
 
@@ -52,19 +53,45 @@ async function Confirm({
   if (link.kind !== 'token') redirect('/sign-in?error=link')
 
   const supabase = await createReadOnlyClient()
-  const claims = (await supabase.auth.getClaims()).data?.claims
+  const { data, error } = await supabase.auth.getClaims()
+  const claims = data?.claims
   const copy = COPY[link.type]
+
+  // Auth can't say who's signed in here (a guest's session may be): no
+  // button, so nothing can replace it. The link still works on a reload.
+  if (error && isRetryable(error)) {
+    return (
+      <>
+        <h1 className="text-2xl font-extrabold">{copy.title}</h1>
+        <p className="mt-4 rounded-md border border-border bg-bg-tertiary p-3">
+          We couldn’t check who’s signed in here just now. Nothing has changed.
+          Reload this page in a moment to continue.
+        </p>
+      </>
+    )
+  }
 
   return (
     <>
       <h1 className="text-2xl font-extrabold">{copy.title}</h1>
+      {params.get('unchecked') === '1' && (
+        <p className="mt-4 rounded-md border border-border bg-bg-tertiary p-3">
+          We couldn’t check who’s signed in here, so nothing changed. Check
+          below, then choose again.
+        </p>
+      )}
       {params.get('changed') === '1' && (
         <p className="mt-4 rounded-md border border-border bg-bg-tertiary p-3">
           Who’s signed in here changed since this page opened (another tab,
           perhaps). Check below, then choose again.
         </p>
       )}
-      {claims?.is_anonymous ? (
+      {claims?.is_anonymous && link.type === 'email_change' ? (
+        <p className="mt-4">
+          Confirming saves your guest demo as an account with this email.
+          Everything you’ve changed stays. Next, you’ll set a password.
+        </p>
+      ) : claims?.is_anonymous ? (
         <p className="mt-4">
           You’re using a guest session in this browser. Continuing signs you in
           with the account from this email instead, and you’ll leave the guest

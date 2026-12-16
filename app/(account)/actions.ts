@@ -8,6 +8,7 @@ import {
   type FieldErrors,
   checkEmail,
   checkNewPassword,
+  guestSaveOutcome,
   isRetryable,
   isSessionGone,
   resetOutcome,
@@ -15,6 +16,7 @@ import {
   signUpOutcome,
   updatePasswordOutcome,
 } from '@/lib/auth/forms'
+import { passwordPending } from '@/lib/auth/password-pending'
 import { landingPath, safeNext, siteOrigin } from '@/lib/auth/redirect'
 import { createActionClient } from '@/lib/supabase/server'
 
@@ -157,6 +159,50 @@ export async function requestReset(
 }
 
 /**
+ * A guest saves their demo as an account (#18): the anonymous user gains
+ * an email, so the id, and everything under it, stays. Auth emails a
+ * link (email_change) to the address; nothing changes until it's opened.
+ * password_pending rides in the same write: once the link is opened, the
+ * proxy keeps the account on /update-password until a password is set
+ * (D6). The page sends the guest it showed ("user"): if anyone else is
+ * signed in by the submit, nothing is asked. getUser, not the claims:
+ * this changes the account (docs/auth.md).
+ */
+export async function saveGuest(
+  _: FormState,
+  data: FormData,
+): Promise<FormState> {
+  const raw = text(data, 'email')
+  const checked = checkEmail(raw)
+  if ('error' in checked)
+    return { email: raw, fields: { email: checked.error } }
+  const { email } = checked
+
+  const result = await call(async (): Promise<FormState> => {
+    const supabase = await createActionClient()
+    const { data: found, error: userError } = await supabase.auth.getUser()
+    if (userError) return { email, ...guestSaveOutcome(userError) }
+    const user = found.user
+    if (!user?.is_anonymous) {
+      return { email, ended: true, message: ALREADY_ACCOUNT }
+    }
+    if (user.id !== text(data, 'user')) {
+      return { email, ended: true, message: ACCOUNT_CHANGED }
+    }
+    const { error } = await supabase.auth.updateUser(
+      { email, data: { password_pending: true } },
+      { emailRedirectTo: await callbackUrl() },
+    )
+    const outcome = guestSaveOutcome(error as AuthErrorLike | null)
+    return 'sent' in outcome ? { email, sent: true } : { email, ...outcome }
+  })
+  return result === 'failed' ? { email, message: GENERIC_ERROR } : result
+}
+
+const ALREADY_ACCOUNT =
+  'You’re already signed in to an account here. Reload the page.'
+
+/**
  * Sets a new password. The page sends who it showed ("user", "session");
  * if another account (or another session) is signed in by the submit,
  * nothing changes and the form clears. A guest has no password to set.
@@ -216,11 +262,17 @@ export async function updatePassword(
   const result = await call(async (): Promise<FormState> => {
     const bound = await boundClient(data)
     if ('state' in bound) return bound.state
-    const { supabase } = bound
+    const { supabase, claims } = bound
+    // A converted guest (#18, D6): the flag clears in the same write.
+    const pending = passwordPending(claims)
     const { error } = await supabase.auth.updateUser({
       password,
       ...(code ? { nonce: code } : {}),
+      ...(pending ? { data: { password_pending: null } } : {}),
     })
+    // The proxy reads the flag from the JWT: a new one ends the redirect
+    // to this page now, not when the token expires. Saved either way.
+    if (!error && pending) await supabase.auth.refreshSession()
     if (error?.code === 'reauthentication_needed' && !code) {
       const sent = await supabase.auth.reauthenticate()
       if (sent.error) return outcomeState(sent.error)
@@ -240,7 +292,7 @@ export async function updatePassword(
  */
 async function boundClient(
   data: FormData,
-): Promise<{ supabase: ActionClient } | { state: FormState }> {
+): Promise<{ supabase: ActionClient; claims: Claims } | { state: FormState }> {
   const supabase = await createActionClient()
   const { data: verified, error: claimsError } = await supabase.auth.getClaims()
   // Auth unreachable: keep the form for a retry; nothing is authorised.
@@ -266,10 +318,13 @@ async function boundClient(
     const gone = outcomeState(error ?? { name: 'AuthSessionMissingError' })
     return { state: { ...gone, ended: true } }
   }
-  return { supabase }
+  return { supabase, claims }
 }
 
 type ActionClient = Awaited<ReturnType<typeof createActionClient>>
+type Claims = NonNullable<
+  Awaited<ReturnType<ActionClient['auth']['getClaims']>>['data']
+>['claims']
 
 const SIGN_IN_FIRST = 'Sign in with your account to set a password.'
 const ACCOUNT_CHANGED =

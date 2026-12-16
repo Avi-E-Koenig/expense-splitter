@@ -175,7 +175,7 @@ test.describe('with the local stack', () => {
     const { email } = await signedInAccount('ui-wrong')
     await page.goto('/sign-in')
     await signInViaForm(page, email, 'not-the-password')
-    const message = page.getByText('The email or password is wrong.')
+    const message = page.getByText(/^The email or password is wrong\./)
     await expect(message).toBeVisible()
     await expect(page.getByLabel('Email')).toHaveValue(email)
     await expect(page.getByLabel('Password')).toHaveValue('')

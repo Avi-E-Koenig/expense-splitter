@@ -26,6 +26,9 @@ const TOO_MANY = 'Too many attempts. Wait a few minutes, then try again.'
 const WEAK = 'Choose a stronger password: longer, and not a common one.'
 const BAD_EMAIL = 'Enter an email address like name@example.com.'
 
+export const INVALID_CREDENTIALS =
+  'The email or password is wrong. Saved a guest demo but never set a password? Use “Forgot your password?” below.'
+
 export const SIGN_UP_SENT =
   'Check your inbox for a link to confirm your email. No email after a few minutes? Check spam, or reset your password if you already have an account.'
 export const RESET_SENT =
@@ -118,7 +121,8 @@ export function signInOutcome(e: AuthErrorLike | null): { ok: true } | Failure {
   if (!e) return { ok: true }
   switch (e.code) {
     case 'invalid_credentials':
-      return { message: 'The email or password is wrong.' }
+      // Also where a saved guest demo with no password yet ends up (#18).
+      return { message: INVALID_CREDENTIALS }
     // Auth checks the password first, so this reveals nothing to someone
     // who doesn't know it.
     case 'email_not_confirmed':
@@ -172,6 +176,46 @@ export function updatePasswordOutcome(
       }
     case 'weak_password':
       return { fields: { password: WEAK } }
+    case 'over_request_rate_limit':
+      return { message: TOO_MANY }
+    default:
+      return { message: GENERIC_ERROR }
+  }
+}
+
+/**
+ * A guest asking to save their demo as an account (#18): updateUser({
+ * email }) on the anonymous user. Unlike sign-up, an address that already
+ * has an account is said plainly: the guest must sign in to it instead,
+ * and nothing is merged (D1).
+ */
+export function guestSaveOutcome(
+  e: AuthErrorLike | null,
+): { sent: true } | Failure {
+  if (!e) return { sent: true }
+  if (isSessionGone(e)) {
+    return {
+      message:
+        'Your guest session has ended, so there is no demo to save. Start a new one or sign in.',
+    }
+  }
+  switch (e.code) {
+    case 'email_exists':
+    case 'user_already_exists':
+      return {
+        fields: {
+          email:
+            'That email already has an account. Sign in to it instead; your demo stays in this browser until you do.',
+        },
+      }
+    case 'over_email_send_rate_limit':
+      return {
+        message:
+          'We sent a link moments ago. Wait a minute before asking for another.',
+      }
+    case 'validation_failed':
+    case 'email_address_invalid':
+      return { fields: { email: BAD_EMAIL } }
     case 'over_request_rate_limit':
       return { message: TOO_MANY }
     default:
