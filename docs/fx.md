@@ -64,6 +64,7 @@ USD itself is implicit (rate 1) and never stored.
 
 - RLS gives `authenticated` SELECT on both tables (market rates aren't secret; guests are authenticated). No API role has any write grant.
 - The app reads rates only through `fx_pair` (§3), so the preview and the write share one SQL path.
+- `fx_pair` is `SECURITY DEFINER`, `STABLE`, read-only, `search_path ''`, executable by `authenticated`. It needs `money.round_half_even`, and the `money` schema is owner-only, as with #27.
 
 ## 3. Cross rates: exact, rounded once
 
@@ -115,11 +116,15 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
    - rejects a `provider_updated_at` more than 5 minutes ahead of `now()`;
    - rejects one not newer than the newest stored (no out-of-order or duplicate snapshot);
    - caps `next_update_at` at updated + 25 h;
-   - validates every rate;
+   - filters the quotes:
+     - Only supported codes (`money.minor_units`) are kept. Unknown codes are **ignored**, not an error: the v6 answer carries about 160 codes. `provider.ts` already sends only supported ones, so this is a second line of defence.
+     - A supported quote that is **missing** doesn't fail the snapshot. What is there gets stored, and pairs fall back by the rule in §2.
+     - A supported quote with an **invalid** rate rejects the whole snapshot, as `provider.ts` does: one tampered value means none is trusted.
+     - A snapshot with no supported quote at all is rejected;
    - inserts the snapshot and its rates, updates the state (`last_success_at`, failures reset) and releases the lease.
 4. **Or on failure**, `fx_record_failure(p_token, p_code)` (same token rule) records the code. Quota or credential errors open the breaker for 24 h. Anything else waits at least 15 minutes, subject to the budget.
 
-Every refresher RPC is `service_role` only. Authenticated tests show that users can't call them and can't write either table.
+Every refresher RPC is `service_role` only. That's a deliberate carve-out in the post-migrate privilege check, which today forbids `service_role` EXECUTE on every public function: these three are allow-listed by name. Authenticated tests show that users can't call them and can't write either table.
 
 ### Schedule
 
@@ -194,7 +199,7 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
 
 - **`max_original`** is the largest original-currency minor amount `x` with `convert(x) ≤ cap` and `x ≤ 999,999,999,999,999`.
   - It comes from the closed form `floor(cap / rate)` in exact integers, then corrected by at most one step around the half-even tie, checked with `money.convert` itself.
-  - It is returned as the `AMOUNT_EXCEEDS_BALANCE` detail, in the payment's currency.
+  - It is returned as the `AMOUNT_EXCEEDS_BALANCE` detail, **in the payment's currency**. For a group-currency payment that equals today's cap, so nothing breaks. The settle UI (and #11's code, L3) must read the detail in the payment currency from now on.
 - **`NO_PAYMENT_FITS`**: when even 1 minor unit converts above the cap, or rounds to 0, no positive payment in that currency fits. The form says so and offers the group currency.
 - **No exact-payoff promise**: a foreign payment can't promise an exact payoff. A suggestion recorded in another currency shows "about" and the remainder that rounding leaves. "Settle in full" is offered in the group currency only.
 
