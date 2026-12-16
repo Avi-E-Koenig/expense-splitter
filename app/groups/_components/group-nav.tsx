@@ -37,6 +37,12 @@ export function GroupNav({
         >
           <span aria-hidden="true">+&nbsp;</span>New group
         </Link>
+        <Link
+          href="/settings"
+          className="flex min-h-11 items-center rounded-md px-3 font-semibold text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
+        >
+          Settings
+        </Link>
       </NavDisclosure>
     </nav>
   )

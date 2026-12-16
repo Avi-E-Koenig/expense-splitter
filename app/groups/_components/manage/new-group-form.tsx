@@ -23,10 +23,13 @@ import {
 export function NewGroupForm({
   userId,
   currencies,
+  defaultCurrency = 'USD',
   defaultName,
 }: {
   userId: string
   currencies: readonly string[]
+  /** The user's default currency (#27); USD without one. */
+  defaultCurrency?: string
   defaultName: string
 }) {
   const id = useId()
@@ -34,7 +37,7 @@ export function NewGroupForm({
   const router = useRouter()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [currency, setCurrency] = useState('USD')
+  const [currency, setCurrency] = useState<string>(defaultCurrency)
   const [ownerName, setOwnerName] = useState(defaultName)
   const [color, setColor] = useState<string>(SWATCHES[0].hex)
   const [errors, setErrors] = useState<Record<string, string>>({})
