@@ -1,23 +1,32 @@
 #!/usr/bin/env node
 /**
  * Lighthouse pass for #22: mobile, simulated throttling, a fresh headless
- * Chrome profile per run, 3 runs per page, the median reported. Read-only
- * GETs: /guest is only loaded (its demo is never started, so Turnstile is
- * never solved).
+ * Chrome profile per run, 3 runs per page, the median reported. Anonymous
+ * page navigation only: no form is submitted and no demo is created.
  *
- *   node scripts/lighthouse.mjs [origin]
+ *   node scripts/lighthouse.mjs [origin] [--keep] [--no-sandbox]
  *
  * Runs Lighthouse through npx at a pinned version (no dependency added);
  * Chrome is Playwright's Chromium unless CHROME_PATH is set. Prints the
- * markdown tables for docs/perf.md; raw reports go to a temp folder.
+ * markdown tables for docs/perf.md.
+ *
+ * - The child gets an allow-listed environment only (PATH, LANG, CHROME_PATH,
+ *   HOME pointed at the temp folder), never this shell's secrets.
+ * - Chrome keeps its sandbox unless --no-sandbox is passed.
+ * - The temp folder, raw reports included, is removed at the end, even on
+ *   failure, unless --keep is passed.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export const LIGHTHOUSE = 'lighthouse@13.8.0'
-const ORIGIN = process.argv[2] ?? 'https://split.avi-koenig.dev'
+const args = process.argv.slice(2)
+const KEEP = args.includes('--keep')
+const NO_SANDBOX = args.includes('--no-sandbox')
+const ORIGIN =
+  args.find((a) => !a.startsWith('--')) ?? 'https://split.avi-koenig.dev'
 const PATHS = ['/', '/guest', '/privacy']
 const RUNS = 3
 const CATEGORIES = ['performance', 'accessibility', 'best-practices']
@@ -43,6 +52,14 @@ function playwrightChromium() {
 const chrome = process.env.CHROME_PATH ?? playwrightChromium()
 const out = mkdtempSync(join(tmpdir(), 'lighthouse-'))
 
+// Only what npx and Chrome need: nothing else from this shell.
+const childEnv = {
+  PATH: process.env.PATH,
+  HOME: out,
+  LANG: process.env.LANG ?? 'C.UTF-8',
+  CHROME_PATH: chrome,
+}
+
 function run(url, i) {
   const file = join(out, `${encodeURIComponent(url)}-${i}.json`)
   execFileSync(
@@ -57,16 +74,12 @@ function run(url, i) {
       // The defaults, stated: mobile emulation, simulated throttling.
       '--form-factor=mobile',
       '--throttling-method=simulate',
-      '--chrome-flags=--headless=new --incognito --no-sandbox',
+      `--chrome-flags=--headless=new --incognito${NO_SANDBOX ? ' --no-sandbox' : ''}`,
       '--quiet',
     ],
     // chrome-launcher on WSL makes its profile folders relative to the
     // working directory: keep them in the temp folder.
-    {
-      cwd: out,
-      env: { ...process.env, CHROME_PATH: chrome },
-      stdio: 'inherit',
-    },
+    { cwd: out, env: childEnv, stdio: 'inherit' },
   )
   return JSON.parse(readFileSync(file, 'utf8'))
 }
@@ -96,48 +109,52 @@ function transfer(report) {
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
 const score = (r, c) => Math.round(r.categories[c].score * 100)
 
-const rows = []
-for (const path of PATHS) {
-  const url = new URL(path, ORIGIN).href
-  const reports = Array.from({ length: RUNS }, (_, i) => run(url, i))
-  // The median run by performance score supplies the metrics.
-  const perf = reports.map((r) => score(r, 'performance'))
-  const mid = reports[perf.indexOf(median(perf))]
-  rows.push({
-    path,
-    scores: CATEGORIES.map((c) => median(reports.map((r) => score(r, c)))),
-    all: CATEGORIES.map((c) => reports.map((r) => score(r, c)).join('/')),
-    metrics: METRICS.map(([id]) => mid.audits[id].displayValue),
-    bytes: transfer(mid),
-    version: mid.lighthouseVersion,
-    chrome: mid.environment.hostUserAgent.match(/Chrome\/[\d.]+/)?.[0],
-    fetched: mid.fetchTime,
-  })
-}
+try {
+  const rows = []
+  for (const path of PATHS) {
+    const url = new URL(path, ORIGIN).href
+    const reports = Array.from({ length: RUNS }, (_, i) => run(url, i))
+    // The median run by performance score supplies the metrics.
+    const perf = reports.map((r) => score(r, 'performance'))
+    const mid = reports[perf.indexOf(median(perf))]
+    rows.push({
+      path,
+      scores: CATEGORIES.map((c) => median(reports.map((r) => score(r, c)))),
+      all: CATEGORIES.map((c) => reports.map((r) => score(r, c)).join('/')),
+      metrics: METRICS.map(([id]) => mid.audits[id].displayValue),
+      bytes: transfer(mid),
+      version: mid.lighthouseVersion,
+      chrome: mid.environment.hostUserAgent.match(/Chrome\/[\d.]+/)?.[0],
+      fetched: mid.fetchTime,
+    })
+  }
 
-console.log(
-  `Origin: ${ORIGIN} · Lighthouse ${rows[0].version} · ${rows[0].chrome} · ${rows[0].fetched}\n`,
-)
-console.log(
-  '| page | Performance | Accessibility | Best practices | runs (P · A · BP) |',
-)
-console.log('|---|---|---|---|---|')
-for (const r of rows) {
   console.log(
-    `| \`${r.path}\` | ${r.scores.join(' | ')} | ${r.all.join(' · ')} |`,
+    `Origin: ${ORIGIN} · Lighthouse ${rows[0].version} · ${rows[0].chrome} · ${rows[0].fetched}\n`,
   )
-}
-console.log(`\n| page | ${METRICS.map(([, n]) => n).join(' | ')} |`)
-console.log(`|---|${METRICS.map(() => '---').join('|')}|`)
-for (const r of rows)
-  console.log(`| \`${r.path}\` | ${r.metrics.join(' | ')} |`)
-console.log(
-  '\n| page | JS (own) | JS (third-party) | CSS | fonts | total | requests |',
-)
-console.log('|---|---|---|---|---|---|---|')
-for (const { path, bytes: b } of rows) {
   console.log(
-    `| \`${path}\` | ${b.js} KiB | ${b.jsThirdParty} KiB | ${b.css} KiB | ${b.fonts} KiB | ${b.total} KiB | ${b.requests} |`,
+    '| page | Performance | Accessibility | Best practices | runs (P · A · BP) |',
   )
+  console.log('|---|---|---|---|---|')
+  for (const r of rows) {
+    console.log(
+      `| \`${r.path}\` | ${r.scores.join(' | ')} | ${r.all.join(' · ')} |`,
+    )
+  }
+  console.log(`\n| page | ${METRICS.map(([, n]) => n).join(' | ')} |`)
+  console.log(`|---|${METRICS.map(() => '---').join('|')}|`)
+  for (const r of rows)
+    console.log(`| \`${r.path}\` | ${r.metrics.join(' | ')} |`)
+  console.log(
+    '\n| page | JS (own) | JS (third-party) | CSS | fonts | total | requests |',
+  )
+  console.log('|---|---|---|---|---|---|---|')
+  for (const { path, bytes: b } of rows) {
+    console.log(
+      `| \`${path}\` | ${b.js} KiB | ${b.jsThirdParty} KiB | ${b.css} KiB | ${b.fonts} KiB | ${b.total} KiB | ${b.requests} |`,
+    )
+  }
+  if (KEEP) console.log(`\nRaw reports: ${out}`)
+} finally {
+  if (!KEEP) rmSync(out, { recursive: true, force: true })
 }
-console.log(`\nRaw reports: ${out}`)
