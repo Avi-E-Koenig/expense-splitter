@@ -74,6 +74,8 @@ The flow:
 
 `NEXT_PUBLIC_GOOGLE_SIGN_IN` defaults to off. It's added to `.env.example` and `docs/env-inventory.md`, and it stays off until Avi's #106 (the OAuth client) is done. With the flag off, nothing renders and nothing calls Google.
 
+**As built:** the flag is the code constant `GOOGLE_SIGN_IN_LIVE` in `lib/features.ts`, like the other launch switches, not an env var. Avi flips it after the manual check. The flow record is signed with a new server-only secret, `AUTH_FLOW_SECRET` (Avi's decision, review round 2), which is in `.env.example` and `docs/env-inventory.md`; production can't build without it once the flag is on. Details are in [auth.md](auth.md#google-sign-in-18-part-b).
+
 - **Signed out:** "Continue with Google" on `/sign-in` and `/sign-up` calls `signInWithOAuth({ provider: 'google' })` and returns through `/auth/callback`, which the existing PKCE `code` path handles.
 - **Guest:** "Save with Google" calls `linkIdentity({ provider: 'google' })`, the same uid. The callback checks:
   - the returned user's id equals the guest's id from before the redirect, carried in an httpOnly state cookie that the callback compares;

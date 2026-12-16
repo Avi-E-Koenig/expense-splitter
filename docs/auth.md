@@ -48,7 +48,7 @@ Our email templates (`supabase/templates/`, used by the local stack and set in p
 
 `/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
-- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
+- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can. A Google round trip is told apart by its flow cookie (below).
 - `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in. The button sends who was signed in at render; if that changed by the press, nothing is verified and the page asks again.
 - A failed code exchange clears only the spent PKCE verifier cookie, never an existing session.
 - Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
@@ -80,6 +80,28 @@ The plan and decisions are in [guest-upgrade.md](guest-upgrade.md). The same use
 - **Abandoned:** with the session still in the browser, every page leads back to the password page. Without it, password sign-in fails; its message points to "Forgot your password?", whose link finishes the save.
 - The header shows a guest "Save your demo" and no "Sign out": signing a guest out loses the demo.
 - The `email_change` template has a branch for a guest, who has no old address. Production gets it from batch D: re-run it after a template change.
+
+## Google sign-in (#18 part B)
+
+Behind `GOOGLE_SIGN_IN_LIVE` in `lib/features.ts`, a code constant, off until Avi's manual real-Google check on production. While it's off, no Google button renders, the actions refuse before calling Auth, and the privacy page says the button isn't in the app yet. The provider itself is on in production (batch B).
+
+- **Signed out:** "Continue with Google" on `/sign-in` and `/sign-up` posts `continueWithGoogle` (`app/(account)/google-actions.ts`): `signInWithOAuth` with PKCE, `redirectTo` exactly the callback. The action leaves only for our project's `/auth/v1/authorize`.
+- **A guest:** "Save with Google" on `/sign-up` posts `saveGuestWithGoogle`. It checks the guest the page showed with `getUser()`, then calls `linkIdentity`, which adds Google to the same user. It leaves only for `https://accounts.google.com`.
+- **The flow cookie:** before leaving, the action sets `es-google-flow` (httpOnly, SameSite Lax, Path `/auth/callback`, 10 minutes). It holds the mode, `next`, for a link the guest's id, the PKCE flow id supabase-js returned and an expiry, signed with an HMAC under **`AUTH_FLOW_SECRET`**. The MAC also covers a hash of the flow's verifier cookie. The key must be a server secret: @supabase/ssr's cookies aren't httpOnly, so the browser can read and replace the verifier. A record that was edited, re-pointed at another flow, carries a substituted verifier, is expired or was signed with another secret doesn't open. `redirect_to` carries no query, so the allow-list never has to match one.
+- **`AUTH_FLOW_SECRET`:** server-only, at least 32 bytes (`openssl rand -base64 32`), never logged. `deployEnvProblems` fails a production build without it once `GOOGLE_SIGN_IN_LIVE` is on. A preview may hold no credential, so Google is unavailable on previews: `googleSignInAvailable` (flag on, secret set, Vercel production or a local build against the local stack) decides for the sign-in and sign-up pages, the privacy copy and both actions, so a preview never shows the button or the Google copy. Without it the actions start nothing and the callback opens no record. CI's local-stack job generates a throwaway value per run. Set by Avi in Vercel Production; GitHub doesn't need it (`vercel deploy --prod` builds with Vercel's environment).
+- **The fixed verifier:** supabase-js mirrors every new flow's verifier into `<key>-code-verifier`, which an exchange without a flow id reads. The callback's generic `?code=` path is such an exchange and runs no guest checks, so the Google actions put that cookie (and its chunks) back to what it held before, or remove it, on every exit after Auth was called. That includes a failed start: supabase-js writes the verifier before it asks Auth for the start URL. A failed start also rolls back its own slot and pending-index entry (an evicted flow comes back): the index holds at most 5 flows, so leftovers could push out a real pending one. A Google code that reaches the generic path, its record gone, then has no verifier to spend.
+- **`/auth/callback` with the cookie** (`lib/auth/google-flow.ts`):
+  - A record that doesn't open goes to `/sign-in?google=failed`. Nothing is exchanged, no session cookie is written, and no verifier is touched, since its flow id isn't trusted.
+  - `?error=…`: back to `/sign-in` or `/sign-up` with `?google=taken|email|failed`; no session is touched. Auth sends `error_code` in the query (`identity_already_exists` → taken, `email_exists` → email, D3). Anything else, a cancel at Google included, reads "Nothing changed". Only a single `error_code` is read, and the description is never shown.
+  - `?code=…`: exchanged with the record's flow id only.
+    - A sign-in keeps the session.
+    - A link clears `password_pending` (D6), always refreshes the session, and keeps it only if both the exchanged and the refreshed user are the guest from the record with `is_anonymous` `false`.
+    - Otherwise the new session is revoked (`admin.signOut`), and its cookies are never written. A transient revoke failure is retried up to three times, and a persistent one is logged without the token.
+    - If the exchange passed but the refresh didn't, Auth has already converted the account. The answer is `/sign-in?google=unfinished` ("may have worked … sign in with Google"), not "Nothing changed".
+  - A refusal expires only this flow's verifier: its slot, the fixed key only while it mirrors that slot, and its id in the pending-flow index (rewritten with the other ids, removed once empty), as supabase-js's `removePKCEVerifier` does. Another tab's flow and an unrelated reset stay. The expiry is explicit because @supabase/ssr buffers supabase-js's removal until an auth event, and a failed exchange emits none.
+  - Every Google response is `private, no-store` and deletes the record (Path `/auth/callback`, Max-Age 0). An email link (`token_hash`) leaves the record in place, so a Google code after it still gets the Google checks.
+- **Notices:** a `?google=` outcome renders as `ArrivalNotice`, which takes focus on arrival.
+- **Testing (D4):** the local stack has no Google provider, so the actions and the callback are unit-tested with a mocked Auth client. `e2e/auth-google.spec.ts` checks that nothing Google renders with the flag off, and that the callback's refusal paths (with a seeded verifier and a sealed record) leave a real guest as it was and take the record and the verifier out of the browser. The real round trip is Avi's one manual check on production.
 
 ## Hosted acceptance (#17)
 
