@@ -22,6 +22,7 @@ import { money } from '@/lib/dashboard/present'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
 import { isUuid } from '@/lib/uuid'
+import { isRememberedGroup } from '@/lib/auth/last-group'
 import { ActivityList } from '../_components/activity-list'
 import {
   PendingExpenses,
@@ -39,6 +40,7 @@ import { GroupHeader } from '../_components/group-header'
 import { GroupWelcome } from '../_components/group-welcome'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
+import { RememberGroup } from '../_components/remember-group'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
 import { SettleSuggestions } from '../_components/settle/suggestions'
@@ -100,6 +102,8 @@ async function Dashboard({
     currentUserId(),
   ])
   if (!dashboard || !userId) notFound()
+  // The next sign-in on this device lands here (#51).
+  const remembered = await isRememberedGroup(id)
   const { group, members, balances, activity } = dashboard
 
   // Filters (#14) narrow the activity list and the breakdown, never the
@@ -132,6 +136,7 @@ async function Dashboard({
   // right column (below lg it slides up over the page instead).
   const page = (
     <>
+      {!remembered && <RememberGroup groupId={id} />}
       <GroupHeader
         group={group}
         members={members}
