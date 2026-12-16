@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation'
 import { NOBODY, landingAfter, parseLinkQuery } from '@/lib/auth/email-link'
+import { PASSWORD_PENDING_URL } from '@/lib/auth/password-pending'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
@@ -26,11 +27,12 @@ export async function confirmEmailLink(formData: FormData) {
   if (link.kind !== 'token' || seen.length !== 1 || typeof seen[0] !== 'string')
     redirect('/sign-in?error=link')
 
-  let outcome: 'ok' | 'changed' | 'failed' = 'failed'
+  let outcome: 'ok' | 'saved' | 'changed' | 'failed' = 'failed'
   try {
     const supabase = await createActionClient()
     const { data } = await supabase.auth.getClaims()
-    if ((data?.claims?.sub ?? NOBODY) !== seen[0]) {
+    const claims = data?.claims
+    if ((claims?.sub ?? NOBODY) !== seen[0]) {
       outcome = 'changed'
     } else {
       const { error } = await supabase.auth.verifyOtp({
@@ -38,6 +40,19 @@ export async function confirmEmailLink(formData: FormData) {
         type: link.type,
       })
       outcome = error ? 'failed' : 'ok'
+      // A guest saving their demo (#18): the same user, now with an email.
+      // If the link was another user's, that session is signed out again:
+      // nothing is saved here. Only Auth saying so counts; when it can't
+      // answer, the password page checks the session again.
+      if (!error && link.type === 'email_change' && claims?.is_anonymous) {
+        const { data: found } = await supabase.auth.getUser()
+        if (found.user && found.user.id !== seen[0]) {
+          await supabase.auth.signOut({ scope: 'local' })
+          outcome = 'failed'
+        } else {
+          outcome = 'saved'
+        }
+      }
     }
   } catch {
     outcome = 'failed'
@@ -53,5 +68,6 @@ export async function confirmEmailLink(formData: FormData) {
     redirect(`/auth/confirm?${query}`)
   }
   if (outcome === 'failed') redirect('/sign-in?error=link')
+  if (outcome === 'saved') redirect(PASSWORD_PENDING_URL)
   redirect(landingAfter(link.type, link.next))
 }

@@ -64,7 +64,12 @@ async function Confirm({
           perhaps). Check below, then choose again.
         </p>
       )}
-      {claims?.is_anonymous ? (
+      {claims?.is_anonymous && link.type === 'email_change' ? (
+        <p className="mt-4">
+          Confirming saves your guest demo as an account with this email.
+          Everything you’ve changed stays. Next, you’ll set a password.
+        </p>
+      ) : claims?.is_anonymous ? (
         <p className="mt-4">
           You’re using a guest session in this browser. Continuing signs you in
           with the account from this email instead, and you’ll leave the guest

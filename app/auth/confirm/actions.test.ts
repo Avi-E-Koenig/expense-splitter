@@ -3,8 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const verifyOtp = vi.fn()
 const getClaims = vi.fn()
+const getUser = vi.fn()
+const signOut = vi.fn()
 vi.mock('@/lib/supabase/server', () => ({
-  createActionClient: async () => ({ auth: { verifyOtp, getClaims } }),
+  createActionClient: async () => ({
+    auth: { verifyOtp, getClaims, getUser, signOut },
+  }),
 }))
 // redirect() throws in Next; the thrown URL is what the test reads.
 vi.mock('next/navigation', () => ({
@@ -39,6 +43,8 @@ const signedInAs = (sub: string | null) =>
 
 beforeEach(() => {
   verifyOtp.mockReset().mockResolvedValue({ error: null })
+  getUser.mockReset()
+  signOut.mockReset().mockResolvedValue({ error: null })
   signedInAs(null)
 })
 
@@ -106,5 +112,63 @@ describe('confirmEmailLink', () => {
   it('a failed verification goes to /sign-in?error=link', async () => {
     verifyOtp.mockResolvedValue({ error: { code: 'otp_expired' } })
     expect(await redirectOf(form(valid()))).toBe('REDIRECT /sign-in?error=link')
+  })
+
+  describe('a guest saving their demo (#18): an email_change link', () => {
+    const change = (): [string, string][] =>
+      valid('guest-a').map(([k, v]): [string, string] =>
+        k === 'type' ? [k, 'email_change'] : [k, v],
+      )
+    beforeEach(() =>
+      getClaims.mockResolvedValue({
+        data: { claims: { sub: 'guest-a', is_anonymous: true } },
+        error: null,
+      }),
+    )
+
+    it('the same id, no longer anonymous: on to set a password', async () => {
+      getUser.mockResolvedValue({
+        data: { user: { id: 'guest-a', is_anonymous: false } },
+        error: null,
+      })
+      expect(await redirectOf(form(change()))).toBe(
+        'REDIRECT /update-password?welcome=1',
+      )
+      expect(signOut).not.toHaveBeenCalled()
+    })
+
+    it('another id: signs that session out, and nothing is saved here', async () => {
+      getUser.mockResolvedValue({
+        data: { user: { id: 'user-b', is_anonymous: false } },
+        error: null,
+      })
+      expect(await redirectOf(form(change()))).toBe(
+        'REDIRECT /sign-in?error=link',
+      )
+      expect(signOut).toHaveBeenCalledWith({ scope: 'local' })
+    })
+
+    it('Auth unreachable after verifying: on to the password page, which checks again', async () => {
+      getUser.mockResolvedValue({
+        data: { user: null },
+        error: { name: 'AuthRetryableFetchError', status: 0 },
+      })
+      expect(await redirectOf(form(change()))).toBe(
+        'REDIRECT /update-password?welcome=1',
+      )
+      expect(signOut).not.toHaveBeenCalled()
+    })
+
+    it('an account changing its email is not a conversion', async () => {
+      getClaims.mockResolvedValue({
+        data: { claims: { sub: 'user-a', is_anonymous: false } },
+        error: null,
+      })
+      const fields = change().map(([k, v]): [string, string] =>
+        k === 'seen' ? [k, 'user-a'] : [k, v],
+      )
+      expect(await redirectOf(form(fields))).toBe('REDIRECT /groups/x')
+      expect(getUser).not.toHaveBeenCalled()
+    })
   })
 })
