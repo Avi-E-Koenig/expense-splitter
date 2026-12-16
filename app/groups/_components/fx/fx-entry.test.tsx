@@ -8,7 +8,7 @@ import { SaveNotice } from '../add-expense/entry-status'
 import { ExpenseSheet } from '../add-expense/expense-sheet'
 import { SettleProvider } from '../settle/settle-provider'
 import { SettleSheet } from '../settle/settle-sheet'
-import { SettleNotice } from '../settle/settle-status'
+import { PendingSettlements, SettleNotice } from '../settle/settle-status'
 
 // #12's entry UI: the currency picker, the rate preview (fx_pair through
 // readFxPairAction, stubbed here), the manual rate, the outdated warning
@@ -389,6 +389,65 @@ describe('settle up in another currency', () => {
         /Settlement recorded: you paid Alex €20\.00 \(about \$25\.00\)/,
       ),
     ).toHaveLength(2)
+  })
+
+  it('announces when the payment was recorded at another rate than the preview', async () => {
+    const user = userEvent.setup()
+    render(<SettlePage />)
+    await user.selectOptions(currency(), 'EUR')
+    await user.type(screen.getByLabelText('Amount'), '20')
+    await screen.findByText('≈ $22.00')
+    settle.mockResolvedValue({
+      status: 'saved',
+      result: {
+        settlement_id: id(61),
+        replayed: false,
+        ledger_revision: '5',
+        currency: 'EUR',
+        amount_minor: '2000',
+        group_amount_minor: '2400',
+        from_member: BEN,
+        to_member: ALEX,
+        from_net_minor: '-600',
+        to_net_minor: '600',
+        remaining_minor: '600',
+        fx_rate: '1.2',
+        fx_source: 'market',
+        fx_provider_ts: new Date().toISOString(),
+        fx_stale_at_save: false,
+      },
+    })
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    const note =
+      'Recorded at the current rate: $24.00 (the preview said $22.00).'
+    expect(
+      await screen.findByText(note, { selector: 'p:not(.sr-only)' }),
+    ).toBeInTheDocument()
+    expect(
+      document.querySelector('[aria-live="polite"].sr-only'),
+    ).toHaveTextContent(note)
+  })
+
+  it('a pending foreign payment shows its own currency', async () => {
+    const user = userEvent.setup()
+    render(
+      <SettleProvider
+        ctx={settleCtx}
+        knownSettlementIds={[]}
+        ledgerRevision="0"
+      >
+        <PendingSettlements />
+        <SettleSheet />
+      </SettleProvider>,
+    )
+    await user.selectOptions(currency(), 'EUR')
+    await user.type(screen.getByLabelText('Amount'), '20')
+    await screen.findByText('≈ $22.00')
+    settle.mockReturnValue(new Promise(() => {}))
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(
+      screen.getByRole('list', { name: 'Payments being recorded' }),
+    ).toHaveTextContent('€20.00')
   })
 
   it('NO_PAYMENT_FITS points at the currency', async () => {

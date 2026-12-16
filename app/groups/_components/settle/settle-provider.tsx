@@ -13,7 +13,7 @@ import {
 } from 'react'
 import { recordSettlementAction } from '@/app/groups/[id]/settle-actions'
 import { planNew, planSend, type SendPlan } from '@/lib/ledger/requests'
-import { settledMessage } from '@/lib/settlements/announce'
+import { settledMessage, settledRateNote } from '@/lib/settlements/announce'
 import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import { rateView, type RateView } from '@/lib/fx/quote'
 import { useFxQuote } from '../fx/use-fx-quote'
@@ -70,7 +70,12 @@ export interface PendingSettlement {
 }
 
 export type SettleNotice =
-  | { kind: 'saved'; text: string }
+  | {
+      kind: 'saved'
+      text: string
+      /** The rate moved between the preview and the save (#12). */
+      rateNote?: string
+    }
   | { kind: 'unknown' }
   | { kind: 'rejected'; text: string }
 
@@ -440,7 +445,12 @@ function SettleState({
   }, [])
 
   const settle = useCallback(
-    (args: RecordSettlementArgs, outcome: SettleOutcome, retry: boolean) => {
+    (
+      args: RecordSettlementArgs,
+      outcome: SettleOutcome,
+      previewedConverted: bigint | null,
+      retry: boolean,
+    ) => {
       if (outcome.status === 'unknown' || !settleSettles(outcome, retry)) {
         setPending((rows) =>
           rows.map((r) =>
@@ -495,8 +505,11 @@ function SettleState({
         ),
       )
       const text = settledMessage(result, ctx)
-      setNotice({ kind: 'saved', text })
-      setAnnouncement(text)
+      // The rate can move between the preview and the save: say what was
+      // recorded (docs/fx.md §7), as the expense form does.
+      const rateNote = settledRateNote(result, ctx, previewedConverted)
+      setNotice({ kind: 'saved', text, ...(rateNote && { rateNote }) })
+      setAnnouncement(rateNote ? `${text} ${rateNote}` : text)
       setDraft(defaultSettleDraft(ctx, '', ''))
       amountEdited.current = false
       dateDefaulted.current = true
@@ -511,6 +524,10 @@ function SettleState({
     async (plan: SendPlan<RecordSettlementArgs>) => {
       if (plan.kind !== 'send' || inFlight.current) return
       const { args } = plan
+      // What the preview converted to, for this exact request (a retry of
+      // a stored one has none: nothing to compare).
+      const previewedConverted =
+        !plan.retry && rate?.kind === 'foreign' ? rate.converted : null
       inFlight.current = true
       setSaving(true)
       setConfirmingNew(false)
@@ -540,12 +557,12 @@ function SettleState({
       }
       inFlight.current = false
       setSaving(false)
-      settle(args, outcome, plan.retry)
+      settle(args, outcome, previewedConverted, plan.retry)
       if (outcome.status === 'saved' && openRef.current && live.current) {
         close()
       }
     },
-    [ctx, settle, close],
+    [ctx, settle, close, rate],
   )
 
   const build = useCallback(

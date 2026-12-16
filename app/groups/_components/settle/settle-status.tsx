@@ -1,6 +1,7 @@
 'use client'
 
 import { useNumberLocale } from '@/lib/money/number-locale'
+import { isCurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { useSettleIfAny } from './settle-provider'
 
@@ -34,7 +35,10 @@ export function PendingSettlements() {
             <span className="tabular-nums">
               {formatMoney(
                 BigInt(p.args.p_amount_minor),
-                s.ctx.currency,
+                // In the payment's own currency (#12).
+                isCurrencyCode(p.args.p_currency)
+                  ? p.args.p_currency
+                  : s.ctx.currency,
                 locale,
               )}
             </span>
@@ -67,6 +71,9 @@ export function SettleNotice() {
     <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-bg-secondary p-3 text-sm">
       <div>
         {notice.kind === 'saved' && <p>{notice.text}</p>}
+        {notice.kind === 'saved' && notice.rateNote && (
+          <p className="mt-1">{notice.rateNote}</p>
+        )}
         {notice.kind === 'unknown' && (
           <p>
             A payment wasn&apos;t confirmed.{' '}

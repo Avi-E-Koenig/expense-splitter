@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { refreshKrw } from './support/db'
+import { refreshCad, refreshKrw } from './support/db'
 import { dashboardGuests, signInAs, type Guest } from './support/guest'
 
 // #12's entry UI against the real write RPCs and fx_pair, with the market
 // snapshots dashboard.setup.ts writes (support/db.ts seedFxSnapshots):
-// JPY, EUR and KRW fresh, GBP only in a stale snapshot, CHF missing. Each
+// JPY, EUR, KRW and CAD fresh, GBP only in a stale snapshot, CHF missing. Each
 // test saves for real, as its own guest, in Trip to Japan (USD).
 // Chromium only: the other engines would write into the same guests.
 
@@ -247,4 +247,34 @@ test('settle up in EUR: converted once, recorded, shown with its rate', async ({
   await expect(row).toContainText('≈ $12.50')
   await expect(row).toContainText('1 EUR = 1.25 USD')
   await expect(row).toContainText('· Market rate of ')
+})
+
+test('a payment recorded at a rate refreshed after its preview is announced', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL, 7)
+  await page
+    .getByRole('region', { name: 'Member balances' })
+    .getByRole('button', { name: / paid you$/ })
+    .first()
+    .click()
+  await currency(page).selectOption('CAD')
+  await amount(page).fill('10')
+  const form = page.getByRole('region', { name: 'Record a payment' })
+  // C$10 at 0.8 or 0.625 USD (refreshCad toggles between the two).
+  const before = form.getByText(/^≈ \$(8\.00|6\.25)$/)
+  await expect(before).toBeVisible()
+  const previewed = (await before.textContent())!.replace('≈ ', '')
+  const recorded = previewed === '$8.00' ? '$6.25' : '$8.00'
+  // The refresher lands a new snapshot; the form still shows the old.
+  await refreshCad()
+  await page
+    .getByRole('button', { name: 'Record payment', exact: true })
+    .click()
+  const note = `Recorded at the current rate: ${recorded} (the preview said ${previewed}).`
+  await expect(visible(page, note)).toBeVisible()
+  await expect(page.locator('[aria-live="polite"].sr-only')).toContainText([
+    note,
+  ])
 })

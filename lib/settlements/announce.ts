@@ -59,3 +59,21 @@ export function settledMessage(
   }
   return `${head} ${tail}`
 }
+
+/**
+ * When the rate moved between the preview and the save (a cache refresh,
+ * docs/fx.md §7): what the payment came to, and what the preview said.
+ * null when they agree, or with nothing previewed (a retry, the group's
+ * own currency).
+ */
+export function settledRateNote(
+  result: RecordedSettlement,
+  ctx: SettleContext,
+  previewed: bigint | null,
+): string | null {
+  if (previewed === null) return null
+  const confirmed = BigInt(result.group_amount_minor)
+  if (confirmed === previewed) return null
+  const locale = ctx.locale ?? FALLBACK_LOCALE
+  return `Recorded at the current rate: ${formatMoney(confirmed, ctx.currency, locale)} (the preview said ${formatMoney(previewed, ctx.currency, locale)}).`
+}
