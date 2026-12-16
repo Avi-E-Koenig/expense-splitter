@@ -116,6 +116,15 @@ test('rename, remove at zero, re-add restores, currency, delete', async ({
   await page.getByRole('button', { name: 'Remove Kai Lee' }).click()
   const removed = page.getByRole('list', { name: 'Removed members' })
   await expect(removed.getByText('Kai Lee')).toBeVisible()
+  // Focus follows Kai Lee to the removed list, and the change is said.
+  await expect(
+    removed.getByRole('button', { name: 'Restore Kai Lee' }),
+  ).toBeFocused()
+  await expect(
+    page.getByRole('region', { name: 'Members' }).getByRole('status').first(),
+  ).toHaveText(
+    'Kai Lee removed. Their name stays on past expenses and payments.',
+  )
   await expect(members(page)).toHaveCount(1)
 
   // Adding the same name (any case) restores them, with their history.
