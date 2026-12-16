@@ -5,6 +5,7 @@ import { test as setup } from '@playwright/test'
 import pg from 'pg'
 import { assertLocalDbUrl } from '../test/db/local-url'
 import { hasStack } from './support/auth'
+import { seedFxSnapshots } from './support/db'
 import {
   DASHBOARD_GUESTS,
   seededGuest,
@@ -35,6 +36,9 @@ setup('seed the dashboard guests', async () => {
   for (let i = 0; i < SETTLERS; i++) settlers.push(await seededGuest())
   const splitters = []
   for (let i = 0; i < SPLITTERS; i++) splitters.push(await seededGuest())
+  const fxers = []
+  for (let i = 0; i < FXERS; i++) fxers.push(await seededGuest())
+  await seedFxSnapshots()
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
     stranger,
@@ -42,6 +46,7 @@ setup('seed the dashboard guests', async () => {
     editors,
     settlers,
     splitters,
+    fxers,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -61,6 +66,8 @@ const EDITORS = 8
 const SETTLERS = 4
 /** One per test in dashboard-split.spec.ts. */
 const SPLITTERS = 3
+/** One per test in dashboard-fx.spec.ts (#12). */
+const FXERS = 7
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)

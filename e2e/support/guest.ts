@@ -26,6 +26,8 @@ export interface DashboardGuests {
   /** The same for the settle spec (#9): one per test. */
   settlers: Guest[]
   splitters: Guest[]
+  /** The multi-currency spec (#12): one per test. */
+  fxers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

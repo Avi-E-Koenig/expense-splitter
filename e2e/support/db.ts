@@ -52,3 +52,66 @@ export async function joinAsMember(groupId: string, userId: string) {
   if (!row) throw new Error('no member without an account to link')
   return row.name
 }
+
+/**
+ * Market snapshots for the multi-currency specs (#12, docs/fx.md §8),
+ * written as the refresher would (the tables have no API write grant).
+ * Legs are 1 USD = rate X; every group these specs use is in USD.
+ *
+ * - fresh (a minute old): JPY 160 (1 JPY = 0.00625 USD), EUR 0.8 (1.25),
+ *   KRW 1250 (0.0008);
+ * - stale (5 days old, so past its next update and the grace): GBP 0.8
+ *   (1.25), held by no newer snapshot, so the pair falls back to it;
+ * - CHF in neither: no market rate.
+ *
+ * Every run writes new ones (provider times are unique); fx_pair serves
+ * the newest holding both legs, so reruns read these values again.
+ */
+export async function seedFxSnapshots() {
+  await query(
+    `with stale as (
+       insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (clock_timestamp() - interval '5 days',
+               clock_timestamp() - interval '4 days')
+       returning id),
+     fresh as (
+       insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (clock_timestamp() - interval '1 minute',
+               clock_timestamp() + interval '23 hours 59 minutes')
+       returning id)
+     insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+     select id, 'GBP', 0.8 from stale
+     union all select id, q, r from fresh,
+       (values ('JPY', 160::numeric), ('EUR', 0.8), ('KRW', 1250)) v(q, r)`,
+    [],
+  )
+}
+
+/**
+ * The cache refreshing between a form's preview and its save (story 73):
+ * a snapshot one second newer than the newest one holding KRW, with KRW
+ * moved between 1250 (1 KRW = 0.0008 USD) and 1000 (0.001). Relative to
+ * what is served, not to the clock, so a retry or a quick rerun (whose
+ * setup snapshot may be older than this one) still sees a change.
+ */
+export async function refreshKrw() {
+  await query(
+    `with last as (
+       select s.provider_updated_at as at, r.rate
+         from public.fx_snapshots s
+         join public.fx_snapshot_rates r
+           on r.snapshot_id = s.id and r.quote = 'KRW'
+        where not s.quarantined
+        order by s.provider_updated_at desc
+        limit 1),
+     s as (
+       insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       select at + interval '1 second', at + interval '1 day 1 second'
+         from last
+       returning id)
+     insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+     select s.id, 'KRW', case when last.rate = 1000 then 1250 else 1000 end
+       from s, last`,
+    [],
+  )
+}
