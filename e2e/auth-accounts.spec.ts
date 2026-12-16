@@ -44,6 +44,12 @@ test.describe('without a stack', () => {
     }
   })
 
+  const SUBMIT: Record<string, string> = {
+    '/sign-in': 'Sign in',
+    '/sign-up': 'Create account',
+    '/forgot-password': 'Send reset link',
+  }
+
   // WCAG 1.4.10 reflow (320 CSS px) and 1.4.4 text resize (200%), in both
   // themes: nothing scrolls sideways, the header wraps instead of
   // overflowing, and axe still passes (contrast per theme).
@@ -59,8 +65,11 @@ test.describe('without a stack', () => {
           content: 'html { font-size: 200% !important }',
         })
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-        // Measure with the CAPTCHA widget in: its token enables the button.
-        await expect(page.locator('main button[type="submit"]')).toBeEnabled({
+        // Measure with the CAPTCHA widget in: its token enables the form's
+        // own button (by name: "Continue with Google" is a submit too).
+        await expect(
+          page.getByRole('button', { name: SUBMIT[path], exact: true }),
+        ).toBeEnabled({
           timeout: 15_000,
         })
         const overflow = await page.evaluate(() => {
