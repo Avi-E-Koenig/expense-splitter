@@ -145,6 +145,11 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(
         page.getByRole('region', { name: 'Suggested settlements' }),
       ).toBeVisible()
+      // For review: the header as it renders at this width.
+      await test.info().attach(`header ${scheme} ${width}px`, {
+        body: await page.locator('main header').first().screenshot(),
+        contentType: 'image/png',
+      })
       await expectNoOverflow(page, `${scheme} ${width}px`)
       const { violations } = await new AxeBuilder({ page })
         .withTags(TAGS)
