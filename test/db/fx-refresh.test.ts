@@ -6,6 +6,7 @@
 // clock: tests move the state's timestamps (as the owner) instead of
 // waiting.
 import { randomUUID } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { anonymousUser, rest, serviceRpc, type User } from './api'
 import { rpc } from './groups'
 import { stillPending, waitsOnLock } from './ledger'
@@ -129,7 +130,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  */
 async function queuedBehindLock(sql: string, params: unknown[]) {
   const holder = await pool.connect()
-  let waiter: Awaited<ReturnType<typeof pool.connect>> | undefined
+  let waiter: PoolClient | undefined
   let outcome:
     Promise<{ value: unknown; error: { message?: string } | null }> | undefined
   // Ends both transactions and releases both connections, whatever state
