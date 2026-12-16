@@ -19,7 +19,11 @@ import {
   type Draft,
   type DraftField,
 } from '@/lib/expenses/types'
-import type { UpdateExpenseArgs } from '@/lib/ledger/edit-contract'
+import {
+  saveArgsOf,
+  updateArgs,
+  type UpdateExpenseArgs,
+} from '@/lib/ledger/edit-contract'
 import {
   conflictChanges,
   draftFromExpense,
@@ -145,7 +149,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     const stored = store.read(api.ctx.userId, api.ctx.groupId)
     if (!stored) return
-    const restored = draftFromRequest(stored.args, api.ctx)
+    const restored = draftFromRequest(saveArgsOf(stored.args), api.ctx)
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after hydration */
     setSent({ args: stored.args, draft: restored })
     setDraft(restored)
@@ -173,11 +177,8 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
   }, [])
 
-  const build = (requestId: string, version: number): UpdateExpenseArgs => ({
-    ...toRequest(draft, ctx, requestId),
-    p_expense_id: item.id,
-    p_expected_version: version,
-  })
+  const build = (requestId: string, version: number): UpdateExpenseArgs =>
+    updateArgs(toRequest(draft, ctx, requestId), item.id, version)
 
   async function send(args: UpdateExpenseArgs, retry: boolean) {
     if (inFlight.current) return
@@ -369,7 +370,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     errors,
     formMessage,
     saving,
-    unconfirmed: sent?.args ?? null,
+    unconfirmed: sent ? saveArgsOf(sent.args) : null,
     confirmingNew: false,
     submit,
     confirmNew: () => {},

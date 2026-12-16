@@ -11,6 +11,13 @@
  */
 import { isSaveArgs, isUuid } from '@/lib/expenses/args'
 import {
+  editSplitArgs,
+  splitArgsShape,
+  type EditSplitArgs,
+  type SplitRow,
+  type SplitType,
+} from '@/lib/expenses/split-contract'
+import {
   outcomeOfError,
   UNRECOGNISED_REFUSAL,
   type RpcError,
@@ -23,10 +30,58 @@ import type {
 
 // ------------------------------------------------------------------ args
 
-/** update_expense: save_expense's inputs plus which expense, at which version. */
-export type UpdateExpenseArgs = SaveExpenseArgs & {
-  p_expense_id: string
-  p_expected_version: number
+/**
+ * update_expense: save_expense's inputs plus which expense, at which
+ * version, and ALWAYS the split type (editSplitArgs): a missing one means
+ * "keep equal" and is refused on any other split.
+ */
+export type UpdateExpenseArgs = Omit<
+  SaveExpenseArgs,
+  'p_split_type' | 'p_split_values'
+> &
+  EditSplitArgs & {
+    p_expense_id: string
+    p_expected_version: number
+  }
+
+/**
+ * The update for a save request built from the form (toRequest): its
+ * split keys replaced by editSplitArgs' (the type always explicit).
+ */
+export function updateArgs(
+  save: SaveExpenseArgs,
+  expenseId: string,
+  expectedVersion: number,
+): UpdateExpenseArgs {
+  const { p_split_type, p_split_values, ...rest } = save
+  const type: SplitType = p_split_type ?? 'equal'
+  const rows: SplitRow[] = (p_split_values ?? []).map((value, order) => ({
+    id: save.p_participant_ids[order]!,
+    order,
+    value,
+  }))
+  return {
+    ...rest,
+    ...editSplitArgs(type, rows),
+    p_expense_id: expenseId,
+    p_expected_version: expectedVersion,
+  }
+}
+
+/** The save request an update carries (draftFromRequest reads that shape). */
+export function saveArgsOf(args: UpdateExpenseArgs): SaveExpenseArgs {
+  const { p_expense_id, p_expected_version, p_split_type, ...rest } = args
+  void p_expense_id
+  void p_expected_version
+  return p_split_type === 'equal'
+    ? rest
+    : ({ ...rest, p_split_type } as SaveExpenseArgs)
+}
+
+/** An update's split keys: 'equal' alone (1), or a type and values (2). */
+function editSplitShape(a: Record<string, unknown>): 1 | 2 | null {
+  if (a.p_split_type === 'equal') return 'p_split_values' in a ? null : 1
+  return 'p_split_type' in a ? splitArgsShape(a) || null : null
 }
 
 export interface DeleteExpenseArgs {
@@ -94,6 +149,14 @@ export type DeleteOutcome<R> =
   | Gone
 
 export const VERSION_CONFLICT = 'VERSION_CONFLICT'
+/**
+ * update_expense refuses an edit that would change a split it can't
+ * (400, detail = the stored type). Raised after the replay lookup, so the
+ * request never committed: a final answer, never retried.
+ */
+export const SPLIT_TYPE_NOT_EDITABLE = 'SPLIT_TYPE_NOT_EDITABLE'
+export const SPLIT_NOT_EDITABLE_MESSAGE =
+  "This expense's split can't be edited yet."
 export const NOT_FOUND = new Set(['EXPENSE_NOT_FOUND', 'SETTLEMENT_NOT_FOUND'])
 
 /** A failed call → an outcome; save_expense's codes keep their messages. */
@@ -111,6 +174,13 @@ export function editOutcomeOfError(
   }
   if (status > 0 && status < 500 && NOT_FOUND.has(code))
     return { status: 'gone' }
+  if (status >= 400 && status < 500 && code === SPLIT_TYPE_NOT_EDITABLE) {
+    return {
+      status: 'rejected',
+      code,
+      message: SPLIT_NOT_EDITABLE_MESSAGE,
+    }
+  }
   const outcome = outcomeOfError(error, status)
   // save_expense's catch-all talks about saving; these are edits and deletes.
   if (
@@ -229,7 +299,7 @@ function hasKeys(v: unknown, n: number): v is Record<string, unknown> {
 }
 
 export function isUpdateArgs(v: unknown): v is UpdateExpenseArgs {
-  if (!isSaveArgs(v, 2)) return false
+  if (!isSaveArgs(v, 2, editSplitShape)) return false
   const a = v as unknown as Record<string, unknown>
   return isUuid(a.p_expense_id) && isVersion(a.p_expected_version)
 }

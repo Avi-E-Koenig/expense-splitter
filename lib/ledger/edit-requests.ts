@@ -10,6 +10,7 @@ import {
   isDeleteExpenseArgs,
   isDeleteSettlementArgs,
   isUpdateArgs,
+  SPLIT_TYPE_NOT_EDITABLE,
   type DeleteExpenseArgs,
   type DeleteSettlementArgs,
   type UpdateExpenseArgs,
@@ -74,8 +75,18 @@ export function deleteSettles(
   }
 }
 
-/** The same for an edit: refusals as save_expense's (#8), plus conflict/gone. */
+/**
+ * The same for an edit: refusals as save_expense's (#8), plus the RPC's
+ * answers after its replay lookup (conflict, gone, and
+ * SPLIT_TYPE_NOT_EDITABLE: final, the stored request is dropped).
+ */
 export function updateSettles(outcome: UpdateOutcome, retry: boolean): boolean {
   if (outcome.status === 'conflict' || outcome.status === 'gone') return true
+  if (
+    outcome.status === 'rejected' &&
+    outcome.code === SPLIT_TYPE_NOT_EDITABLE
+  ) {
+    return true
+  }
   return settles(outcome, retry)
 }

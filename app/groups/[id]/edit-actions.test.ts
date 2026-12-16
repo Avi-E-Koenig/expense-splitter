@@ -38,6 +38,7 @@ const update: UpdateExpenseArgs = {
   p_category_id: '00000000-0000-4000-8000-000000000100',
   p_description: 'Dinner',
   p_notes: null,
+  p_split_type: 'equal',
 }
 const updated = {
   expense_id: EXPENSE,
@@ -101,8 +102,36 @@ describe('updateExpenseAction', () => {
     expect(await updateExpenseAction(USER, update)).toEqual({ status: 'gone' })
   })
 
+  it('reads SPLIT_TYPE_NOT_EDITABLE as a final refusal', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'SPLIT_TYPE_NOT_EDITABLE', details: 'exact' },
+      status: 400,
+    })
+    expect(await updateExpenseAction(USER, update)).toEqual({
+      status: 'rejected',
+      code: 'SPLIT_TYPE_NOT_EDITABLE',
+      message: "This expense's split can't be edited yet.",
+    })
+  })
+
+  it('sends a non-equal split as it came', async () => {
+    rpc.mockResolvedValue({ data: updated, error: null, status: 200 })
+    const exact = {
+      ...update,
+      p_split_type: 'exact' as const,
+      p_split_values: ['10000'],
+    }
+    expect(await updateExpenseAction(USER, exact)).toMatchObject({
+      status: 'saved',
+    })
+    expect(rpc).toHaveBeenCalledWith('update_expense', exact)
+  })
+
   it.each([
     ['an extra key', { ...update, p_extra: 1 }],
+    ['no split type', { ...update, p_split_type: undefined }],
+    ['split values for equal', { ...update, p_split_values: ['1'] }],
     ['a missing version', { ...update, p_expected_version: undefined }],
     ['a zero version', { ...update, p_expected_version: 0 }],
     ['a bad expense id', { ...update, p_expense_id: 'x' }],

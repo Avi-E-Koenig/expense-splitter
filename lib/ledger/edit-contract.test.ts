@@ -8,7 +8,9 @@ import {
   isDeletedExpense,
   isDeletedSettlement,
   isUpdatedExpense,
+  saveArgsOf,
   snapshotVersion,
+  updateArgs,
 } from './edit-contract'
 
 const ID = '00000000-0000-4000-8000-000000000001'
@@ -54,6 +56,19 @@ describe('editOutcomeOfError', () => {
     expect(editOutcomeOfError(null, 0)).toEqual({ status: 'unknown' })
     expect(editOutcomeOfError({ message: 'VERSION_CONFLICT' }, 502)).toEqual({
       status: 'unknown',
+    })
+  })
+
+  it('reads SPLIT_TYPE_NOT_EDITABLE (400) as a final refusal with its own words', () => {
+    expect(
+      editOutcomeOfError(
+        { message: 'SPLIT_TYPE_NOT_EDITABLE', details: 'exact' },
+        400,
+      ),
+    ).toEqual({
+      status: 'rejected',
+      code: 'SPLIT_TYPE_NOT_EDITABLE',
+      message: "This expense's split can't be edited yet.",
     })
   })
 
@@ -184,10 +199,87 @@ describe('argument shapes', () => {
       p_description: 'x',
       p_notes: null,
     }
-    expect(
-      isUpdateArgs({ ...save, p_expense_id: U(2), p_expected_version: 1 }),
-    ).toBe(true)
-    expect(isUpdateArgs({ ...save, p_expense_id: U(2) })).toBe(false)
+    const update = {
+      ...save,
+      p_expense_id: U(2),
+      p_expected_version: 1,
+      p_split_type: 'equal',
+    }
+    expect(isUpdateArgs(update)).toBe(true)
+    expect(isUpdateArgs({ ...update, p_expected_version: undefined })).toBe(
+      false,
+    )
     expect(isUpdateArgs(save)).toBe(false)
+  })
+  it('refuses an update without an explicit split type, or with a wrong split shape', () => {
+    const update = {
+      p_group_id: U(1),
+      p_request_id: U(4),
+      p_amount_minor: '100',
+      p_currency: 'USD',
+      p_payer_member_id: U(5),
+      p_participant_ids: [U(5), U(7)],
+      p_occurred_on: '2024-03-10',
+      p_category_id: U(6),
+      p_description: 'x',
+      p_notes: null,
+      p_expense_id: U(2),
+      p_expected_version: 1,
+    }
+    const exact = {
+      ...update,
+      p_split_type: 'exact',
+      p_split_values: ['40', '60'],
+    }
+    expect(isUpdateArgs(exact)).toBe(true)
+    // update_expense reads a missing type as "keep equal".
+    expect(isUpdateArgs(update)).toBe(false)
+    expect(isUpdateArgs({ ...update, p_split_values: ['40', '60'] })).toBe(
+      false,
+    )
+    expect(
+      isUpdateArgs({ ...update, p_split_type: 'equal', p_split_values: [] }),
+    ).toBe(false)
+    expect(isUpdateArgs({ ...exact, p_split_values: ['100'] })).toBe(false)
+    expect(isUpdateArgs({ ...exact, p_split_type: 'thirds' })).toBe(false)
+    expect(isUpdateArgs({ ...exact, p_split_values: undefined })).toBe(false)
+  })
+})
+
+describe('updateArgs', () => {
+  const U = (n: number) =>
+    `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const save = {
+    p_group_id: U(1),
+    p_request_id: U(4),
+    p_amount_minor: '100',
+    p_currency: 'USD',
+    p_payer_member_id: U(5),
+    p_participant_ids: [U(5), U(7)],
+    p_occurred_on: '2024-03-10',
+    p_category_id: U(6),
+    p_description: 'x',
+    p_notes: null,
+  }
+  it("sends 'equal' explicitly for an equal split", () => {
+    const got = updateArgs(save, U(2), 3)
+    expect(got).toEqual({
+      ...save,
+      p_split_type: 'equal',
+      p_expense_id: U(2),
+      p_expected_version: 3,
+    })
+    expect(isUpdateArgs(got)).toBe(true)
+    expect(saveArgsOf(got)).toEqual(save)
+  })
+  it('keeps a non-equal split as editSplitArgs builds it', () => {
+    const split = {
+      p_split_type: 'shares' as const,
+      p_split_values: ['2', '1'],
+    }
+    const got = updateArgs({ ...save, ...split }, U(2), 3)
+    expect(got).toMatchObject(split)
+    expect(isUpdateArgs(got)).toBe(true)
+    expect(saveArgsOf(got)).toEqual({ ...save, ...split })
   })
 })

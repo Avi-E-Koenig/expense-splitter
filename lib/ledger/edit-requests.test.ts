@@ -79,4 +79,14 @@ describe('which answers settle a request', () => {
       ),
     ).toBe(true)
   })
+
+  it('edit: SPLIT_TYPE_NOT_EDITABLE is final, on a retry too', () => {
+    const refusal = {
+      status: 'rejected' as const,
+      code: 'SPLIT_TYPE_NOT_EDITABLE',
+      message: 'x',
+    }
+    expect(updateSettles(refusal, false)).toBe(true)
+    expect(updateSettles(refusal, true)).toBe(true)
+  })
 })
