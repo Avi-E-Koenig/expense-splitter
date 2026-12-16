@@ -312,6 +312,35 @@ describe('MemberChart', () => {
       screen.getByRole('figure', { name: 'Paid vs share' }),
     ).toHaveTextContent('Alex fronted the most')
   })
+  it('marks a deleted account in the marks, axis, summary and table (#28)', () => {
+    const { container } = render(
+      <MemberChart
+        rows={memberContributions(expenses, [
+          { ...members[0], accountDeleted: true },
+          members[1],
+        ])}
+        currency="USD"
+      />,
+    )
+    const marks = within(
+      screen.getByRole('group', { name: 'Paid and share per member' }),
+    ).getAllByRole('img')
+    expect(marks[0]).toHaveAttribute(
+      'aria-label',
+      'Alex (deleted account), Paid $150.00',
+    )
+    expect(marks[2]).toHaveAttribute('aria-label', 'Blair, Paid $45.50')
+    const figure = screen.getByRole('figure', { name: 'Paid vs share' })
+    expect(figure).toHaveTextContent('Alex (deleted account) fronted the most')
+    // The axis label: the name, and the mark on its own line.
+    const axis = [...container.querySelectorAll('svg text')].map(
+      (t) => t.textContent,
+    )
+    expect(axis).toContain('Alex(deleted account)')
+    expect(axis).toContain('Blair')
+    const table = within(figure).getByRole('table', { hidden: true })
+    expect(table).toHaveTextContent('Alex (deleted account)$150.00')
+  })
 })
 
 describe('chart width', () => {
