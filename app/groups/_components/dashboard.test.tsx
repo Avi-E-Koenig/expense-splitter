@@ -269,6 +269,22 @@ describe('ActivityList', () => {
     expect(row).toHaveTextContent('Taylor skipped this one')
   })
 
+  it("a past settlement keeps a removed member's name, either way round (spec 43)", () => {
+    render(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[
+          { ...settlement, id: 's2', from: 'gone', to: 'alex' },
+          { ...settlement, id: 's3', from: 'jordan', to: 'gone' },
+        ]}
+      />,
+    )
+    const rows = screen.getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Gone Person paid Alex Chen (you)')
+    expect(rows[1]).toHaveTextContent('Jordan Park paid Gone Person')
+  })
+
   it('marks settlements and shows no conversion for the group currency', () => {
     render(
       <ActivityList group={group} members={members} activity={[settlement]} />,
