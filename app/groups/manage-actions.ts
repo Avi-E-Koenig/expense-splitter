@@ -2,11 +2,12 @@
 
 import { revalidatePath } from 'next/cache'
 import { isRetryable } from '@/lib/auth/forms'
+import { categoryOutcomeOfError } from '@/lib/groups/categories'
 import { manageOutcomeOfError, type ManageOutcome } from '@/lib/groups/manage'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
- * Group and member management (#16): one server action per RPC, each one
+ * Group, member and category management (#16, #14): one server action per RPC, each one
  * call as the signed-in user. Ownership, limits and names are the
  * database's to check (docs/ledger-writes.md, "Groups and members");
  * `expectedUserId` only guards against a stale page signed in as someone
@@ -24,6 +25,10 @@ export interface ManageResult {
   member_id?: string
   /** add_member: true when the name restored a removed member. */
   restored?: boolean
+  /** create_category, delete_category. */
+  category_id?: string
+  /** delete_category: how many expenses moved to Other (decimal string). */
+  moved_count?: string
   replayed: boolean
   ledger_revision: string
 }
@@ -61,6 +66,19 @@ export interface MemberArgs {
 }
 export interface RenameMemberArgs extends MemberArgs {
   p_name: string
+}
+
+export interface CreateCategoryArgs {
+  p_group_id: string
+  p_request_id: string
+  p_name: string
+  p_icon: string
+}
+export interface DeleteCategoryArgs {
+  p_group_id: string
+  p_request_id: string
+  p_category_id: string
+  p_expected_revision: string
 }
 
 type Shape = Record<string, 'uuid' | 'text' | 'text?' | 'revision'>
@@ -108,6 +126,18 @@ const SHAPES = {
     p_request_id: 'uuid',
     p_member_id: 'uuid',
   },
+  create_category: {
+    p_group_id: 'uuid',
+    p_request_id: 'uuid',
+    p_name: 'text',
+    p_icon: 'text',
+  },
+  delete_category: {
+    p_group_id: 'uuid',
+    p_request_id: 'uuid',
+    p_category_id: 'uuid',
+    p_expected_revision: 'revision',
+  },
 } satisfies Record<string, Shape>
 
 type Rpc = keyof typeof SHAPES
@@ -133,13 +163,19 @@ function isResult(rpc: Rpc, v: unknown): v is ManageResult {
   if (!v || typeof v !== 'object') return false
   const r = v as Record<string, unknown>
   const memberOp = rpc.endsWith('_member') || rpc === 'create_group'
+  const categoryOp = rpc.endsWith('_category')
   return (
     typeof r.group_id === 'string' &&
     UUID.test(r.group_id) &&
     typeof r.replayed === 'boolean' &&
     typeof r.ledger_revision === 'string' &&
     REVISION.test(r.ledger_revision) &&
-    (!memberOp || (typeof r.member_id === 'string' && UUID.test(r.member_id)))
+    (!memberOp ||
+      (typeof r.member_id === 'string' && UUID.test(r.member_id))) &&
+    (!categoryOp ||
+      (typeof r.category_id === 'string' && UUID.test(r.category_id))) &&
+    (rpc !== 'delete_category' ||
+      (typeof r.moved_count === 'string' && REVISION.test(r.moved_count)))
   )
 }
 
@@ -169,14 +205,24 @@ async function run(
       return manageOutcomeOfError({ message: 'SESSION_CHANGED' }, 409)
     }
     const { data, error, status } = await supabase.rpc(rpc, args as never)
-    if (error) return manageOutcomeOfError(error, status)
-    if (!isResult(rpc, data)) return { status: 'unknown' }
+    const categoryOp = rpc.endsWith('_category')
+    if (error) {
+      return categoryOp
+        ? categoryOutcomeOfError(error, status)
+        : manageOutcomeOfError(error, status)
+    }
+    // The category RPCs don't echo the group; the call named it.
+    const result =
+      categoryOp && data && typeof data === 'object'
+        ? { ...data, group_id: (args as { p_group_id: string }).p_group_id }
+        : data
+    if (!isResult(rpc, result)) return { status: 'unknown' }
     // The group's pages and the shared layout (the sidebar's names).
     if (rpc !== 'create_group') {
-      revalidatePath(`/groups/${data.group_id}`, 'layout')
+      revalidatePath(`/groups/${result.group_id}`, 'layout')
     }
     revalidatePath('/groups', 'layout')
-    return { status: 'saved', result: data }
+    return { status: 'saved', result }
   } catch {
     return { status: 'unknown' }
   }
@@ -229,4 +275,18 @@ export async function removeMemberAction(
   args: MemberArgs,
 ) {
   return run('remove_member', expectedUserId, args)
+}
+
+export async function createCategoryAction(
+  expectedUserId: string,
+  args: CreateCategoryArgs,
+) {
+  return run('create_category', expectedUserId, args)
+}
+
+export async function deleteCategoryAction(
+  expectedUserId: string,
+  args: DeleteCategoryArgs,
+) {
+  return run('delete_category', expectedUserId, args)
 }

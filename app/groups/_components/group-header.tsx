@@ -4,6 +4,18 @@ import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
 import { plural } from './activity-list'
 import { Avatar, Money } from './money'
 
+/**
+ * Up to this many faces fit the header at 320px beside the member count;
+ * past it, the first MAX_AVATARS - 1 and a "+N" chip.
+ */
+export const MAX_AVATARS = 6
+
+export function shownAvatars<T>(members: T[]): T[] {
+  return members.length > MAX_AVATARS
+    ? members.slice(0, MAX_AVATARS - 1)
+    : members
+}
+
 export function GroupHeader({
   locale,
   group,
@@ -57,15 +69,26 @@ export function GroupHeader({
             {count === 1 ? 'expense' : 'expenses'}
           </dd>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <dt className="sr-only">Members</dt>
-          <dd className="flex -space-x-1.5">
-            {active.map((m) => (
+          {/* The faces are decoration; the names are in the text below. */}
+          <dd aria-hidden="true" className="flex -space-x-1.5">
+            {shownAvatars(active).map((m) => (
               <Avatar key={m.id} name={m.name} color={m.color} />
             ))}
+            {active.length > MAX_AVATARS && (
+              <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-bg-tertiary px-1.5 font-mono text-[0.625rem] font-bold text-text-primary">
+                +{active.length - (MAX_AVATARS - 1)}
+              </span>
+            )}
           </dd>
           <dd className="text-text-secondary">
             {plural(active.length, 'member')}
+            {active.length > 0 && (
+              <span className="sr-only">
+                : {active.map((m) => m.name).join(', ')}
+              </span>
+            )}
           </dd>
         </div>
       </dl>

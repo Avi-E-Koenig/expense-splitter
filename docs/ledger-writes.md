@@ -40,6 +40,12 @@ The receipt is separate from the expense row on purpose. The row changes when th
 - Edits also carry the expense's `version` (an optimistic check, after the lock). A stale version is rejected, not merged.
 - Hash normalization: keep the documented canonical form for each operation, and bump `v` if the form changes.
 
+## Text trimming
+
+Every ledger write trims its text inputs with `public.trim_ws` before validation, hashing and storage: names, descriptions and notes. It strips exactly what JavaScript's `trim()` strips (tab, newlines, vertical tab, form feed, space, NBSP, the Unicode space separators, U+2028/2029, U+FEFF), so the database and the app's forms agree on what a text is. `btrim` strips plain spaces only, so a tab-only description passed and a tab-padded retry hashed as another request. #71 moved `save_expense` and `record_settlement` off it, and the post-migrate check refuses `btrim` in the write RPCs.
+
+That change kept the hash at `v: 1` on purpose. For input whose edge whitespace is plain spaces, which is everything the app sends since it trims first, `trim_ws` and `btrim` return the same string. The canonical request and its hash are unchanged, so every stored receipt keeps replaying across the deploy (a test recomputes the old `btrim` hash and compares it). Only input padded with other whitespace normalizes differently, and that is the bug the change fixes. Bumping `v` would have turned every retry in flight during the deploy into a conflict for no gain. The cost, accepted on purpose: a receipt stored before the change for a direct API call (not the app) whose text was padded with non-space whitespace, or was whitespace only, won't replay. A retry of it now normalizes differently and gets `IDEMPOTENCY_CONFLICT`, or a validation error such as `DESCRIPTION_INVALID`. There is no fallback to the old hash.
+
 ## Settlements: `record_settlement`
 
 `public.record_settlement(group, request_id, from_member, to_member, amount_minor, currency, occurred_on, note?)` follows every rule above, with `operation = 'record_settlement'`. It enforces the single settlement rule, the **net-position cap**: the payer's net must be negative, the recipient's positive, and the group amount must be ≤ min(|payer net|, recipient net).
@@ -66,13 +72,40 @@ The receipt is separate from the expense row on purpose. The row changes when th
 - **Removal** needs a zero net, read after the lock (`BALANCE_NOT_ZERO`, with detail = the net). It is never the owner's own member (`OWNER_MEMBER`; ownership transfer is #28). A removed member keeps their name in history and their row in `group_balances`. A removed linked user loses access. Removed members are refused only as the payer or participants of new expenses: a settlement can still involve them (#9).
 - **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20).
 
+## Custom categories: #72
+
+`…200007_category_writes.sql` adds `create_category` and `delete_category`, the DB half of #14. Each follows the rules above. Any active member manages categories, guests included: they are not owner-managed.
+
+- **Create.** The name is trimmed with `trim_ws`, 1 to 40 characters (`NAME_INVALID`). The name is normalized to NFC **before** that check, because NFC can expand text (U+0958 becomes 2 code points) or contract it (`e` + U+0301 becomes `é`), and the limit applies to the stored form. A client that checks the length must count `name.normalize('NFC').trim()`. It is unique against the nine predefined categories and the group's own (`DUPLICATE_NAME`), compared NFC then `lower()`. Postgres and JavaScript case tables differ by Unicode version (U+A7DC lower-cases in JS but not in the database), so no SQL fold matches `toLowerCase()` exactly. The dashboard filter therefore takes the URL's exact name first, and picks nothing when the folded name matches more than one. The icon must be one of `public.category_icons()` (`ICON_INVALID`): the Lucide names the UI renders (`CATEGORY_ICONS` in `app/groups/_components/activity-list.tsx`). Adding an icon to the picker means adding it to both in one change; the post-migrate check pins the list. 50 custom categories a group, counted under the group lock (`CATEGORY_LIMIT`).
+- **Delete** takes the `ledger_revision` the member confirmed, because the confirmation names how many expenses move (`STALE_REVISION`, detail = the current one). Only the group's own custom categories can be deleted: a predefined, foreign or unknown id is `CATEGORY_NOT_FOUND`, so nothing can be probed. Its expenses move to the predefined Other **in the RPC**, each with `version + 1`, so an edit form opened before the move fails its version check instead of putting the deleted category back (#11). The reassign trigger stays as the backstop for any other delete path. The result reports `moved_count` as a decimal string.
+
+## Editing and deleting: #11
+
+`…200008_ledger_edits.sql` adds `update_expense`, `delete_expense` and `delete_settlement`. Each follows the rules above. Any active linked member may edit or delete, not only the creator (spec, "Collaboration").
+
+- **Order.** Arguments, the group lock, membership, then the receipt: a replay answers there, even if the row was edited again or deleted since. Then the row in **this** group (`EXPENSE_NOT_FOUND` / `SETTLEMENT_NOT_FOUND`, also for another group's id, so nothing can be probed). Then the version (`VERSION_CONFLICT`, detail = the current version). Then the rest.
+- **HTTP status.** PostgREST maps an SQLSTATE `PTxxx` to status xxx (verified live). The not-found codes are `PT404` → 404, and `VERSION_CONFLICT` is `PT409` → 409. `IDEMPOTENCY_CONFLICT` is also 409 (23505), so clients switch on the message.
+- **Versions.** `expenses.version` is an integer, as the RPCs take it and as `update_expense` returns it. Each edit bumps it, and so does `delete_category` moving an expense to Other (#72), so a form opened before either fails with `VERSION_CONFLICT` instead of overwriting.
+- **`update_expense`** takes `save_expense`'s inputs and validates them the same way. A removed member who is already on the stored expense (payer or participant) stays allowed in either role. One who isn't is refused, as in a new expense (`PAYER_NOT_MEMBER` / `PARTICIPANTS_INVALID`). The same currency keeps the stored rate snapshot (story 87). A change to the group's currency takes the identity rate. A change to any other currency is `FX_RATE_REQUIRED` until #12. An edit that omits `p_split_type` on an exact, percentage or shares expense is refused with `SPLIT_TYPE_NOT_EDITABLE` (400, detail = its type) instead of being rewritten as equal. Before #10 that was every edit of such a row; since #10 a client sends the type explicitly, `'equal'` included, to change it. Deleting is always allowed.
+- **Deletes don't check balances.** Deleting an expense can leave earlier settlements above the new net. The settle cap applies to new settlements only, and the balances show the result as it is.
+- **The snapshot** gains `expenses[].version` and a root `capabilities` object: `{"ledger_edit": true}`. A client gates the edit and delete UI on it, which works even in a group with no rows. Absent means false (an older database). #10 adds `capabilities.split_types`.
+
+## Split types: #10 (the DB half)
+
+`…200009_split_types.sql` gives `save_expense` and `update_expense` two more arguments, `p_split_type` and `p_split_values`, and drops the old signatures in the same migration. The contract (grammar, refusal order and details, `input_value`) is `lib/expenses/split-contract.ts`; `public.split_weights` is its SQL port, checked against `splitWeights` + `allocate` by a differential property test.
+
+- **Defaults keep old callers' meaning**, which covers the deploy window between migrate and deploy. `save_expense` defaults to `'equal'`. `update_expense` defaults to NULL: equal for an equal expense, and `SPLIT_TYPE_NOT_EDITABLE` for any other, so an old-shape edit never silently converts it. An explicit `'equal'` converts one.
+- **The hash.** An equal request, omitted or explicit, is byte-identical to the pre-#10 one, so old receipts still replay. A non-equal one adds `split_type` and `split_values`: the canonical weights (minor units, basis points, share counts) aligned with the uuid-sorted participants. A reordering that keeps each value with its member replays, and so does a reformatted percentage (`33.3` / `33.30`). A swap that moves amounts between members is `IDEMPOTENCY_CONFLICT`.
+- **Storage.** `expenses.split_type` holds the type and `expense_splits.input_value` what was typed: exact in major units, percentages and shares as sent, NULL for equal. Share and owed are both `money.allocate` on the same weights. A zero-weight member stays a participant with 0.
+- **Snapshot.** `splits[].input_value` (text or NULL) and `capabilities.split_types`.
+
 ## Replacing an RPC signature
 
 `save_expense` covers the group's own currency with an equal split for now. #10 (exact / percentage / shares) and #12 (FX rates, manual overrides) will change its arguments. A new signature is a new overload in Postgres, so the migration that adds it must `drop function` the old one in the same migration. The post-migrate check counts the overloads and fails if an old one is left behind.
 
 ## Reading: `get_group_snapshot`
 
-`public.get_group_snapshot(group_id)` returns one jsonb document with the group (including `ledger_revision`), members, balances, expenses (with category), splits and settlements. Every amount is a string. It is a single SQL statement, so every part comes from **one MVCC snapshot**. Firing six separate PostgREST reads can tear: an expense can show up in the activity list but not in the balances. The function is `SECURITY INVOKER`, so the caller's RLS applies. It returns `NULL` for a group the caller can't see. It takes no lock, so a save in progress never blocks it.
+`public.get_group_snapshot(group_id)` returns one jsonb document with the group (including `ledger_revision`), members, balances, expenses (with category and `version`), splits, settlements, and `capabilities` (#11). Every amount is a string. It is a single SQL statement, so every part comes from **one MVCC snapshot**. Firing six separate PostgREST reads can tear: an expense can show up in the activity list but not in the balances. The function is `SECURITY INVOKER`, so the caller's RLS applies. It returns `NULL` for a group the caller can't see. It takes no lock, so a save in progress never blocks it.
 
 The dashboard (#25's `lib/dashboard/queries.ts`) should load a group through it instead of the separate queries (#8 phase 2, or #25's follow-up).
 

@@ -11,14 +11,14 @@ Rules:
 
 ## App (Next.js)
 
-| Variable                               | Scope  | Purpose                                                             | Local / CI                  | Vercel Production  | Vercel Preview           | Ticket |
-| -------------------------------------- | ------ | ------------------------------------------------------------------- | --------------------------- | ------------------ | ------------------------ | ------ |
-| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                    | `http://127.0.0.1:54321`    | Hosted project URL | Staging project URL      | #3     |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                   | `npm run db:status`         | Set                | Staging project key      | #3     |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (no guest entry) | #3, #7 |
-| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                | #7     |
-| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
-| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
+| Variable                               | Scope  | Purpose                                                                                                               | Local / CI                  | Vercel Production    | Vercel Preview           | Ticket |
+| -------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------- | ------------------------ | ------ |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                                                                      | `http://127.0.0.1:54321`    | Hosted project URL   | Staging project URL      | #3     |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                                                                     | `npm run db:status`         | Set                  | Staging project key      | #3     |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                                                                           | Cloudflare test key         | Production widget    | Not set (no guest entry) | #3, #7 |
+| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: FX refresher (#12), account deletion (#28). The guest seed runs as the user (`seed_guest()`) | `npm run db:status`         | **Not set yet**: #12 | **Never**                | #7     |
+| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                                                                             | Optional (tests stub rates) | **Not set yet**: #12 | **Never**                | #11    |
+| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                                                                   | Any string                  | **Not set yet**: #12 | **Never**                | #11    |
 
 Test-only (never in an app deployment): `E2E_SUPABASE=1` and `MAILPIT_URL` let the auth e2e specs run against a local stack ([auth.md](auth.md#tests)).
 
@@ -43,16 +43,18 @@ Same settings as production except: public sign-up **off**, anonymous sign-in **
 
 Both environments accept deployments from `main` only. No account-wide Supabase access token: migrations connect with the target's own database password.
 
-| Name                                            | Kind   | Where                           | Purpose                                                     |
-| ----------------------------------------------- | ------ | ------------------------------- | ----------------------------------------------------------- |
-| `SUPABASE_DB_PASSWORD`                          | Secret | env `staging`, env `production` | Migrations (`scripts/db-push.sh`), one password per project |
-| `SUPABASE_PROJECT_REF`                          | Var    | env `staging`, env `production` | Must equal the ref in `supabase/targets.json`               |
-| `SUPABASE_DB_POOLER_HOST`                       | Var    | env `staging`, env `production` | Pooler host for migrations                                  |
-| `NEXT_PUBLIC_SUPABASE_URL`, `…_PUBLISHABLE_KEY` | Var    | env `staging`                   | Build the release candidate against staging                 |
-| `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                     |
-| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                              |
+| Name                                            | Kind   | Where                           | Purpose                                                                                                                                                   |
+| ----------------------------------------------- | ------ | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPABASE_DB_PASSWORD`                          | Secret | env `staging`, env `production` | Migrations (`scripts/db-push.sh`), one password per project                                                                                               |
+| `SUPABASE_PROJECT_REF`                          | Var    | env `staging`, env `production` | Must equal the ref in `supabase/targets.json`                                                                                                             |
+| `SUPABASE_DB_POOLER_HOST`                       | Var    | env `staging`, env `production` | Pooler host for migrations                                                                                                                                |
+| `NEXT_PUBLIC_SUPABASE_URL`, `…_PUBLISHABLE_KEY` | Var    | env `staging`                   | Build the release candidate against staging                                                                                                               |
+| `SUPABASE_SECRET_KEY`                           | Secret | env `staging`                   | Hosted auth acceptance (#75): test users via the admin API. Staging's key only; set once by the maintainer (release.md), not by `setup-deploy-secrets.sh` |
+| `VERCEL_TOKEN`                                  | Secret | env `production`                | `vercel deploy --prod` after migrations                                                                                                                   |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`            | Var    | env `production`                | Which Vercel project to deploy                                                                                                                            |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`          | Var    | env `production`                | The release's read-only auth settings check (#45)                                                                                                         |
 
-The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
+The pull-request workflow (`.github/workflows/ci.yml`) and the release dry run use no secrets. In the release, staging's `SUPABASE_SECRET_KEY` is set on the hosted acceptance step only. There is deliberately no Vercel automation-bypass secret (see release.md, Previews). The release process is in [release.md](release.md).
 
 ## Private file only
 

@@ -29,11 +29,13 @@ export const PROTECTED_PREFIXES: readonly string[] = [
 ]
 
 /**
- * Where a sign-in with no `next` lands. "/" for now; the signed-in user's
- * last-visited group once groups exist (follow-up issue).
+ * Where a sign-in with no `next` lands: this device's last-visited group
+ * while the user can still see it, else "/" (#51). Server only; imported
+ * lazily so the proxy and the forms don't load it.
  */
 export async function landingPath(): Promise<string> {
-  return '/'
+  const { lastGroupPath } = await import('./last-group')
+  return lastGroupPath()
 }
 
 /**

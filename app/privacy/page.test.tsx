@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import Privacy from './page'
 
+import { LAST_GROUP_MAX_AGE } from '@/lib/auth/last-group'
+
 it('has a single h1', () => {
   render(<Privacy />)
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
@@ -135,6 +137,16 @@ it('separates the rolling cookie lifetime from how long a session is valid', () 
   expect(storage).toHaveTextContent(/session can end sooner/i)
 })
 
+// #51: the last-visited group cookie, as the route sets it.
+it('discloses the last-group cookie: purpose, 180 days, kept on sign-out', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/last-visited group/i)
+  expect(storage).toHaveTextContent(/180 days/i)
+  expect(storage).toHaveTextContent(/stays when you sign out/i)
+  expect(LAST_GROUP_MAX_AGE).toBe(180 * 24 * 60 * 60)
+})
+
 it('describes the demo marker as choosing the button the demo page offers', () => {
   render(<Privacy />)
   const storage = section(/browser storage/i)
@@ -192,9 +204,13 @@ it('makes revoking the replaced demo session best effort', () => {
   expect(text).not.toMatch(/makes the cookie useless/i)
 })
 
-it('says guest conversion and Google linking are not in the app UI yet', () => {
+it('says how a guest keeps the demo (#18), and that Google linking is not in the app yet', () => {
   render(<Privacy />)
-  expect(section(/guest mode/i)).toHaveTextContent(/through the app yet/i)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/Save your demo/)
+  expect(guest).toHaveTextContent(/under the same account/i)
+  expect(guest).toHaveTextContent(/never merged/i)
+  expect(guest).not.toHaveTextContent(/through the app yet/i)
   expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
 })
 

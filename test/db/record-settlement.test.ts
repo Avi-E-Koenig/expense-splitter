@@ -312,6 +312,74 @@ describe('record_settlement', () => {
       })
     })
 
+    // #71: the note is trimmed like every text (public.trim_ws).
+    it('a whitespace-only note is null; a padded one is stored trimmed', async () => {
+      const blank = await recordSettlement(
+        alice,
+        args(japan, pair, { p_note: '\t\u00a0\ufeff\n' }),
+      )
+      expect(blank.status).toBe(200)
+      const padded = await recordSettlement(
+        alice,
+        args(japan, pair, { p_note: '\u3000cash\tback\t' }),
+      )
+      expect(padded.status).toBe(200)
+      pair = { ...pair, cap: pair.cap - 2n }
+      const { rows } = await pool.query(
+        `select id, note from public.settlements where id = any ($1)`,
+        [
+          [
+            (blank.body as SettleResult).settlement_id,
+            (padded.body as SettleResult).settlement_id,
+          ],
+        ],
+      )
+      expect(new Map(rows.map((r) => [r.id, r.note]))).toEqual(
+        new Map([
+          [(blank.body as SettleResult).settlement_id, null],
+          [(padded.body as SettleResult).settlement_id, 'cash\tback'],
+        ]),
+      )
+    })
+
+    it('a space-padded note hashes exactly as the pre-#71 btrim form', async () => {
+      const a = args(japan, pair, { p_note: '  cash  ' })
+      const res = await recordSettlement(alice, a)
+      expect(res.status).toBe(200)
+      pair = { ...pair, cap: pair.cap - 1n }
+      const { rows } = await pool.query<{ stored: string; old: string }>(
+        `select t.request_hash as stored,
+                encode(sha256(convert_to(jsonb_build_object(
+                  'op', 'record_settlement', 'v', 1, 'actor', $2::uuid,
+                  'group', $3::uuid, 'from', $4::uuid, 'to', $5::uuid,
+                  'amount', $6::text, 'currency', $7::text,
+                  'occurred_on', to_char($8::date, 'YYYY-MM-DD'),
+                  'note', nullif(btrim($9::text), ''))::text, 'UTF8')), 'hex') as old
+           from public.settlements t where t.id = $1`,
+        [
+          (res.body as SettleResult).settlement_id,
+          alice.id,
+          a.p_group_id,
+          a.p_from_member,
+          a.p_to_member,
+          a.p_amount_minor,
+          a.p_currency,
+          a.p_occurred_on,
+          a.p_note,
+        ],
+      )
+      expect(rows[0]!.stored).toBe(rows[0]!.old)
+    })
+
+    it('a tab-padded note on retry is the same request: it replays', async () => {
+      const a = args(japan, pair, { p_note: 'cash' })
+      const first = await recordSettlement(alice, a)
+      expect(first.status).toBe(200)
+      pair = { ...pair, cap: pair.cap - 1n }
+      const again = await recordSettlement(alice, { ...a, p_note: '\tcash\n' })
+      expect(again.body).toEqual({ ...(first.body as object), replayed: true })
+    })
+
     it('SAME_MEMBER: paying yourself', async () => {
       await leavesNothing(japan.groupId, async () => {
         expectError(
