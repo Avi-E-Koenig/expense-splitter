@@ -1152,6 +1152,13 @@ begin
   if found is distinct from want then
     raise exception 'fx writes: stale-at-save constraints differ: %', found;
   end if;
+  -- Added NOT VALID, then validated by 20261216120001 (GPT review of
+  -- #137): both must be validated, so existing rows are proven too.
+  if exists (select 1 from pg_catalog.pg_constraint k
+              where k.conrelid in ('public.expenses'::regclass, 'public.settlements'::regclass)
+                and k.conname like '%fx_stale_at_save%' and not k.convalidated) then
+    raise exception 'fx writes: a stale-at-save constraint is NOT VALID';
+  end if;
   select count(*) into n from pg_catalog.pg_attribute a
    where a.attrelid in ('public.expenses'::regclass, 'public.settlements'::regclass)
      and a.attname = 'fx_stale_at_save' and not a.attisdropped
@@ -1189,6 +1196,15 @@ begin
       raise exception 'fx writes: % lost the manual-rate parse, the resolve-after-receipt order, the zero rule or the hash key', fn;
     end if;
   end loop;
+  -- An unchanged currency saved against another group currency is still
+  -- refused (until #20 defines cross-epoch edits), before any resolution.
+  if (select p.prosrc from pg_catalog.pg_proc p
+       where p.oid = 'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure)
+     not like '%if p_currency = cur.currency
+     and cur.fx_quote_ccy <> grp.default_currency then
+    raise exception ''FX_RATE_REQUIRED''%' then
+    raise exception 'fx writes: update_expense lost the cross-epoch FX_RATE_REQUIRED guard';
+  end if;
   src := (select p.prosrc from pg_catalog.pg_proc p
            where p.oid = 'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure);
   if src not like '%cap := least(-(from_net::numeric), to_net::numeric, 999999999999999);%'

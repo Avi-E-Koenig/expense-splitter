@@ -32,17 +32,23 @@
 -- keeps only about 16 significant digits.
 
 -- 1. The stale-at-save flag. Only a market rate from a snapshot can be
--- stale: identity, manual and seed rates are never flagged.
+-- stale: identity, manual and seed rates are never flagged. The column
+-- has a constant default, so adding it rewrites nothing. The checks are
+-- added NOT VALID (no scan under the ACCESS EXCLUSIVE lock) and validated
+-- by the next migration, in its own transaction, under SHARE UPDATE
+-- EXCLUSIVE, which lets reads and writes go on.
 alter table public.expenses
   add column fx_stale_at_save boolean not null default false,
   add constraint expenses_fx_stale_at_save_market
     check (not fx_stale_at_save
-           or (fx_source = 'market' and fx_provider_ts is not null));
+           or (fx_source = 'market' and fx_provider_ts is not null))
+    not valid;
 alter table public.settlements
   add column fx_stale_at_save boolean not null default false,
   add constraint settlements_fx_stale_at_save_market
     check (not fx_stale_at_save
-           or (fx_source = 'market' and fx_provider_ts is not null));
+           or (fx_source = 'market' and fx_provider_ts is not null))
+    not valid;
 
 -- 2. lib/fx/policy.ts rateStatus, on whatever clock the caller passes:
 -- 'missing' (no snapshot: both times NULL), 'fresh' or 'stale'.
@@ -610,9 +616,11 @@ $$;
 -- - currency unchanged and foreign: the stored rate, source, provider
 --   time, stale flag and epoch are all kept, whatever the cache holds
 --   (story 87). A manual rate replaces them (manual, not stale);
--- - currency changed, or the row was saved against another group
---   currency (a #20 rebase; none exist yet): resolved afresh, as for a
---   new expense (story 88).
+-- - currency changed: resolved afresh, as for a new expense (story 88);
+-- - currency unchanged but the row was saved against another group
+--   currency (a #20 rebase; none exist yet): FX_RATE_REQUIRED, as before
+--   this migration, so no edit reprices a historical row until #20
+--   defines cross-epoch edits (GPT review of #137).
 -- AMOUNT_CONVERTS_TO_ZERO as for a new expense: an edit writes the row
 -- anew.
 create function public.update_expense(
@@ -799,7 +807,12 @@ begin
     raise exception 'CATEGORY_NOT_IN_GROUP' using errcode = '22023';
   end if;
 
-  -- 7. The rate.
+  -- 7. The rate. An unchanged currency saved against another group
+  -- currency keeps #11's refusal (see above).
+  if p_currency = cur.currency
+     and cur.fx_quote_ccy <> grp.default_currency then
+    raise exception 'FX_RATE_REQUIRED' using errcode = '22023';
+  end if;
   if p_currency = cur.currency
      and cur.fx_quote_ccy = grp.default_currency
      and p_currency <> grp.default_currency

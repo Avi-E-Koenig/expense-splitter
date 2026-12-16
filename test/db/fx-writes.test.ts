@@ -400,6 +400,7 @@ describe('TS ↔ SQL differentials', () => {
   it('money.parse_manual_rate = lib/fx/manual.ts: same refusals, same canonical text', async () => {
     const chars = fc.constantFrom(
       ...'0123456789.-+e '.split(''),
+      '😀', // two UTF-16 units, one character
       '0',
       '0',
       '1',
@@ -460,6 +461,14 @@ describe('TS ↔ SQL differentials', () => {
     ['1000000000', 'TOO_LONG'], // 1e9 is a stored rate, never a typed one
     ['0000000001', 'TOO_LONG'],
     ['1'.repeat(25), 'TOO_LONG'],
+    // Length is counted in characters (code points) on both sides: 13
+    // emoji are 26 UTF-16 units (GPT review of #137); 21 pass parseDecimal's
+    // 40-character guard too.
+    ['😀'.repeat(13), 'INVALID_DECIMAL'],
+    ['😀'.repeat(21), 'INVALID_DECIMAL'],
+    ['😀'.repeat(25), 'TOO_LONG'],
+    ['1'.repeat(12) + '😀'.repeat(12), 'INVALID_DECIMAL'],
+    ['1'.repeat(12) + '😀'.repeat(13), 'TOO_LONG'],
   ])('manual rate %j is refused on both sides: %s', async (input, code) => {
     expect(await sqlManual(input)).toEqual({ error: code })
     expect(tsManual(input)).toEqual({ error: code })
@@ -1003,6 +1012,38 @@ describe('update_expense and the stored rate', () => {
       fx_source: 'market',
       fx_stale_at_save: false,
     })
+  })
+
+  it('saved against another group currency: FX_RATE_REQUIRED, the row untouched (until #20)', async () => {
+    const g = await group('USD')
+    await snapshot(HOUR, { EUR: '0.8', GBP: '0.5' })
+    const saved = await newForeign(g)
+    // A rebase as #20 might record it (no RPC can yet: CURRENCY_LOCKED).
+    await pool.query(
+      `update public.groups set default_currency = 'GBP',
+              currency_epoch = currency_epoch + 1 where id = $1`,
+      [g.id],
+    )
+    const rowText = async () =>
+      (
+        await pool.query<{ t: string }>(
+          `select e::text as t from public.expenses e where id = $1`,
+          [saved.expense_id],
+        )
+      ).rows[0]!.t
+    const before = await rowText()
+    // A description-only edit must not reprice it at today's EUR→GBP.
+    for (const over of [
+      { p_amount_minor: '1000', p_description: 'Renamed' },
+      { p_amount_minor: '1000', p_manual_rate: '0.6' },
+    ]) {
+      expectError(
+        await update(g, saved.expense_id, 1, over),
+        '22023',
+        'FX_RATE_REQUIRED',
+      )
+    }
+    expect(await rowText()).toBe(before)
   })
 
   it('AMOUNT_CONVERTS_TO_ZERO on an edit too', async () => {

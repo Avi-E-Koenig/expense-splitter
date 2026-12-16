@@ -45,6 +45,7 @@ function writesDefinition(qualified: string): string {
 }
 const SAVE = writesDefinition('public.save_expense')
 const SETTLE = writesDefinition('public.record_settlement')
+const UPDATE = writesDefinition('public.update_expense')
 const RATE_STATUS = writesDefinition('money.fx_rate_status')
 const MAX_ORIGINAL = writesDefinition('money.max_original')
 const CLAIM = definition('fx_claim_refresh')
@@ -1068,6 +1069,23 @@ describe('post-migrate checks', () => {
       'a stale flag allowed without a market provider time',
       'alter table public.settlements drop constraint settlements_fx_stale_at_save_market',
       /stale-at-save constraints differ/,
+    ],
+    [
+      'a stale-at-save check left NOT VALID',
+      `alter table public.expenses drop constraint expenses_fx_stale_at_save_market;
+       alter table public.expenses add constraint expenses_fx_stale_at_save_market
+         check (not fx_stale_at_save
+                or (fx_source = 'market' and fx_provider_ts is not null)) not valid`,
+      // The definition pin sees it first (Postgres prints "NOT VALID").
+      /stale-at-save constraints differ: .*NOT VALID/,
+    ],
+    [
+      'update_expense repricing a row saved against another group currency',
+      UPDATE.replace(
+        "and cur.fx_quote_ccy <> grp.default_currency then\n    raise exception 'FX_RATE_REQUIRED'",
+        "and false then\n    raise exception 'FX_RATE_REQUIRED'",
+      ),
+      /update_expense lost the cross-epoch FX_RATE_REQUIRED guard/,
     ],
     [
       'a nullable stale flag',
