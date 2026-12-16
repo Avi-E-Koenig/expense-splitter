@@ -14,7 +14,11 @@ import type { Draft, DraftField, EntryContext, SaveExpenseArgs } from './types'
 export const DESCRIPTION_MAX = 120
 export const NOTES_MAX = 1000
 
-/** Defaults: you paid, everyone active, today, the last category used. */
+/**
+ * Defaults: you paid, everyone active except a deleted account (#28: still
+ * choosable, never pre-ticked), today, the last category used. An edit
+ * starts from the expense's own participants instead.
+ */
 export function defaultDraft(
   ctx: EntryContext,
   lastCategoryId: string | null,
@@ -25,7 +29,9 @@ export function defaultDraft(
     amount: '',
     description: '',
     payerId: ctx.meId,
-    participantIds: ctx.members.filter((m) => m.active).map((m) => m.id),
+    participantIds: ctx.members
+      .filter((m) => m.active && !m.accountDeleted)
+      .map((m) => m.id),
     occurredOn: ctx.today,
     // Only a category the group still has; otherwise Other.
     categoryId:

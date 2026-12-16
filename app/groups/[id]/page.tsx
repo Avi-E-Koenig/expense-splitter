@@ -340,6 +340,7 @@ function entryContext(
       name: memberName(m),
       order: m.sortOrder,
       active: !m.removed,
+      accountDeleted: m.accountDeleted,
     })),
     categories: dashboard.categories,
     splitTypes: dashboard.splitTypes,
