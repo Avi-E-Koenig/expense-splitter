@@ -16,13 +16,14 @@ This is the contract for L1's migration slot (after #72, #11 and #10). The UI is
 
 - Number formats are **styles**, not locales. The app maps each one to a locale for `Intl`: `1,234.56` → en-US, `1.234,56` → de-DE, `1 234,56` → fr-FR, `1'234.56` → de-CH.
 - `auto` follows the request's `Accept-Language` on pages that are already dynamic (group pages, settings). Static pages (landing, privacy) stay en-US.
-- **RLS on.** Policies allow `select`, `insert` and `update` where `user_id = auth.uid()`, for `authenticated`. There is no delete policy: the row goes with its user (cascade).
+- **RLS on, reads only.** One `select` policy where `user_id = auth.uid()`, for `authenticated`. API roles get no `insert`, `update` or `delete` grant, per the project rule that no API role writes any table (the post-migrate check enforces it). Every write goes through `set_preferences`. The row goes with its user (cascade).
 - **The guest → account upgrade (#18)** keeps the same `auth.users` id (Supabase links the identity to the anonymous user). So the row, and the guest's preferences, carry over as they are. Deleting an account, or cleaning up an expired guest, deletes the row with the user.
 
 ## RPC: `set_preferences(p_default_currency text, p_number_format text, p_theme text) returns jsonb`
 
-- `security invoker`, through RLS. It upserts the caller's own row (`auth.uid()`), so it can never touch anyone else's.
-- **A null argument means "leave unchanged"**, never a reset. This lets one field be saved at a time. On the first save (no row yet), a null field takes the column default. Clearing the default currency back to "no preference" isn't needed in the UI; a future need would get its own sentinel.
+- `security definer`, `set search_path = ''`, like every other write. It takes no user id: it upserts the row of `auth.uid()` only, so it can never touch anyone else's. It must be a definer because the validation helpers (`public.clean_currency`, the `money` schema) are revoked from `authenticated`, and API roles have no write grants on the table.
+- **A null argument means "leave unchanged"**, never a reset. This lets one field be saved at a time. On the first save (no row yet), a null field takes the column default.
+- **`p_default_currency = ''` clears** the default currency back to `null` ("no preference"). This sentinel applies to that argument only; `''` for the other two is invalid (`NUMBER_FORMAT_INVALID`, `THEME_INVALID`).
 - Validation, raised as the message like the ledger RPCs:
   - `NOT_AUTHENTICATED` (`42501`): no `auth.uid()`.
   - `UNSUPPORTED_CURRENCY` (`22023`): not a supported code.
@@ -30,7 +31,7 @@ This is the contract for L1's migration slot (after #72, #11 and #10). The UI is
   - `THEME_INVALID` (`22023`): not system, light or dark.
 - Returns the row as stored: `{ "default_currency": "EUR" | null, "number_format": "1.234,56", "theme": "dark", "updated_at": "…" }`.
 - **No receipt or request id.** It is idempotent and last-write-wins: preferences have no ledger effect, so a retried save simply sets the same values again.
-- `grant execute on function public.set_preferences(text, text, text) to authenticated`.
+- `revoke all … from public, anon`; `grant execute on function public.set_preferences(text, text, text) to authenticated` (anonymous guests sign in as `authenticated`).
 
 ## Reading
 
@@ -38,9 +39,10 @@ A plain `select default_currency, number_format, theme from profiles where user_
 
 ## Tests for the migration
 
-- RLS: a user can't read or update another user's row, and anon gets nothing.
+- RLS: a user can't read another user's row, and anon gets nothing. `authenticated` can't insert, update or delete `profiles` directly.
 - `set_preferences`:
   - Each null argument leaves that field unchanged.
+  - `p_default_currency = ''` clears it to null; `''` for the format or theme is refused.
   - The first save creates the row with the defaults for any null fields.
   - Each invalid value raises its code.
   - `updated_at` advances on update.

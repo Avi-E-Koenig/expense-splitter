@@ -4,6 +4,7 @@ import {
   acceptLanguageLocale,
   DEFAULT_PREFERENCES,
   mergePreferences,
+  preferenceArgs,
   NUMBER_FORMATS,
   resolveLocale,
   STYLE_LOCALE,
@@ -73,5 +74,30 @@ describe('resolveLocale', () => {
     expect(resolveLocale('auto', 'de-DE')).toBe('de-DE')
     expect(resolveLocale('1,234.56', 'de-DE')).toBe('en-US')
     expect(resolveLocale("1'234.56", null)).toBe('de-CH')
+  })
+})
+
+describe('preferenceArgs', () => {
+  it('sends only the fields given; the rest stay unchanged (null)', () => {
+    expect(preferenceArgs({ theme: 'dark' })).toEqual({
+      p_default_currency: null,
+      p_number_format: null,
+      p_theme: 'dark',
+    })
+    expect(preferenceArgs({ numberFormat: '1.234,56' })).toEqual({
+      p_default_currency: null,
+      p_number_format: '1.234,56',
+      p_theme: null,
+    })
+  })
+
+  it("a currency sets it; clearing it sends '' (never null)", () => {
+    expect(preferenceArgs({ defaultCurrency: 'EUR' }).p_default_currency).toBe(
+      'EUR',
+    )
+    expect(preferenceArgs({ defaultCurrency: null }).p_default_currency).toBe(
+      '',
+    )
+    expect(preferenceArgs({}).p_default_currency).toBeNull()
   })
 })

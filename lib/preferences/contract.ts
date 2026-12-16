@@ -1,6 +1,7 @@
 /**
  * Preferences (#27): the profile's shape, its defaults, and how the app
- * reads it. The table and set_preferences are L1's migration
+ * reads and writes it. The table and set_preferences (SECURITY DEFINER,
+ * the caller's own row) are L1's migration
  * (docs/preferences.md); until it lands, reads fall back to the defaults.
  */
 import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
@@ -107,11 +108,30 @@ export function resolveLocale(
     : STYLE_LOCALE[format]
 }
 
-/** set_preferences' arguments: null leaves a field unchanged. */
+/**
+ * set_preferences' arguments: null leaves a field unchanged; for the
+ * currency only, '' clears it back to "no preference".
+ */
 export interface SetPreferencesArgs {
-  p_default_currency: string | null
+  p_default_currency: CurrencyCode | '' | null
   p_number_format: NumberFormat | null
   p_theme: ThemePreference | null
+}
+
+/**
+ * The arguments that change only the fields given. A currency of null
+ * (in `changes`) means "clear it", sent as ''; a field left out is sent as
+ * null, which set_preferences leaves as it is.
+ */
+export function preferenceArgs(
+  changes: Partial<Preferences>,
+): SetPreferencesArgs {
+  return {
+    p_default_currency:
+      'defaultCurrency' in changes ? (changes.defaultCurrency ?? '') : null,
+    p_number_format: changes.numberFormat ?? null,
+    p_theme: changes.theme ?? null,
+  }
 }
 
 /** set_preferences' own refusals (docs/preferences.md). */
