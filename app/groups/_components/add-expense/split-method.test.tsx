@@ -192,6 +192,32 @@ describe('split method (#10)', () => {
     expect(field('Ben')).not.toHaveAttribute('aria-invalid', 'true')
   })
 
+  it("a percentage over 100 is that input's own error: message and focus on it", async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await start(user)
+    await user.click(screen.getByRole('button', { name: 'Split equally' }))
+    await user.click(
+      within(methods()).getByRole('radio', { name: 'Percentages' }),
+    )
+    await user.clear(field('Alex'))
+    await user.type(field('Alex'), '0')
+    await user.clear(field('Ben'))
+    await user.type(field('Ben'), '100.01')
+    await user.clear(field('Cara'))
+    await user.type(field('Cara'), '0')
+    await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    expect(action).not.toHaveBeenCalled()
+    const own = screen.getByText(
+      'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).',
+    )
+    expect(field('Ben')).toHaveFocus()
+    expect(field('Ben')).toHaveAttribute('aria-invalid', 'true')
+    expect(field('Ben').getAttribute('aria-describedby')).toContain(own.id)
+    expect(field('Alex')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText('Give at least one person a share.')).toBeNull()
+  })
+
   it('a stored split with an unreadable value is not restored (it would throw)', () => {
     storeUnconfirmed({ ...storedSplit, p_split_values: ['abc', '1', '1'] })
     render(<Page />)

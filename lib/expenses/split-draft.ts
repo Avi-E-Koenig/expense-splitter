@@ -82,7 +82,8 @@ export interface SplitState {
 
 const MESSAGES = {
   exact: 'Enter an amount like 12.50.',
-  percentage: 'Use a percentage like 33.33 (at most 2 decimals).',
+  percentage:
+    'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).',
   shares: `Use a whole number of shares from 0 to ${SHARES_MAX}.`,
 }
 
@@ -101,7 +102,13 @@ function wireValue(
       throw error
     }
   }
-  if (type === 'percentage') return PERCENT_PATTERN.test(text) ? text : null
+  if (type === 'percentage') {
+    // Over 100% is this member's own error, as the server has it: the
+    // totals message would otherwise blame the whole split.
+    return PERCENT_PATTERN.test(text) && percentToBasisPoints(text) <= 10000n
+      ? text
+      : null
+  }
   return /^\d{1,4}$/.test(text) && BigInt(text) <= SHARES_MAX
     ? String(BigInt(text))
     : null

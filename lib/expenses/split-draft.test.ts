@@ -133,13 +133,38 @@ describe('splitState: readout, messages, preview', () => {
         }),
         ctx,
       ).memberErrors[ALEX],
-    ).toBe('Use a percentage like 33.33 (at most 2 decimals).')
+    ).toBe('Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).')
     expect(
       splitState(
         draft({ splitType: 'exact', splitInputs: inputs('1.234', '0', '0') }),
         ctx,
       ).memberErrors[ALEX],
     ).toBe('Enter an amount like 12.50.')
+  })
+
+  it("a percentage over 100 is that member's own error, not the totals one", () => {
+    const s = splitState(
+      draft({
+        splitType: 'percentage',
+        splitInputs: inputs('0', '100.01', '0'),
+      }),
+      ctx,
+    )
+    expect(s.memberErrors).toEqual({
+      [BEN]: 'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).',
+    })
+    expect(s.summary).toBeNull()
+    expect(s.rows).toBeNull()
+    // 100 itself is fine.
+    expect(
+      splitState(
+        draft({
+          splitType: 'percentage',
+          splitInputs: inputs('0', '100', '0'),
+        }),
+        ctx,
+      ).rows,
+    ).not.toBeNull()
   })
 
   it('only participants count', () => {
