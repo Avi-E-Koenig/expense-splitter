@@ -1,6 +1,6 @@
 # The only way to production (#3). Vercel's own production deploys are off
 # (vercel.json), so every release goes through this order:
-#   tests -> migrate staging -> smoke the candidate against staging
+#   still main's head -> tests -> migrate staging -> smoke the candidate against staging
 #         -> migrate production -> deploy production -> smoke production
 # A failure stops everything after it (checked by
 # scripts/check-release-order.mjs). Every job builds or deploys the same
@@ -28,7 +28,27 @@ env:
   CANONICAL_URL: https://split.avi-koenig.dev
 
 jobs:
+  # First, before the tests: a run queued behind newer merges stops here in
+  # seconds instead of testing a commit it would refuse to ship. The newest
+  # run ships everything. The checks before each migration and the deploy
+  # stay, since main can move while this run is testing.
+  fresh:
+    name: This commit is still main's head
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/check-fresh.sh
+          sparse-checkout-cone-mode: false
+      - run: scripts/check-fresh.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   tests:
+    needs: fresh
     uses: ./.github/workflows/ci.yml
 
   migrate-staging:

@@ -29,8 +29,16 @@ env:
   FAIL_AT: ${{ inputs.fail_at || 'none' }}
 
 jobs:
+  # release.yml's freshness gate; a pull request has no main head to check.
+  fresh:
+    name: Freshness gate (no-op)
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "check-fresh would run here"
+
   tests:
     name: Release order is intact
+    needs: fresh
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
