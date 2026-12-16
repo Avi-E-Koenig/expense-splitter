@@ -10,7 +10,7 @@ import type {
 } from '@/lib/dashboard/rows'
 import { ActivityList, categoryIcon } from './activity-list'
 import { BalanceCard } from './balance-card'
-import { GroupHeader } from './group-header'
+import { GroupHeader, MAX_AVATARS } from './group-header'
 import { GroupNav } from './group-nav'
 import { LedgerProblem } from './ledger-problem'
 import { MemberBalances } from './member-balances'
@@ -339,6 +339,59 @@ describe('GroupHeader', () => {
     render(<GroupHeader group={group} members={members} activity={[expense]} />)
     expect(screen.getByRole('banner')).toHaveTextContent('1 expense')
     expect(screen.getByRole('banner')).not.toHaveTextContent('1 expenses')
+  })
+})
+
+describe('GroupHeader avatars (#94)', () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      member(`m${i}`, `Person ${String.fromCharCode(65 + i)}`, {
+        sortOrder: i,
+      }),
+    )
+  // The avatar stack: the hidden <dd> that overlaps its children.
+  const faces = (container: HTMLElement) =>
+    [...container.querySelectorAll('dd[aria-hidden="true"]')].find((d) =>
+      d.classList.contains('-space-x-1.5'),
+    )!
+
+  it(`shows every face up to ${MAX_AVATARS}`, () => {
+    const { container } = render(
+      <GroupHeader group={group} members={many(MAX_AVATARS)} activity={[]} />,
+    )
+    expect(faces(container).children).toHaveLength(MAX_AVATARS)
+    expect(faces(container)).not.toHaveTextContent('+')
+  })
+
+  it('past that, the first few and a "+N" chip; every name is in the text', () => {
+    const { container } = render(
+      <GroupHeader group={group} members={many(20)} activity={[]} />,
+    )
+    const shown = faces(container).children
+    expect(shown).toHaveLength(MAX_AVATARS)
+    expect(shown[shown.length - 1]).toHaveTextContent(
+      `+${20 - (MAX_AVATARS - 1)}`,
+    )
+    // The chip is text, not a control.
+    expect(screen.queryByRole('button', { name: /\+/ })).toBeNull()
+    const count = screen.getByText(/^20 members/)
+    expect(count).toHaveTextContent(
+      `20 members: ${many(20)
+        .map((m) => m.name)
+        .join(', ')}`,
+    )
+  })
+
+  it('removed members are neither faces nor names', () => {
+    const { container } = render(
+      <GroupHeader
+        group={group}
+        members={[...many(2), member('gone', 'Gone Person', { removed: true })]}
+        activity={[]}
+      />,
+    )
+    expect(faces(container).children).toHaveLength(2)
+    expect(screen.getByRole('banner')).not.toHaveTextContent('Gone Person')
   })
 })
 
