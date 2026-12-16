@@ -1,0 +1,127 @@
+import {
+  CONFIRM_WORD,
+  RECENT_SIGN_IN_SECONDS,
+  isConfirmed,
+  isRecentSignIn,
+  parseAffectedGroups,
+  signedInAt,
+} from './deletion'
+
+const NOW = 1_800_000_000
+
+describe('signedInAt', () => {
+  it('is the latest amr timestamp', () => {
+    expect(
+      signedInAt({
+        amr: [
+          { method: 'password', timestamp: NOW - 900 },
+          { method: 'otp', timestamp: NOW - 30 },
+        ],
+      }),
+    ).toBe(NOW - 30)
+  })
+
+  it('is null without timestamps (RFC 8176 strings, missing, junk)', () => {
+    expect(signedInAt({ amr: ['password'] })).toBeNull()
+    expect(signedInAt({})).toBeNull()
+    expect(signedInAt({ amr: 'password' })).toBeNull()
+    expect(
+      signedInAt({ amr: [{ method: 'password', timestamp: '1' }, null] }),
+    ).toBeNull()
+    expect(
+      signedInAt({ amr: [{ method: 'password', timestamp: Number.NaN }] }),
+    ).toBeNull()
+  })
+})
+
+describe('isRecentSignIn', () => {
+  const at = (t: number) => ({ amr: [{ method: 'oauth', timestamp: t }] })
+
+  it('accepts a sign-in up to 10 minutes old', () => {
+    expect(RECENT_SIGN_IN_SECONDS).toBe(600)
+    expect(isRecentSignIn(at(NOW), NOW)).toBe(true)
+    expect(isRecentSignIn(at(NOW - 600), NOW)).toBe(true)
+  })
+
+  it('refuses an older one, or none', () => {
+    expect(isRecentSignIn(at(NOW - 601), NOW)).toBe(false)
+    expect(isRecentSignIn({}, NOW)).toBe(false)
+  })
+
+  it('tolerates a minute of clock skew, not a future sign-in', () => {
+    expect(isRecentSignIn(at(NOW + 60), NOW)).toBe(true)
+    expect(isRecentSignIn(at(NOW + 61), NOW)).toBe(false)
+  })
+})
+
+describe('isConfirmed', () => {
+  it('needs the exact word, surrounding spaces allowed', () => {
+    expect(CONFIRM_WORD).toBe('DELETE')
+    expect(isConfirmed('DELETE')).toBe(true)
+    expect(isConfirmed('  DELETE ')).toBe(true)
+    expect(isConfirmed('delete')).toBe(false)
+    expect(isConfirmed('DELETE ME')).toBe(false)
+    expect(isConfirmed('')).toBe(false)
+  })
+})
+
+describe('parseAffectedGroups', () => {
+  const row = {
+    group_id: '7b0c8f0e-0000-4000-8000-000000000001',
+    name: 'Trip to Japan',
+    outcome: 'transfer',
+    successor_display_name: 'Jordan',
+    unsettled: false,
+  }
+
+  it('maps the RPC rows', () => {
+    expect(
+      parseAffectedGroups([
+        row,
+        {
+          ...row,
+          name: 'Camping',
+          outcome: 'delete',
+          successor_display_name: null,
+          unsettled: true,
+        },
+      ]),
+    ).toEqual([
+      {
+        groupId: row.group_id,
+        name: 'Trip to Japan',
+        outcome: 'transfer',
+        successor: 'Jordan',
+        unsettled: false,
+      },
+      {
+        groupId: row.group_id,
+        name: 'Camping',
+        outcome: 'delete',
+        successor: null,
+        unsettled: true,
+      },
+    ])
+  })
+
+  it('is an empty list for no owned groups', () => {
+    expect(parseAffectedGroups([])).toEqual([])
+  })
+
+  it('is null for anything off-contract', () => {
+    expect(parseAffectedGroups(null)).toBeNull()
+    expect(parseAffectedGroups({})).toBeNull()
+    expect(parseAffectedGroups([{ ...row, outcome: 'keep' }])).toBeNull()
+    expect(
+      parseAffectedGroups([{ ...row, successor_display_name: null }]),
+    ).toBeNull()
+    expect(
+      parseAffectedGroups([
+        { ...row, outcome: 'delete', successor_display_name: 'Jordan' },
+      ]),
+    ).toBeNull()
+    expect(parseAffectedGroups([{ ...row, unsettled: 'no' }])).toBeNull()
+    expect(parseAffectedGroups([{ ...row, name: 3 }])).toBeNull()
+    expect(parseAffectedGroups([{ ...row, group_id: 'x' }])).toBeNull()
+  })
+})
