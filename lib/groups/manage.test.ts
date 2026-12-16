@@ -1,0 +1,95 @@
+// @vitest-environment node
+import { manageOutcomeOfError, nextSwatch, SWATCHES } from './manage'
+
+describe('manageOutcomeOfError', () => {
+  it('is unknown without a response, on 5xx or with no error', () => {
+    expect(manageOutcomeOfError({ message: 'NAME_INVALID' }, 0)).toEqual({
+      status: 'unknown',
+    })
+    expect(manageOutcomeOfError({ message: 'NAME_INVALID' }, 503)).toEqual({
+      status: 'unknown',
+    })
+    expect(manageOutcomeOfError(null, 400)).toEqual({ status: 'unknown' })
+  })
+
+  it.each([
+    ['NAME_INVALID', 'name'],
+    ['DUPLICATE_NAME', 'name'],
+    ['DESCRIPTION_INVALID', 'description'],
+    ['UNSUPPORTED_CURRENCY', 'currency'],
+    ['CURRENCY_LOCKED', 'currency'],
+    ['AVATAR_INVALID', 'color'],
+  ])('points %s at the %s field', (code, field) => {
+    expect(manageOutcomeOfError({ message: code }, 400)).toMatchObject({
+      status: 'rejected',
+      code,
+      field,
+    })
+  })
+
+  it.each([
+    'NOT_AUTHENTICATED',
+    'NOT_OWNER',
+    'NOT_A_MEMBER',
+    'GROUP_LIMIT',
+    'MEMBER_LIMIT',
+    'MEMBER_NOT_FOUND',
+    'MEMBER_NOT_REMOVED',
+    'OWNER_MEMBER',
+    'GROUP_NOT_SETTLED',
+    'STALE_REVISION',
+    'INVALID_REVISION',
+    'IDEMPOTENCY_CONFLICT',
+    'NULL_INPUT',
+    'BALANCE_NOT_ZERO',
+  ])('words %s as a form-level refusal', (code) => {
+    const outcome = manageOutcomeOfError({ message: code }, 400)
+    expect(outcome).toMatchObject({ status: 'rejected', code })
+    expect(outcome).not.toHaveProperty('field')
+    expect(outcome.status === 'rejected' && outcome.message).toBeTruthy()
+  })
+
+  it('carries the removed member’s id for RESTORE_REQUIRES_ID', () => {
+    const id = '2da28a3b-c27e-4449-bbba-da2a466114f7'
+    expect(
+      manageOutcomeOfError(
+        { message: 'RESTORE_REQUIRES_ID', details: id },
+        400,
+      ),
+    ).toMatchObject({
+      code: 'RESTORE_REQUIRES_ID',
+      field: 'name',
+      memberId: id,
+    })
+    expect(
+      manageOutcomeOfError(
+        { message: 'RESTORE_REQUIRES_ID', details: 'nope' },
+        400,
+      ),
+    ).not.toHaveProperty('memberId')
+  })
+
+  it('says a plain refusal for an unrecognised 4xx', () => {
+    expect(manageOutcomeOfError({ message: '' }, 404)).toMatchObject({
+      status: 'rejected',
+      code: 'HTTP_404',
+    })
+  })
+})
+
+describe('SWATCHES', () => {
+  it('are named, distinct, #RRGGBB upper case', () => {
+    const hexes = SWATCHES.map((s) => s.hex)
+    expect(new Set(hexes).size).toBe(SWATCHES.length)
+    for (const s of SWATCHES) {
+      expect(s.hex).toMatch(/^#[0-9A-F]{6}$/)
+      expect(s.name).toMatch(/^[A-Z][a-z]+$/)
+    }
+  })
+
+  it('nextSwatch picks the first unused colour, case-insensitively', () => {
+    expect(nextSwatch([])).toBe(SWATCHES[0].hex)
+    expect(nextSwatch([SWATCHES[0].hex.toLowerCase()])).toBe(SWATCHES[1].hex)
+    expect(nextSwatch(SWATCHES.map((s) => s.hex))).toBe(SWATCHES[0].hex)
+  })
+})
