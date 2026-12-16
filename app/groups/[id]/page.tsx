@@ -35,6 +35,7 @@ import { BalanceCard } from '../_components/balance-card'
 import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
+import { GroupWelcome } from '../_components/group-welcome'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
@@ -136,6 +137,7 @@ async function Dashboard({
         activity={activity}
         action={ctx && <AddExpenseButton />}
       />
+      <GroupWelcome group={group} members={members} activity={activity} />
       {(ctx || settleCtx) && (
         <div className="mt-4 space-y-2 empty:hidden">
           {ctx && <SaveNotice />}

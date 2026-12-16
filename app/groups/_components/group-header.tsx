@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
 import { plural } from './activity-list'
@@ -65,6 +66,15 @@ export function GroupHeader({
           </dd>
         </div>
       </dl>
+      {/* Every member may look; the page decides who can change (#16). */}
+      <p className="mt-2 text-sm">
+        <Link
+          href={`/groups/${group.id}/settings`}
+          className="inline-flex min-h-11 items-center font-semibold text-accent underline-offset-4 hover:underline"
+        >
+          Group settings
+        </Link>
+      </p>
     </header>
   )
 }
