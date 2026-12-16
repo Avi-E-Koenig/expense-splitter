@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { GroupListEntry } from '@/lib/dashboard/queries'
 import { position } from '@/lib/dashboard/present'
+import { ClaimNotice } from './claim-notice'
 import { NavDisclosure } from './nav-disclosure'
 import { NavLink } from './nav-link'
 import { SignedAmount, TONE_TEXT } from './money'
@@ -11,13 +12,17 @@ const STATE = { owed: 'you are owed', owe: 'you owe', settled: 'settled up' }
 export function GroupNav({
   groups,
   locale,
+  added = [],
 }: {
   groups: GroupListEntry[]
   /** The page's number-format locale (#27). */
   locale: string
+  /** Groups the user was just added to by email (#19), by name. */
+  added?: string[]
 }) {
   return (
     <nav aria-label="Groups">
+      <ClaimNotice groups={added} />
       <NavDisclosure groups={groups.map(({ id, name }) => ({ id, name }))}>
         <ul className="space-y-1">
           {groups.map((g) => (
