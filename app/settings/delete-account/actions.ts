@@ -32,9 +32,10 @@ const text = (data: FormData, name: string) => {
 
 /**
  * Deletes the signed-in account (#28). Two steps, each safe to repeat:
- * 1. delete_account_data() as the user: no arguments, the database takes
- *    the user from the JWT, transfers or deletes owned groups and makes
- *    the user's members name-only. RLS hides everything from then on.
+ * 1. delete_account_data(plan) as the user: the database takes the user
+ *    from the JWT, checks the sign-in age and that the plan shown is still
+ *    the plan, transfers or deletes owned groups and makes the user's
+ *    members name-only. RLS hides everything from then on.
  * 2. auth.admin.deleteUser with the secret key: the sign-in itself.
  * If step 2 fails the user is still signed in with nothing left; the
  * form says so and a retry runs both steps again (step 1 is a no-op).
@@ -71,8 +72,15 @@ export async function deleteAccount(
     return { message: UNAVAILABLE }
   }
 
-  const { error } = await supabase.rpc('delete_account_data')
+  const { error } = await supabase.rpc('delete_account_data', {
+    p_plan: text(data, 'plan'),
+  })
   if (error) {
+    // The database's own checks (GPT #1 and #3 on #114).
+    if (error.message === 'REAUTH_REQUIRED') return { stale: true }
+    if (error.message === 'PLAN_CHANGED') {
+      redirect('/settings/delete-account?changed=1')
+    }
     if (rpcFailure(error) === 'unknown') {
       return { unknown: true, message: UNCERTAIN }
     }

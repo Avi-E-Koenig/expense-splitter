@@ -9,7 +9,7 @@ import { Notice } from '@/components/auth/notices'
 import {
   type AffectedGroup,
   isRecentSignInNow,
-  parseAffectedGroups,
+  parsePreview,
 } from '@/lib/account/deletion'
 import { currentClaims } from '@/lib/auth/session'
 import { hasAdminConfig } from '@/lib/deploy-env'
@@ -20,12 +20,14 @@ export const metadata: Metadata = {
   robots: { index: false },
 }
 
-export default function DeleteAccountPage() {
+export default function DeleteAccountPage({
+  searchParams,
+}: PageProps<'/settings/delete-account'>) {
   return (
     <main className="mx-auto w-full max-w-md px-4 py-12">
       <h1 className="text-2xl font-extrabold">Delete your account</h1>
       <Suspense>
-        <DeleteAccount />
+        <DeleteAccount searchParams={searchParams} />
       </Suspense>
     </main>
   )
@@ -37,8 +39,11 @@ export default function DeleteAccountPage() {
  * then the page lists what happens to each owned group before the typed
  * confirmation. The action re-checks all of it.
  */
-async function DeleteAccount() {
+async function DeleteAccount({
+  searchParams,
+}: Pick<PageProps<'/settings/delete-account'>, 'searchParams'>) {
   await connection()
+  const { changed } = await searchParams
   const claims = await currentClaims()
   if (!claims) redirect('/sign-in?next=%2Fsettings%2Fdelete-account')
   if (claims.is_anonymous) {
@@ -75,8 +80,8 @@ async function DeleteAccount() {
 
   const supabase = await createReadOnlyClient()
   const { data, error } = await supabase.rpc('account_deletion_preview')
-  const groups = error ? null : parseAffectedGroups(data)
-  if (!groups) {
+  const preview = error ? null : parsePreview(data)
+  if (!preview) {
     return (
       <Notice>
         We couldn’t check what deleting your account would change, so it can’t
@@ -94,8 +99,14 @@ async function DeleteAccount() {
         </strong>
         . This can’t be undone.
       </p>
+      {changed === '1' && (
+        <Notice>
+          What deleting your account would do changed since you opened this
+          page, so nothing was deleted. Check the list below and confirm again.
+        </Notice>
+      )}
       <h2 className="mt-8 text-lg font-bold">Groups you own</h2>
-      <GroupOutcomes groups={groups} />
+      <GroupOutcomes groups={preview.groups} />
       <h2 className="mt-8 text-lg font-bold">Everything else</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>Your sign-in, email address and settings are deleted.</li>
@@ -105,7 +116,12 @@ async function DeleteAccount() {
           so their expenses and balances still add up.
         </li>
       </ul>
-      <DeleteAccountForm user={claims.sub} />
+      {/* Keyed by plan: a changed plan starts the confirmation over. */}
+      <DeleteAccountForm
+        key={preview.plan}
+        user={claims.sub}
+        plan={preview.plan}
+      />
     </>
   )
 }

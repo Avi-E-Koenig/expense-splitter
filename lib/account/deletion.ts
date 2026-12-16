@@ -120,3 +120,23 @@ export function rpcFailure(error: {
   if (/^[0-9A-Z]{5}$/.test(code) || /^PGRST\d+$/.test(code)) return 'refused'
   return 'unknown'
 }
+
+/** What account_deletion_preview() returns. */
+export type DeletionPreview = {
+  /** sha256 hex of the plan: sent back with the confirmation. */
+  plan: string
+  groups: AffectedGroup[]
+}
+
+/**
+ * account_deletion_preview()'s {plan, groups}, or null off-contract. The
+ * plan goes back to delete_account_data, which refuses PLAN_CHANGED if
+ * what would happen changed since the user saw it (GPT #3 on #114).
+ */
+export function parsePreview(data: unknown): DeletionPreview | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const { plan, groups } = data as Record<string, unknown>
+  if (typeof plan !== 'string' || !/^[0-9a-f]{64}$/.test(plan)) return null
+  const parsed = parseAffectedGroups(groups)
+  return parsed ? { plan, groups: parsed } : null
+}

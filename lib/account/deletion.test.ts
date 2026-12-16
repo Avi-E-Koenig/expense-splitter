@@ -4,6 +4,7 @@ import {
   isConfirmed,
   isRecentSignIn,
   parseAffectedGroups,
+  parsePreview,
   rpcFailure,
   signedInAt,
 } from './deletion'
@@ -152,5 +153,23 @@ describe('rpcFailure', () => {
     // Connection exceptions: the commit may have happened.
     expect(rpcFailure({ code: '08006', message: '' })).toBe('unknown')
     expect(rpcFailure({ code: 'PGRST001', message: '' })).toBe('unknown')
+  })
+})
+
+describe('parsePreview', () => {
+  const PLAN = 'a'.repeat(64)
+  it('reads {plan, groups}', () => {
+    expect(parsePreview({ plan: PLAN, groups: [] })).toEqual({
+      plan: PLAN,
+      groups: [],
+    })
+  })
+
+  it('is null without a well-formed plan or groups', () => {
+    expect(parsePreview([])).toBeNull()
+    expect(parsePreview({ plan: null, groups: [] })).toBeNull()
+    expect(parsePreview({ plan: 'A'.repeat(64), groups: [] })).toBeNull()
+    expect(parsePreview({ plan: PLAN, groups: [{}] })).toBeNull()
+    expect(parsePreview({ plan: PLAN })).toBeNull()
   })
 })

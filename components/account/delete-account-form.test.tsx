@@ -32,17 +32,18 @@ beforeEach(() => {
 
 describe('DeleteAccountForm', () => {
   it('sends the typed word and the account the page showed', async () => {
-    render(<DeleteAccountForm user="user-a" />)
+    render(<DeleteAccountForm user="user-a" plan="p1" />)
     fireEvent.change(confirmField(), { target: { value: 'DELETE' } })
     await submit()
     const data = deleteAccount.mock.calls[0][1]
     expect(data.get('confirm')).toBe('DELETE')
     expect(data.get('user')).toBe('user-a')
+    expect(data.get('plan')).toBe('p1')
   })
 
   it('focuses the field on a confirm refusal, keeping what was typed', async () => {
     replies.push({ field: 'Type DELETE in capitals to confirm.' })
-    render(<DeleteAccountForm user="u" />)
+    render(<DeleteAccountForm user="u" plan="p1" />)
     fireEvent.change(confirmField(), { target: { value: 'delete' } })
     await submit()
     expect(confirmField()).toHaveFocus()
@@ -54,7 +55,7 @@ describe('DeleteAccountForm', () => {
 
   it('offers a fresh sign-in when the last one is too old', async () => {
     replies.push({ stale: true })
-    render(<DeleteAccountForm user="u" />)
+    render(<DeleteAccountForm user="u" plan="p1" />)
     await submit()
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeVisible()
     expect(
@@ -64,7 +65,7 @@ describe('DeleteAccountForm', () => {
 
   it('after a partial failure the button retries', async () => {
     replies.push({ partial: true, message: 'Try again.' })
-    render(<DeleteAccountForm user="u" />)
+    render(<DeleteAccountForm user="u" plan="p1" />)
     fireEvent.change(confirmField(), { target: { value: 'DELETE' } })
     await submit()
     expect(screen.getByText('Try again.')).toBeVisible()
@@ -74,7 +75,7 @@ describe('DeleteAccountForm', () => {
 
   it('keeps the partial state when the retry cannot reach the server', async () => {
     replies.push({ partial: true, message: 'x' }, new Error('offline'))
-    render(<DeleteAccountForm user="u" />)
+    render(<DeleteAccountForm user="u" plan="p1" />)
     await submit()
     await submit('Try again')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
@@ -83,7 +84,7 @@ describe('DeleteAccountForm', () => {
 
   it('disables the button once the shown account is gone', async () => {
     replies.push({ ended: true, message: 'Reload the page.' })
-    render(<DeleteAccountForm user="u" />)
+    render(<DeleteAccountForm user="u" plan="p1" />)
     await submit()
     expect(
       screen.getByRole('button', { name: 'Delete my account' }),
@@ -91,7 +92,7 @@ describe('DeleteAccountForm', () => {
   })
 
   it('keeps one mounted live region for results', () => {
-    const { container } = render(<DeleteAccountForm user="u" />)
+    const { container } = render(<DeleteAccountForm user="u" plan="p1" />)
     const region = container.querySelector('[aria-live="polite"]')
     expect(region).toHaveAttribute('aria-atomic', 'true')
     expect(region).toHaveClass('empty:sr-only')

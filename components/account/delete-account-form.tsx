@@ -18,7 +18,14 @@ const DANGER =
  * The confirm text is controlled so it survives a failed attempt (React
  * resets uncontrolled fields after an action), and a retry is one click.
  */
-export function DeleteAccountForm({ user }: { user: string }) {
+export function DeleteAccountForm({
+  user,
+  plan,
+}: {
+  user: string
+  /** The preview's plan hash: what the user is confirming. */
+  plan: string
+}) {
   const form = useRef<HTMLFormElement>(null)
   const [confirm, setConfirm] = useState('')
   const [state, formAction, pending] = useActionState(submit, {})
@@ -38,6 +45,7 @@ export function DeleteAccountForm({ user }: { user: string }) {
         className="mt-6 flex flex-col gap-4"
       >
         <input type="hidden" name="user" value={user} />
+        <input type="hidden" name="plan" value={plan} />
         <Field
           label={`Type ${CONFIRM_WORD} to confirm`}
           name="confirm"

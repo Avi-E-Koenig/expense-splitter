@@ -26,12 +26,14 @@ vi.mock('next/navigation', () => ({
 const { deleteAccount, signInAgain } = await import('./actions')
 
 const NOW = 1_800_000_000
+const PLAN = 'f'.repeat(64)
 const recent = { amr: [{ method: 'password', timestamp: NOW - 60 }] }
 function form(extra: Record<string, string> = {}) {
   const data = new FormData()
   for (const [k, v] of Object.entries({
     confirm: 'DELETE',
     user: 'user-a',
+    plan: PLAN,
     ...extra,
   })) {
     data.set(k, v)
@@ -62,8 +64,8 @@ beforeEach(() => {
 describe('deleteAccount', () => {
   it('deletes the data, then the Auth user, then signs out', async () => {
     await expect(submit()).rejects.toThrow('REDIRECT /account-deleted')
-    // No target id: the RPC takes no arguments; the user comes from Auth.
-    expect(rpc).toHaveBeenCalledWith('delete_account_data')
+    // No target id: only the confirmed plan; the user comes from the JWT.
+    expect(rpc).toHaveBeenCalledWith('delete_account_data', { p_plan: PLAN })
     expect(deleteUser).toHaveBeenCalledWith('user-a')
     expect(rpc.mock.invocationCallOrder[0]).toBeLessThan(
       deleteUser.mock.invocationCallOrder[0],
@@ -107,6 +109,26 @@ describe('deleteAccount', () => {
     })
     expect(await submit()).toEqual({ stale: true })
     expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('the database’s REAUTH_REQUIRED asks for a fresh sign-in', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: '42501', message: 'REAUTH_REQUIRED' },
+    })
+    expect(await submit()).toEqual({ stale: true })
+    expect(deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('PLAN_CHANGED reloads the page to confirm the new plan', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: '22023', message: 'PLAN_CHANGED' },
+    })
+    await expect(submit()).rejects.toThrow(
+      'REDIRECT /settings/delete-account?changed=1',
+    )
+    expect(deleteUser).not.toHaveBeenCalled()
   })
 
   it('a definite refusal: nothing deleted, no Auth delete', async () => {
