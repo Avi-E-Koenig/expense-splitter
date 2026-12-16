@@ -3,6 +3,7 @@ import {
   DUMMY_CAPTCHA_TOKEN,
   appEmailLink,
   cookieJarClient,
+  emailText,
   expiredSessionCookies,
   guestSession,
   identityOf,
@@ -123,6 +124,11 @@ test('email change: both addresses confirm through /auth/confirm', async ({
   const { error } = await client.auth.updateUser({ email: newEmail })
   expect(error).toBeNull()
   await context.addCookies(cookies().map((c) => ({ ...c, url: baseURL! })))
+
+  // The template's account branch names both addresses.
+  expect(await emailText(newEmail)).toContain(
+    `Confirm the change of your Expense Splitter email from ${a.email} to ${newEmail}.`,
+  )
 
   // double_confirm_changes: a link to the old and to the new address.
   for (const to of [a.email, newEmail]) {

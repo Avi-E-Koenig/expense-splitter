@@ -3,6 +3,7 @@ import {
   ageSession,
   cookieJarClient,
   emailCount,
+  emailText,
   emailTokenHash,
   guestSession,
   needsDb,
@@ -47,6 +48,12 @@ test.describe('Auth, as the plan relies on it', () => {
     // Only the new address, which has no old one to double-confirm.
     const tokenHash = await emailTokenHash(email)
     expect(await emailCount(email)).toBe(1)
+    // The template's guest branch: there is no old address to name.
+    const text = await emailText(email)
+    expect(text).toContain(
+      `Confirm ${email} to save your Expense Splitter demo as an account.`,
+    )
+    expect(text).not.toContain('change of your Expense Splitter email')
 
     const verified = await client.auth.verifyOtp({
       token_hash: tokenHash,
