@@ -6,7 +6,7 @@ A group owner can attach an email to a member. When someone signs in with that e
 - **D2, no email is sent:** everything happens in the app. None of Auth's email budget is used, and nothing reveals which addresses have accounts.
 - **D3, the owner never sees the raw email again:** the UI shows "Invite pending" and a "Change email" action.
 
-This page is the contract. The migration (worker L1) implements it. It is queued after the #12 DB migration and also needs #114 (`members.account_deleted_at`). `lib/groups/member-email.ts` holds the matching TypeScript types and the client-side email check.
+This page is the contract. A desktop worker implements the migration, after the #12 DB migration and #114 (`members.account_deleted_at` and the `account_deletions` marker). `lib/groups/member-email.ts` holds the matching TypeScript types and the client-side email check.
 
 ## Rules
 
@@ -47,7 +47,7 @@ How it's used:
 
 ## Schema
 
-- `members.email` already exists (`core_schema`). It now stores only `normalize_member_email` output. A CHECK enforces `email is null or email = public.normalize_member_email(email)`.
+- `members.email` already exists (`core_schema`). It now stores only `normalize_member_email` output. A CHECK enforces `email is not distinct from public.normalize_member_email(email)`. A plain `=` would let an invalid address through: the normalizer returns null for it, `=` then yields UNKNOWN, and a CHECK passes on UNKNOWN. With this form, null stays allowed and an invalid address fails.
 - `members.invite_pending boolean generated always as (email is not null) stored`, with `grant select (invite_pending) on public.members to authenticated` (members uses column grants). The reads run as the caller (SECURITY INVOKER), and the caller can't select `email`, so this column is how they see an invite.
 - Unique index `members_group_email_key` on `(group_id, email) where email is not null`. It covers active and removed rows, and its error is `DUPLICATE_EMAIL`. It only ever reveals the group's own data.
 - Index on `(email) where user_id is null and email is not null`, for the claim.
@@ -76,8 +76,9 @@ All are SECURITY DEFINER, with `search_path ''`. EXECUTE is revoked from `public
   5. `MEMBER_NOT_FOUND` (not in this group);
   6. `MEMBER_LINKED` (`user_id` set);
   7. `MEMBER_ACCOUNT_DELETED` (`account_deleted_at` set);
-  8. `DUPLICATE_EMAIL`.
-- Works on removed members too, so an invite can be set before restoring them. The email is still cleared if the member is removed again.
+  8. `MEMBER_REMOVED` (`removed_at` set and `p_email` non-null);
+  9. `DUPLICATE_EMAIL`.
+- **Removed members can't get an email.** A removed row has no email (rule 5), and it can't be given one, so restoring a member never brings back an invite set while they were removed. To invite a removed member, the owner restores them and then sets the email: by name with `add_member(..., p_email)`, or by id with `restore_member`, then `set_member_email`. A null `p_email` on a removed row is a no-op that succeeds, so cancelling an invite is always safe.
 - **Hash:** `{op: 'set_member_email', v: 1, actor, group, member, email}`, where `email` is the normalized address or null.
 - **Bumps `ledger_revision`**, since `invite_pending` changes.
 - Returns `{group_id, member_id, invite_pending, replayed, ledger_revision}`.
@@ -93,14 +94,17 @@ All are SECURITY DEFINER, with `search_path ''`. EXECUTE is revoked from `public
 - **Order** (rule 7):
   1. `lock_owned_groups(uid)`. This serializes the claim with #28's `delete_account_data` and with the caller's own `create_group`.
   2. `select email, email_confirmed_at, is_anonymous from auth.users where id = uid for share`. The row lock holds until commit, so the email can't change or be confirmed differently mid-claim, and the Auth user can't be deleted (#28's next step) until the claim commits.
-  3. If the user is anonymous, the email is unconfirmed, there is no row, or `normalize_member_email(email)` is null: return `[]` with no writes and no error, so there is nothing to probe.
+  3. If a **deletion is pending** (#28's marker; see below), the user is anonymous, the email is unconfirmed, there is no row, or `normalize_member_email(email)` is null: return `[]` with no writes and no error, so there is nothing to probe.
   4. Find candidate groups: rows with `email = normalized`, `user_id is null`, `removed_at is null`, `account_deleted_at is null`.
   5. `lock_group_ledger` each candidate group in global id order.
   6. **Re-check every row under the locks** with the same filter. Skip it if it no longer matches, or if the user is already a member of that group (`members_group_user_key`). In that last case the row stays "Invite pending", and the owner can change or remove the email.
   7. Each linked row gets `user_id = uid` and `email = null`. Bump the revision once per group linked in.
 - Returns `[{group_id, group_name, member_id}]`, ordered by group name, then id. The app uses it for the "You were added to …" notice.
 - **There are no receipts or request id.** The call is idempotent by state: a second call finds nothing. This is a documented exception to the ledger-receipts rule, like #28's `delete_account_data`.
-- **Residual window with #28 (accepted):** a claim that runs after `delete_account_data` but before Auth deletes the user links rows to an account that's about to go. The Auth delete then waits for the claim (FOR SHARE), and the FK net (`members.user_id ON DELETE SET NULL`) leaves those rows name-only, with no email and no access. No money moves. The only effect is that the invite disappears for the owner.
+- **The #28 deletion marker** (agreed with W17 on 2026-12-16; it lands in #114). It closes the window between `delete_account_data` committing and Auth deleting the user. Without it, a claim in that window would link rows to the dying account. If the Auth delete then failed, that access would stay; if it succeeded, the FK net would null `user_id` without setting `account_deleted_at` or bumping the revision.
+  - **Shape:** a table `public.account_deletions (user_id uuid primary key references auth.users on delete cascade, started_at timestamptz not null default now())`, with RLS on, no policy and no grants.
+  - `delete_account_data` upserts the user's row while holding `lock_owned_groups(uid)`, in the same transaction as the anonymization, and also on its "nothing left to do" early return, so a retry keeps the claim blocked. The preview never touches it. The marker is a pure flag: #28's freshness and plan checks don't read it, and `started_at` is kept for ops. The row goes away by cascade when Auth deletes the user.
+  - The claim checks for the row after taking `lock_owned_groups(uid)`: once deletion has started, nothing links until the account is gone. If the Auth delete fails, the marker stays and the user's retry of the deletion runs as before.
 
 ## Reads
 
@@ -116,9 +120,10 @@ All are SECURITY DEFINER, with `search_path ''`. EXECUTE is revoked from `public
 | `DUPLICATE_EMAIL`        | 22023   | another row in this group has it                       |
 | `MEMBER_LINKED`          | 22023   | the member already belongs to an account               |
 | `MEMBER_ACCOUNT_DELETED` | 22023   | the member's account was deleted (#28)                 |
+| `MEMBER_REMOVED`         | 22023   | an email for a removed member (`set_member_email`)     |
 | `ANONYMOUS_USER`         | 42501   | a guest sent an email (the same code and text as #114) |
 
-Every one of them settles its request, so the app may drop the request id. In L1's migration PR, they join `RPC_REFUSALS` in `lib/groups/manage.ts`. The sync test also reads the #19 migration and asserts `MEMBER_EMAIL_REFUSALS ⊆ RPC_REFUSALS`.
+Every one of them settles its request, so the app may drop the request id. In the migration PR, they join `RPC_REFUSALS` in `lib/groups/manage.ts`. The sync test also reads the #19 migration and asserts `MEMBER_EMAIL_REFUSALS ⊆ RPC_REFUSALS`.
 
 ## Post-migrate checks
 
@@ -127,7 +132,8 @@ Every one of them settles its request, so the app may drop the request id. In L1
 - `caller_is_anonymous` and `normalize_member_email` have no EXECUTE for any API role.
 - `add_member` and `set_member_email` bodies don't mention `auth.users`; only `caller_is_anonymous` and `claim_member_links` do.
 - `authenticated` has a column grant on `members.invite_pending` and none on `members.email`.
-- The `members.email` normalization CHECK exists.
+- The `members.email` CHECK exists, in its `is not distinct from` form.
+- **The fold is pinned by its source.** `normalize_member_email`'s `prosrc` contains `translate(` with the exact A–Z and a–z strings, and doesn't contain `lower(`, `upper(` or `initcap(`. Under the usual English locales, `lower()` and `translate()` give the same results on ASCII, so only this structural check can catch the swap.
 - Break cases for each check.
 
 ## Interactions
@@ -139,7 +145,7 @@ Every one of them settles its request, so the app may drop the request id. In L1
 - **#18 (guest → account):** the uid is unchanged. Once `email_change` is confirmed, `is_anonymous` is false and `email_confirmed_at` is set, and the next `/groups` request claims. A guest's own groups need nothing.
 - **Account email change:** links are stored by `user_id`, so they stay. A later claim matches on the new address.
 
-## Tests (L1, `test/db/members-email.test.ts`, run as real users through the API)
+## Tests (migration PR, `test/db/members-email.test.ts`, run as real users through the API)
 
 - **Linking:**
   - an unverified email doesn't link;
@@ -149,6 +155,8 @@ Every one of them settles its request, so the app may drop the request id. In L1
 - **These never link:** an already-linked row, a removed row, an `account_deleted_at` row, a row in a group where the user is already a member.
 - **Repeat claim:** a second claim returns `[]` with no bump.
 - **Remove and restore:** remove clears the email; a restore by name without an email gives `invite_pending` false; the claim doesn't link it.
+  - **Regression, remove → set → restore:** `set_member_email` with an address on the removed row gives `MEMBER_REMOVED`, and the row keeps no email. After `restore_member`, `invite_pending` is false and the claim links nothing. With null on the removed row, the call succeeds and nothing changes.
+- **CHECK:** a direct insert or update (as the table owner, bypassing the RPCs) of an invalid address (`Sam@Example.com`, `x`, a non-ASCII one) fails with `check_violation`. Null passes.
 - **No enumeration:**
   - `set_member_email` and `add_member` give byte-identical results (apart from ids and revision) for an address with an account and one without;
   - the post-migrate checks above.
@@ -164,7 +172,7 @@ Every one of them settles its request, so the app may drop the request id. In L1
   - a v1 name-only `add_member` receipt from before the migration still replays.
 - **Reads:** a member who isn't the owner can select `invite_pending` and gets a permission error on `email`. Both reads work as a non-owner.
 - **Races** (each proven to wait, via `pg_locks`):
-  - a claim against `delete_account_data`, both ways round: run the claim first and #28 then sees the new link and anonymizes it; run #28 first and the claim then links nothing.
+  - a claim against `delete_account_data`, both ways round. Run the claim first: #28 then sees the new link and anonymizes it. Run #28 first: the marker exists, so the claim returns `[]` and links nothing, **with the Auth user still present** (the Auth delete not yet run, or failed). After the Auth delete, the marker is gone by cascade.
   - a claim against an email change and an email confirmation on `auth.users`: the Auth update waits for the claim's FOR SHARE. A claim after the change matches only the new address.
   - a claim against `remove_member` and against `set_member_email`;
   - two concurrent claims by the same user: each row links once.
@@ -173,13 +181,16 @@ Every one of them settles its request, so the app may drop the request id. In L1
   - drop the `account_deleted_at` filter;
   - drop the re-check under the locks;
   - drop `lock_owned_groups` from the claim;
+  - drop the deletion-marker check;
+  - allow an email on a removed row;
+  - `=` instead of `is not distinct from` in the CHECK;
   - trust the JWT alone for anonymity;
-  - `lower()` instead of the A–Z `translate`;
+  - `lower()` instead of the A–Z `translate`: caught by the post-migrate `prosrc` check, not by behaviour (under English locales they agree);
   - `remove_member` keeps the email.
 
 ## App side (PR 3, W18)
 
-- **Claim:** `claimMemberLinks` in `lib/dashboard/queries.ts`, wrapped in React `cache()` so it runs once per request. `loadGroupList` (the layout's sidebar) **and** `loadDashboard` (the group page) both await it before they read. The layout and the page render independently, so a direct link to a newly invited group can't 404 before the sidebar claims. The sidebar announces the claimed groups in a polite live region.
+- **Claim:** `claimMemberLinks` in `lib/dashboard/queries.ts`, wrapped in React `cache()` so it runs once per request. **Every `/groups` loader in that file awaits it before it reads:** `loadGroupList` (the sidebar), `loadDashboard` (the group page), `loadGroupCategories` (the settings page and the expense form) and `isGroupOwner`. A unit test fails if a loader that reads group data doesn't await it. The layout and the page render independently, so a direct link to a newly invited group can't 404 before the sidebar claims. The sidebar announces the claimed groups in a polite live region.
 - **Members manager:**
   - an optional "Email" field when adding a member;
   - per row: "Add email", or "Invite pending" with "Change email" and "Cancel invite";
@@ -190,5 +201,6 @@ Every one of them settles its request, so the app may drop the request id. In L1
   - a second browser context signs up and confirms through Mailpit;
   - the group shows in that user's sidebar, and they add an expense.
   - **Direct navigation:** a third user, invited after signing in, opens `/groups/<id>` straight away. The page renders (not a 404), and the group is in the sidebar.
+  - **Direct navigation to settings:** the group has custom categories. An invited user's first request is `/groups/<id>/settings`, and the page shows every category, the custom ones included.
   - A guest owner sees no email field.
   - Plus axe, keyboard, 320 px, light and dark.
