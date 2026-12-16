@@ -82,7 +82,7 @@ jobs:
           path: e2e/.output/report/
           retention-days: 14
 
-  # Two shards, each on its own fresh stack, so the e2e halves run side by
+  # Three shards, each on its own fresh stack, so the e2e parts run side by
   # side: the slowest job was this one (about 8 min, mostly e2e). The
   # migrations and database tests run in the auth shard only.
   supabase:
@@ -95,8 +95,13 @@ jobs:
           - shard: auth
             specs: auth- account-
             db-tests: true
-          - shard: dashboard
-            specs: dashboard
+          # The dashboard specs, split in half by Playwright (--shard): they
+          # took up to 10 min as one job.
+          - shard: dashboard-1
+            specs: dashboard --shard=1/2
+            db-tests: false
+          - shard: dashboard-2
+            specs: dashboard --shard=2/2
             db-tests: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
