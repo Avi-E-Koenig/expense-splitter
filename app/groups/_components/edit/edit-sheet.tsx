@@ -35,7 +35,7 @@ import { editedExpense } from '@/lib/ledger/overlay'
 import { money } from '@/lib/dashboard/present'
 import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
-import { editButtonId, useLedgerEdit } from './ledger-edit'
+import { BUSY, editButtonId, useLedgerEdit } from './ledger-edit'
 import { useSheetRoom } from '../sheet-room'
 
 const newId = () => crypto.randomUUID()
@@ -49,7 +49,36 @@ export function EditSheet() {
     return <MissingEdit known={Boolean(item)} />
   }
   // Keyed by expense: another expense starts from its own values.
-  return <EditForm key={item.id} item={item} />
+  return <EditGate key={item.id} item={item} />
+}
+
+/**
+ * An editor opened (a Back to ?edit=, a stale link) while an earlier edit
+ * or delete of this expense is still pending waits for it: it would start
+ * from values that save is replacing. Decided at mount, so the editor
+ * whose own save is pending is never swapped out.
+ */
+function EditGate({ item }: { item: ExpenseItem }) {
+  const api = useLedgerEdit()!
+  const [busyAtOpen] = useState(() => api.busy(item.id))
+  if (busyAtOpen && api.busy(item.id)) {
+    return (
+      <section
+        aria-label="Edit expense"
+        className="rounded-2xl border border-border bg-surface p-4 text-sm"
+      >
+        <p>{BUSY}</p>
+        <button
+          type="button"
+          onClick={() => api.closeEdit()}
+          className="mt-3 min-h-11 rounded-md border border-border px-4 font-semibold"
+        >
+          Close
+        </button>
+      </section>
+    )
+  }
+  return <EditForm item={item} />
 }
 
 /** An ?edit= link for an expense that's gone (or can't be edited). */

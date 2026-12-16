@@ -543,6 +543,41 @@ describe('editing an expense', () => {
     ).toBeNull()
   })
 
+  it('a pending edit blocks editing or deleting that expense again, and reopening it', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    // Closed while the save is in flight (Escape, Close).
+    nav.search = ''
+    rerender(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    const busy = 'Saving changes to this expense…'
+    for (const name of ['Edit Dinner', 'Delete Dinner']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toBeDisabled()
+      expect(button).toHaveAccessibleDescription(busy)
+    }
+    // Back to ?edit=: the editor waits instead of starting from old values.
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(sheet).toHaveTextContent(busy)
+    expect(within(sheet).queryByLabelText('Amount')).toBeNull()
+    // Refused: rolled back, and the editor opens.
+    await act(async () =>
+      resolve({ status: 'rejected', code: 'NOT_A_MEMBER', message: 'x' }),
+    )
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Edit expense' }),
+      ).getByLabelText('Amount'),
+    ).toHaveValue('30.00')
+    expect(screen.getByRole('button', { name: 'Delete Dinner' })).toBeEnabled()
+  })
+
   it('shows no controls until the snapshot says the RPCs exist', async () => {
     const user = userEvent.setup()
     render(<Page activity={snapshot} enabled={false} />)

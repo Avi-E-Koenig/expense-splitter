@@ -60,6 +60,12 @@ interface LedgerEditApi {
   balances: Map<string, Balance> | null
   /** The snapshot says the edit/delete RPCs exist (capabilities). */
   ready: boolean
+  /**
+   * An edit or delete of this expense hasn't reached the snapshot yet (in
+   * flight, or saved but not refreshed): another one would start from
+   * stale values and race it.
+   */
+  busy: (expenseId: string) => boolean
   editingId: string | null
   /**
    * The open editor claims this on mount; a save that answers late
@@ -298,6 +304,10 @@ export function LedgerEditProvider({
     view: (filters) => overlaidView(activity, live, filters),
     balances: balances && overlayBalances(balances, activity, live),
     ready: enabled,
+    busy: (expenseId) =>
+      live.some(
+        (m) => m.kind !== 'delete-settlement' && m.expenseId === expenseId,
+      ),
     editingId: enabled ? editingId : null,
     claimEditor: () => {
       const token = Symbol('editor')
@@ -467,11 +477,14 @@ function DeleteDialog({
   )
 }
 
+export const BUSY = 'Saving changes to this expense…'
+
 /** Edit / Delete for one expense, in its expanded row. */
 export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()
   if (!api || !api.ready) return null
-  const block = editBlock(item, api.ctx)
+  const busy = api.busy(item.id)
+  const block = busy ? BUSY : editBlock(item, api.ctx)
   const blockId = `edit-block-${item.id}`
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -491,10 +504,12 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
         type="button"
         id={`delete-expense-${item.id}`}
         aria-label={`Delete ${item.description}`}
+        aria-describedby={busy ? blockId : undefined}
+        disabled={busy}
         onClick={(ev) =>
           api.askDelete({ kind: 'expense', item, invoker: ev.currentTarget.id })
         }
-        className="min-h-11 rounded-md px-4 font-semibold text-error"
+        className="min-h-11 rounded-md px-4 font-semibold text-error disabled:cursor-not-allowed disabled:text-text-secondary"
       >
         Delete
       </button>
