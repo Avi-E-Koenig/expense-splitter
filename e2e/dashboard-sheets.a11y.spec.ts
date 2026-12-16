@@ -98,6 +98,18 @@ async function motionSources(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const timed = (durations: string) =>
       durations.split(',').some((d) => parseFloat(d) > 0)
+    // The transitioned properties that have a duration ('none' has none,
+    // whatever transition-duration says). Durations repeat to match.
+    const transitioned = (style: CSSStyleDeclaration) => {
+      const durations = style.transitionDuration.split(',')
+      return style.transitionProperty
+        .split(',')
+        .map((p) => p.trim())
+        .filter(
+          (p, i) =>
+            p !== 'none' && parseFloat(durations[i % durations.length]) > 0,
+        )
+    }
     const found: string[] = []
     for (const el of document.querySelectorAll('body *')) {
       if (!el.checkVisibility()) continue
@@ -105,8 +117,8 @@ async function motionSources(page: Page): Promise<string[]> {
         const style = getComputedStyle(el, pseudo)
         if (pseudo && style.content === 'none') continue
         const what = [
-          timed(style.transitionDuration) &&
-            `transition ${style.transitionProperty}`,
+          transitioned(style).length > 0 &&
+            `transition ${transitioned(style).join(', ')}`,
           style.animationName !== 'none' &&
             timed(style.animationDuration) &&
             `animation ${style.animationName}`,
