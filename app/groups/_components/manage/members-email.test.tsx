@@ -263,6 +263,61 @@ describe('per-row email actions', () => {
   })
 })
 
+describe('one write per row (#127 review)', () => {
+  it('while Cancel invite is out, the row’s other actions wait', async () => {
+    const reply = held()
+    action.setMemberEmailAction.mockReturnValue(reply.promise)
+    renderIt()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cancel invite for Kai' }),
+    )
+    for (const name of [
+      'Rename Kai',
+      'Remove Kai',
+      'Change email for Kai',
+      'Cancel invite for Kai',
+    ]) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+    // Other rows are untouched.
+    expect(screen.getByRole('button', { name: 'Rename Alex' })).toBeEnabled()
+    reply.answer(saved({ member_id: 'm2', invite_pending: false }))
+    expect(await screen.findByText('Invite for Kai cancelled.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Rename Kai' })).toBeEnabled()
+    expect(action.removeMemberAction).not.toHaveBeenCalled()
+  })
+
+  it('while Remove is out, the row’s email actions wait', async () => {
+    const reply = held()
+    action.removeMemberAction.mockReturnValue(reply.promise)
+    renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Kai' }))
+    for (const name of [
+      'Rename Kai',
+      'Change email for Kai',
+      'Cancel invite for Kai',
+      'Remove Kai',
+    ]) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cancel invite for Kai' }),
+    )
+    expect(action.setMemberEmailAction).not.toHaveBeenCalled()
+    reply.answer({
+      status: 'rejected',
+      code: 'BALANCE_NOT_ZERO',
+      message: 'Their balance isn’t zero any more.',
+    })
+    expect(
+      await screen.findByText('Their balance isn’t zero any more.'),
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Cancel invite for Kai' }),
+    ).toBeEnabled()
+  })
+})
+
 describe('adding a member with an email', () => {
   it('is optional: blank adds by name only', async () => {
     action.addMemberAction.mockResolvedValue(

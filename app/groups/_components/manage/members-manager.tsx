@@ -200,6 +200,10 @@ function MemberRow({
   // Only a member without an account, active and not deleted, can take
   // an email (set_member_email's own checks, docs/members-email.md).
   const canEmail = !m.removed && !m.linked && !m.accountDeleted
+  // One write per row at a time: a rename, email form or remove started
+  // during another would unmount its alert and focus target, or race the
+  // same member.
+  const rowBusy = remove.pending || cancelInvite.pending
 
   // Closing the rename form returns focus to the button that opened it,
   // once that button is back in the DOM.
@@ -451,6 +455,7 @@ function MemberRow({
             <button
               ref={renameButton}
               type="button"
+              disabled={rowBusy}
               aria-label={`Rename ${m.name}`}
               onClick={() => {
                 // From the current name: a rename since may have changed it.
@@ -467,7 +472,7 @@ function MemberRow({
               <button
                 ref={emailButton}
                 type="button"
-                disabled={cancelInvite.pending}
+                disabled={rowBusy}
                 aria-label={`${m.invitePending ? 'Change' : 'Add'} email for ${m.name}`}
                 onClick={() => {
                   // Never prefilled: the address isn't readable (D3).
@@ -485,7 +490,7 @@ function MemberRow({
             {canEmail && !guest && m.invitePending && (
               <button
                 type="button"
-                disabled={cancelInvite.pending}
+                disabled={rowBusy}
                 aria-label={`Cancel invite for ${m.name}`}
                 onClick={async () => {
                   const outcome = await cancelInvite.submit({
@@ -510,7 +515,7 @@ function MemberRow({
             {removeReason === null && (
               <button
                 type="button"
-                disabled={remove.pending}
+                disabled={rowBusy}
                 aria-label={`Remove ${m.name}`}
                 onClick={async () => {
                   const outcome = await remove.submit({
