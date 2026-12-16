@@ -64,6 +64,22 @@ describe('createRememberer (#51 round 1)', () => {
   })
 })
 
+describe('createRememberer: a failure (#102 round 2)', () => {
+  it('still sends a group queued behind a failed one', async () => {
+    const { calls, post } = controlledPost()
+    const remember = createRememberer(post)
+    remember(A)
+    await settle()
+    remember(B)
+    calls[0]!.resolve(false)
+    await settle()
+    expect(calls.map((c) => c.id)).toEqual([A, B])
+    calls[1]!.resolve(true)
+    await settle()
+    expect(calls).toHaveLength(2)
+  })
+})
+
 describe('RememberGroup', () => {
   it('posts its group as JSON when it mounts', async () => {
     const fetchMock = vi

@@ -163,6 +163,11 @@ test('going Back to a group remembers it again', async ({
   await expect(page).toHaveURL(`${baseURL}/`)
   await page.goto(`/groups/${a}`)
   await expect.poll(async () => (await remembered(context))?.value).toBe(a)
+  // Render A again with its cookie already set: the cached A tree is then
+  // one a "cookie already says A" check would have rendered without
+  // RememberGroup (the round 1 bug).
+  await page.reload()
+  await expect(page).toHaveURL(`${baseURL}/groups/${a}`)
 
   // A client-side navigation to B, then Back to A.
   await page
