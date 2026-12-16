@@ -83,6 +83,20 @@ describe('CategoriesManager: the list', () => {
     expect(within(builtIns).getAllByRole('listitem')).toHaveLength(2)
   })
 
+  it('its live region is there and exposed before the first message', () => {
+    render(<CategoriesManager {...props} />)
+    const region = within(
+      screen.getByRole('region', { name: 'Categories' }),
+    ).getByRole('status')
+    expect(region).toBeEmptyDOMElement()
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toHaveAttribute('aria-atomic', 'true')
+    // Not display:none while empty (a hidden region can miss its first
+    // message): visually hidden instead.
+    expect(region).not.toHaveClass('empty:hidden')
+    expect(region).toHaveClass('empty:sr-only')
+  })
+
   it('says when the group has added none', () => {
     render(
       <CategoriesManager

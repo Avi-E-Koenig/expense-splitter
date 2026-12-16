@@ -142,11 +142,17 @@ export function CategoriesManager({
         Anyone in the group can add categories and delete the ones it added. A
         deleted category’s expenses move to Other.
       </p>
+      {/* Always rendered and exposed: a live region that appears with its
+          first message, or is display:none until then, may not announce it
+          (role=status alone was silent in Orca). Empty, it is only
+          visually hidden. */}
       <p
         ref={notice}
         tabIndex={-1}
         role="status"
-        className="text-sm empty:hidden"
+        aria-live="polite"
+        aria-atomic="true"
+        className="text-sm empty:sr-only"
       >
         {said.text}
       </p>
