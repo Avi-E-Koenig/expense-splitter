@@ -14,9 +14,12 @@
  *   out is absent, never guessed. Any bad rate fails the whole snapshot:
  *   a response with one tampered value is not trusted for the others.
  * - Errors are FxError with a fixed code and an allowlisted detail. No
- *   response body, URL (it holds the key) or caught error text is kept.
+ *   response body or caught error text is kept.
+ * - The key travels only in the `Authorization: Bearer` header (#12 step 2,
+ *   docs/fx.md §1), never in the URL, so no URL logged by Next, a fetch
+ *   instrumentation or a proxy can carry it.
  *
- * Response shape (checked live 2026-12-15, GET {base}/{key}/latest/USD):
+ * Response shape (checked live 2026-12-15, GET {base}/latest/USD):
  * { result: "success", base_code, time_last_update_unix,
  *   time_next_update_unix, conversion_rates: { USD: 1, EUR: 0.9299, … } }.
  * Errors: HTTP 4xx with { result: "error", "error-type": "…" }.
@@ -70,8 +73,8 @@ export async function fetchLatestRates(
   parseCurrency(base) // runtime check: a typed caller can still pass junk
   const apiKey = options.apiKey ?? process.env.CURRENCY_API_KEY
   if (!apiKey) throw new FxError('MISSING_KEY')
-  // Alphanumeric only: the key is a path segment, so "/" or "?" in it
-  // would change which URL we call.
+  // Alphanumeric only: the key goes into a header, so CR, LF or any other
+  // byte that could split or bend the request is refused before sending.
   if (!API_KEY.test(apiKey)) throw new FxError('INVALID_KEY_FORMAT')
 
   const doFetch = options.fetch ?? fetch
@@ -80,15 +83,15 @@ export async function fetchLatestRates(
   let text: string
   let status: number
   try {
-    const response = await doFetch(
-      `${EXCHANGE_RATE_API_BASE}/${apiKey}/latest/${base}`,
-      {
-        redirect: 'error',
-        cache: 'no-store',
-        headers: { accept: 'application/json' },
-        signal,
+    const response = await doFetch(`${EXCHANGE_RATE_API_BASE}/latest/${base}`, {
+      redirect: 'error',
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${apiKey}`,
       },
-    )
+      signal,
+    })
     status = response.status
     if (status >= 500) {
       await response.body?.cancel().catch(() => {})
@@ -97,7 +100,8 @@ export async function fetchLatestRates(
     text = await readBounded(response, signal)
   } catch (error) {
     if (error instanceof FxError) throw error
-    // No `cause`: an error's text could hold the URL, and so the key.
+    // No `cause`: an error's text is not ours to log (it could echo the
+    // request, headers included).
     const name = (error as { name?: unknown } | null)?.name
     if (name === 'TimeoutError' || name === 'AbortError') {
       throw new FxError('PROVIDER_TIMEOUT')
