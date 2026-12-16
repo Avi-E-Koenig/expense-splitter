@@ -100,6 +100,8 @@ Results on production, 2026-12-15 (batch D applied 19:33Z; `D-verify` passed):
 
 The test user was deleted with `smoke-auth-user.mjs delete` (GET 404), and `find` reports no user.
 
+Since #75 every release repeats the account half of this on staging (sign-in refused before confirming, the confirmation and reset links, new password in and old one out, the 7-character refusal through the API) and re-checks production's redirects and HSTS read-only after the deploy. See "hosted auth acceptance" in [release.md](release.md).
+
 ## Tests
 
 `e2e/auth-*.spec.ts` need a local stack: `E2E_SUPABASE=1`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `MAILPIT_URL` (from `npx supabase status -o env`). Without `E2E_SUPABASE=1` they skip; CI runs them in the "Local Supabase stack" job.
