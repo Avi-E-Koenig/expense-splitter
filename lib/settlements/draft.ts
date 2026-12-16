@@ -13,6 +13,7 @@ import {
 } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
 import { formatMoney } from '@/lib/money/format'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import type {
   RecordSettlementArgs,
   SettleContext,
@@ -243,9 +244,10 @@ export function validateSettleDraft(
         : `${subject(ctx, to)} isn't owed anything.`
   }
 
+  const locale = ctx.locale ?? FALLBACK_LOCALE
   const pairOk = Boolean(from && to && !errors.fromId && !errors.toId)
   const cap = pairOk ? settleCap(ctx, draft.fromId, draft.toId) : 0n
-  const tooLargeForOne = `At most ${formatMoney(MAX_ABS_AMOUNT_MINOR, ctx.currency)} in one payment: record a larger balance as several payments.`
+  const tooLargeForOne = `At most ${formatMoney(MAX_ABS_AMOUNT_MINOR, ctx.currency, locale)} in one payment: record a larger balance as several payments.`
   const amount = amountMessage(draft.amount.trim(), ctx)
   if (amount) {
     // Past one transaction's limit on a balance that is larger still:
@@ -257,7 +259,7 @@ export function validateSettleDraft(
   } else if (from && to && pairOk) {
     const minor = settleAmountMinor(draft, ctx)
     if (minor !== null && minor > cap) {
-      errors.amount = `At most ${formatMoney(cap, ctx.currency)}: ${capReason(ctx, from, to)}.`
+      errors.amount = `At most ${formatMoney(cap, ctx.currency, locale)}: ${capReason(ctx, from, to)}.`
     }
   }
 

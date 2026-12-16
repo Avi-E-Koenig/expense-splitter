@@ -19,6 +19,8 @@ export interface SettleContext {
   userId: string
   groupId: string
   currency: CurrencyCode
+  /** The page's number-format locale (#27); en-US when absent. */
+  locale?: string
   /** The caller's own member, if the group has one linked to them. */
   meId: string | null
   /** "YYYY-MM-DD", the latest date a settlement may have. */

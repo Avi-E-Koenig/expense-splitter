@@ -14,29 +14,38 @@ import { naturalPeriod, type Granularity, type TimeBucket } from './shape'
 const LOCALE = 'en-US'
 
 /** Exact amount, e.g. "$1,234.56" or "¥84,000". */
-export function money(minor: bigint, currency: CurrencyCode): string {
-  return formatMoney(minor, currency, LOCALE)
+export function money(
+  minor: bigint,
+  currency: CurrencyCode,
+  locale: string = LOCALE,
+): string {
+  return formatMoney(minor, currency, locale)
 }
 
-const centerCompact = new Map<CurrencyCode, Intl.NumberFormat>()
+const centerCompact = new Map<string, Intl.NumberFormat>()
 
 /**
  * A total short enough for the donut's hole: exact up to 9 characters
  * ("$1,601.74"), otherwise compact ("$10T"). The exact figure is always
  * in the caption and legend.
  */
-export function centerMoney(minor: bigint, currency: CurrencyCode): string {
-  const exact = money(minor, currency)
+export function centerMoney(
+  minor: bigint,
+  currency: CurrencyCode,
+  locale: string = LOCALE,
+): string {
+  const exact = money(minor, currency, locale)
   if (exact.length <= 9) return exact
-  let format = centerCompact.get(currency)
+  const key = `${locale}|${currency}`
+  let format = centerCompact.get(key)
   if (!format) {
-    format = new Intl.NumberFormat(LOCALE, {
+    format = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
       notation: 'compact',
       maximumSignificantDigits: 3,
     })
-    centerCompact.set(currency, format)
+    centerCompact.set(key, format)
   }
   return format.format(toMajor(minor, currency))
 }
@@ -66,13 +75,14 @@ export function axisMoney(
   major: number,
   currency: CurrencyCode,
   step: number,
+  locale: string = LOCALE,
 ): string {
   const unit = COMPACT.find((u) => Math.abs(major) >= u) ?? 1
   const digits =
     unit === 1
       ? Math.min(minorUnits(currency), decimalsFor(step))
       : decimalsFor(step / unit)
-  return new Intl.NumberFormat(LOCALE, {
+  return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
     notation: unit === 1 ? 'standard' : 'compact',
@@ -89,10 +99,14 @@ export function moneyAxis(
   maxMajor: number,
   currency: CurrencyCode,
   count = 4,
+  locale: string = LOCALE,
 ): { ticks: number[]; labels: string[] } {
   const ticks = niceTicks(0, Math.max(0, maxMajor), count, minorStep(currency))
   const step = ticks[1] - ticks[0]
-  return { ticks, labels: ticks.map((t) => axisMoney(t, currency, step)) }
+  return {
+    ticks,
+    labels: ticks.map((t) => axisMoney(t, currency, step, locale)),
+  }
 }
 
 /** 0.3333 → "33.3%", 0.0004 → "<0.1%", 0 → "0%". */

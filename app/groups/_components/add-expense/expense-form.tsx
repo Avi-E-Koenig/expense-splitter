@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
 import { formatMoney } from '@/lib/money/format'
 import type { DraftField } from '@/lib/expenses/types'
@@ -22,6 +23,7 @@ const chip =
  * meanwhile. Close (in the sheet, outside the form) stays live.
  */
 export function ExpenseForm() {
+  const locale = useNumberLocale()
   const e = useEntry()
   const { ctx, draft, errors } = e
   const uid = useId()
@@ -119,7 +121,7 @@ export function ExpenseForm() {
                   {s.memberId === draft.payerId ? ' (paid)' : ''}
                 </span>
                 <span className="tabular-nums">
-                  {formatMoney(s.minor, ctx.currency)}
+                  {formatMoney(s.minor, ctx.currency, locale)}
                 </span>
               </li>
             ))}

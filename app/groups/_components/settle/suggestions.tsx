@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { PartyPopper } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { money } from '@/lib/dashboard/present'
@@ -38,6 +39,7 @@ export function SettleSuggestions({
   balances: Map<string, Balance>
   activity: readonly ActivityItem[]
 }) {
+  const locale = useNumberLocale()
   const plan = useMemo(
     () =>
       settlePlan(
@@ -94,6 +96,7 @@ export function SettleSuggestions({
                 {money(
                   SMALL_BALANCE_MINOR[group.currency] ?? 0n,
                   group.currency,
+                  locale,
                 )}{' '}
                 each: not suggested, but you can still record them.
               </p>
@@ -165,8 +168,9 @@ function SuggestionCard({
   name: (id: string) => string
   small?: boolean
 }) {
+  const locale = useNumberLocale()
   const settle = useSettleIfAny()
-  const label = `${name(s.from)} pays ${name(s.to)} ${money(s.amount, group.currency)}`
+  const label = `${name(s.from)} pays ${name(s.to)} ${money(s.amount, group.currency, locale)}`
   // One payment holds at most a transaction's limit: a larger suggestion
   // is recorded in parts; the plan recomputes after each.
   const first =
@@ -178,7 +182,7 @@ function SuggestionCard({
           <span className="font-semibold">{name(s.from)}</span> pays{' '}
           <span className="font-semibold">{name(s.to)}</span>{' '}
           <span className="font-mono tabular-nums">
-            {money(s.amount, group.currency)}
+            {money(s.amount, group.currency, locale)}
           </span>
         </p>
         {small && (
@@ -187,7 +191,7 @@ function SuggestionCard({
         {s.payments > 1 && (
           <p className="text-xs text-text-secondary">
             Takes {s.payments} payments: one can be at most{' '}
-            {money(MAX_ABS_AMOUNT_MINOR, group.currency)}.
+            {money(MAX_ABS_AMOUNT_MINOR, group.currency, locale)}.
           </p>
         )}
       </div>
@@ -284,6 +288,7 @@ function DebtPanel({
   describedBy: string
   nodes: readonly string[]
 }) {
+  const locale = useNumberLocale()
   return (
     <figure className="rounded-lg border border-border p-2">
       <figcaption className="text-xs font-semibold">{title}</figcaption>
@@ -303,7 +308,7 @@ function DebtPanel({
             <li key={`${d.from}-${d.to}`} className="[overflow-wrap:anywhere]">
               {name(d.from)} → {name(d.to)}{' '}
               <span className="font-mono tabular-nums">
-                {money(d.amount, group.currency)}
+                {money(d.amount, group.currency, locale)}
               </span>
               {paymentsFor(d.amount) > 1 &&
                 ` (${paymentsFor(d.amount)} payments)`}
@@ -425,7 +430,8 @@ function HowWeGotThis({
   group: Group
   name: (id: string) => string
 }) {
-  const m = (v: bigint) => money(v, group.currency)
+  const locale = useNumberLocale()
+  const m = (v: bigint) => money(v, group.currency, locale)
   return (
     <details className="text-sm">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">
