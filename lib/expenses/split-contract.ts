@@ -72,6 +72,27 @@ export function splitArgs(
   return { p_split_type: type, p_split_values: rows.map((r) => r.value) }
 }
 
+/** update_expense's split arguments: the type is always there. */
+export interface EditSplitArgs {
+  p_split_type: SplitType
+  p_split_values?: string[]
+}
+
+/**
+ * The split arguments for an EDIT (#11 update_expense). Unlike a save, the
+ * type is always sent, 'equal' included: update_expense reads a missing
+ * p_split_type as "keep equal" and refuses it on an exact, percentage or
+ * shares expense (SPLIT_TYPE_NOT_EDITABLE), while an explicit 'equal'
+ * converts one to equal. Equal sends no values.
+ */
+export function editSplitArgs(
+  type: SplitType,
+  rows: readonly SplitRow[],
+): EditSplitArgs {
+  if (type === 'equal') return { p_split_type: 'equal' }
+  return { p_split_type: type, p_split_values: rows.map((r) => r.value) }
+}
+
 /**
  * Runtime shape check for the split arguments on a request object (the
  * action's network input, a stored request): both absent (equal), or a

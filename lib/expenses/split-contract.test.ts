@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { allocate } from '@/lib/money/allocate'
 import {
   SHARES_MAX,
+  SPLIT_TYPES,
+  editSplitArgs,
   canonicalSplit,
   isSplitType,
   splitArgs,
@@ -38,6 +40,27 @@ describe('splitArgs', () => {
       p_split_type: 'shares',
       p_split_values: ['2', '0', '1'],
     })
+  })
+})
+
+describe('editSplitArgs: update_expense always names the split type', () => {
+  it("sends 'equal' explicitly, with no values (it may convert a non-equal expense)", () => {
+    expect(editSplitArgs('equal', rows(['', '']))).toEqual({
+      p_split_type: 'equal',
+    })
+  })
+
+  it('sends a non-equal type with its values, like a save', () => {
+    expect(editSplitArgs('percentage', rows(['60', '40']))).toEqual({
+      p_split_type: 'percentage',
+      p_split_values: ['60', '40'],
+    })
+  })
+
+  it('never leaves the type out, for any type', () => {
+    for (const type of SPLIT_TYPES) {
+      expect(editSplitArgs(type, rows(['1', '1'])).p_split_type).toBe(type)
+    }
   })
 })
 

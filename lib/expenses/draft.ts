@@ -7,6 +7,8 @@
  */
 import { amountToString, parseAmount } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
+import { canonicalSplit, splitArgs } from './split-contract'
+import { participantsInOrder, splitState } from './split-draft'
 import type { Draft, DraftField, EntryContext, SaveExpenseArgs } from './types'
 
 export const DESCRIPTION_MAX = 120
@@ -33,6 +35,8 @@ export function defaultDraft(
       other?.id ||
       '',
     notes: '',
+    splitType: 'equal',
+    splitInputs: {},
   }
 }
 
@@ -92,6 +96,17 @@ export function validateDraft(draft: Draft, ctx: EntryContext): FieldErrors {
     errors.participantIds = 'Someone you picked is no longer in the group.'
   }
 
+  if (draft.splitType !== 'equal' && !errors.participantIds) {
+    if (!(ctx.splitTypes ?? ['equal']).includes(draft.splitType)) {
+      errors.split = "This group can't split that way yet."
+    } else if (!errors.amount) {
+      const split = splitState(draft, ctx)
+      if (Object.keys(split.memberErrors).length > 0) {
+        errors.split = 'Check the highlighted values.'
+      } else if (split.summary) errors.split = split.summary
+    }
+  }
+
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.occurredOn)) {
     errors.occurredOn = 'Choose a date.'
   } else if (draft.occurredOn < '0001-01-01' || draft.occurredOn > ctx.today) {
@@ -113,6 +128,7 @@ export const FIELD_ORDER: DraftField[] = [
   'description',
   'payerId',
   'participantIds',
+  'split',
   'occurredOn',
   'categoryId',
   'notes',
@@ -134,22 +150,26 @@ export function toRequest(
   const minor = amountMinor(draft, ctx)
   if (minor === null)
     throw new Error('toRequest: the draft has no valid amount')
-  const chosen = new Set(draft.participantIds)
+  const participants = participantsInOrder(draft, ctx)
   const notes = draft.notes.trim()
+  let split = {}
+  if (draft.splitType !== 'equal') {
+    const rows = splitState(draft, ctx).rows
+    if (rows === null) throw new Error('toRequest: the split is not valid')
+    split = splitArgs(draft.splitType, rows)
+  }
   return {
     p_group_id: ctx.groupId,
     p_request_id: requestId,
     p_amount_minor: minor.toString(),
     p_currency: ctx.currency,
     p_payer_member_id: draft.payerId,
-    p_participant_ids: ctx.members
-      .filter((m) => chosen.has(m.id))
-      .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))
-      .map((m) => m.id),
+    p_participant_ids: participants.map((m) => m.id),
     p_occurred_on: draft.occurredOn,
     p_category_id: draft.categoryId,
     p_description: draft.description.trim(),
     p_notes: notes === '' ? null : notes,
+    ...split,
   }
 }
 
@@ -158,10 +178,24 @@ export function toRequest(
  * same fingerprint are the same save. Used to tell "retry" from "changed".
  */
 export function fingerprint(args: SaveExpenseArgs): string {
+  // The server's hash: uuid-sorted pairs, each value as its integer weight
+  // (#10), so "33.3" and "33.30" are the same save.
+  let split: ReturnType<typeof canonicalSplit>
+  try {
+    split = canonicalSplit(
+      args.p_split_type ?? 'equal',
+      args.p_participant_ids,
+      args.p_split_values ?? [],
+    )
+  } catch {
+    // A request the server would refuse matches only itself.
+    return JSON.stringify({ ...args, p_request_id: null })
+  }
   return JSON.stringify({
     ...args,
     p_request_id: null,
-    p_participant_ids: [...args.p_participant_ids].sort(),
+    p_participant_ids: split.participants,
+    p_split_values: args.p_split_values ? split.split_values : null,
   })
 }
 
@@ -178,5 +212,14 @@ export function draftFromRequest(
     occurredOn: args.p_occurred_on,
     categoryId: args.p_category_id,
     notes: args.p_notes ?? '',
+    splitType: args.p_split_type ?? 'equal',
+    splitInputs: Object.fromEntries(
+      (args.p_split_values ?? []).map((v, i) => [
+        args.p_participant_ids[i],
+        args.p_split_type === 'exact'
+          ? amountToString(BigInt(v), ctx.currency)
+          : v,
+      ]),
+    ),
   }
 }

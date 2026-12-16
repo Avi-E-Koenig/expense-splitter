@@ -41,7 +41,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // Add expense: the preview, and Details open.
     await page.locator('#add-expense-button-mobile').click()
-    await page.getByLabel('Amount').fill('4000')
+    await page.getByLabel('Amount', { exact: true }).fill('4000')
     await page.locator('summary', { hasText: /^Details:/ }).click()
     await expect(
       page.getByRole('region', { name: 'Split preview' }),
@@ -59,7 +59,7 @@ for (const scheme of ['light', 'dark'] as const) {
       .getByRole('button', { name: / paid you$/ })
       .first()
       .click()
-    await page.getByLabel('Amount').fill('999999')
+    await page.getByLabel('Amount', { exact: true }).fill('999999')
     await page
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
@@ -119,6 +119,6 @@ test('reduced motion: nothing on the group page transitions or animates; the con
   expect(await motionSources(page), 'the group list open').toEqual([])
   await list.click()
   await page.locator('#add-expense-button-mobile').click()
-  await expect(page.getByLabel('Amount')).toBeFocused()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
   expect(await motionSources(page), 'the add-expense sheet open').toEqual([])
 })

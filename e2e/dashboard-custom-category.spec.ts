@@ -48,7 +48,7 @@ test('a custom category filters and breaks down like a built-in one', async ({
   // File one expense under it.
   await page.goto(`${path}?add=expense`)
   const sheet = page.getByRole('region', { name: 'Add an expense' })
-  await sheet.getByLabel('Amount').fill('120')
+  await sheet.getByLabel('Amount', { exact: true }).fill('120')
   await sheet.getByLabel('Description').fill(description)
   await sheet.getByText(/^Details:/).click()
   await sheet.getByLabel('Category').selectOption({ label: name })

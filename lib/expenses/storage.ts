@@ -11,6 +11,7 @@
  * trusted. A storage failure (private mode, quota) only loses the
  * convenience, never the save.
  */
+import { SplitError, splitArgsShape, splitWeights } from './split-contract'
 import {
   readStored as read,
   storageKey as key,
@@ -61,8 +62,34 @@ function isArgs(v: unknown, groupId: string): v is SaveExpenseArgs {
     isString(a.p_occurred_on) &&
     isString(a.p_category_id) &&
     isString(a.p_description) &&
-    (a.p_notes === null || isString(a.p_notes))
+    (a.p_notes === null || isString(a.p_notes)) &&
+    splitArgsShape(a) !== null &&
+    splitValuesValid(a as unknown as SaveExpenseArgs)
   )
+}
+
+/**
+ * A stored split must be one the form could have sent: restoring turns its
+ * values back into a draft (BigInt on exact amounts), so "abc" or a split
+ * that doesn't add up is refused here instead of throwing there.
+ */
+function splitValuesValid(a: SaveExpenseArgs): boolean {
+  if (!a.p_split_type || !a.p_split_values) return true
+  try {
+    splitWeights(
+      a.p_split_type,
+      BigInt(a.p_amount_minor),
+      a.p_participant_ids.map((id, order) => ({
+        id,
+        order,
+        value: a.p_split_values![order]!,
+      })),
+    )
+    return true
+  } catch (error) {
+    if (error instanceof SplitError) return false
+    throw error
+  }
 }
 
 // The key space is "unconfirmed" (as before the settle form shared this
