@@ -7,6 +7,7 @@ import {
   settlesRequest,
   SWATCHES,
 } from './manage'
+import { MEMBER_EMAIL_REFUSALS } from './member-email'
 
 describe('manageOutcomeOfError', () => {
   it('is unknown without a response, on 5xx or with no error', () => {
@@ -152,10 +153,13 @@ describe('settlesRequest', () => {
   })
 
   it('allows exactly the codes the group-write RPCs raise, less NOT_AUTHENTICATED', () => {
-    const sql = readFileSync(
+    // The group writes, and #19's (add_member replaced, set_member_email).
+    const sql = [
       'supabase/migrations/20261215200005_group_writes.sql',
-      'utf8',
-    )
+      'supabase/migrations/20261215200012_members_email.sql',
+    ]
+      .map((f) => readFileSync(f, 'utf8'))
+      .join('\n')
     // seed_guest's own refusal lives in this file too, but no form calls it.
     const raised = new Set(
       [...sql.matchAll(/raise exception '([A-Z_]+)'/g)].map((m) => m[1]!),
@@ -164,5 +168,12 @@ describe('settlesRequest', () => {
     raised.delete('NOT_ANONYMOUS')
     // Raised by helpers the RPCs call (clean_name, authorize_group …) too.
     expect([...RPC_REFUSALS].sort()).toEqual([...raised].sort())
+  })
+
+  it('includes every #19 refusal the contract lists', () => {
+    for (const code of MEMBER_EMAIL_REFUSALS) {
+      expect(RPC_REFUSALS.has(code), code).toBe(true)
+      expect(settlesRequest(rejected(code)), code).toBe(true)
+    }
   })
 })
