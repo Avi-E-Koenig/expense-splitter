@@ -68,7 +68,7 @@ test('a number format applies to every amount, server and client', async ({
     page.getByRole('region', { name: 'Your balance' }),
   ).toContainText(/\+216,46\s\$/)
   await page.locator('#add-expense-button').click()
-  await page.getByLabel('Amount').fill('4000')
+  await page.getByLabel('Amount', { exact: true }).fill('4000')
   await expect(
     page.getByRole('region', { name: 'Split preview' }),
   ).toContainText(/1\.000,00\s\$/)
