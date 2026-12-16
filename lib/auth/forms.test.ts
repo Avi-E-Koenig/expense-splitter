@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   GENERIC_ERROR,
+  INVALID_CREDENTIALS,
   RESET_SENT,
   checkEmail,
   checkNewPassword,
@@ -87,7 +88,7 @@ describe('signUpOutcome: no account enumeration', () => {
 describe('signInOutcome', () => {
   it('one message for a wrong password and an unknown email', () => {
     expect(signInOutcome(err('invalid_credentials'))).toEqual({
-      message: 'The email or password is wrong.',
+      message: INVALID_CREDENTIALS,
     })
   })
   it('an unconfirmed address (only after the right password)', () => {

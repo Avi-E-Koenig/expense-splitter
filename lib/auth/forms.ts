@@ -26,6 +26,9 @@ const TOO_MANY = 'Too many attempts. Wait a few minutes, then try again.'
 const WEAK = 'Choose a stronger password: longer, and not a common one.'
 const BAD_EMAIL = 'Enter an email address like name@example.com.'
 
+export const INVALID_CREDENTIALS =
+  'The email or password is wrong. Saved a guest demo but never set a password? Use “Forgot your password?” below.'
+
 export const SIGN_UP_SENT =
   'Check your inbox for a link to confirm your email. No email after a few minutes? Check spam, or reset your password if you already have an account.'
 export const RESET_SENT =
@@ -118,7 +121,8 @@ export function signInOutcome(e: AuthErrorLike | null): { ok: true } | Failure {
   if (!e) return { ok: true }
   switch (e.code) {
     case 'invalid_credentials':
-      return { message: 'The email or password is wrong.' }
+      // Also where a saved guest demo with no password yet ends up (#18).
+      return { message: INVALID_CREDENTIALS }
     // Auth checks the password first, so this reveals nothing to someone
     // who doesn't know it.
     case 'email_not_confirmed':
