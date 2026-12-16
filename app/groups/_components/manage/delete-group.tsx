@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { deleteGroupAction } from '../../manage-actions'
 import { card, secondary, useWrite, WriteStatus } from './ui'
 
@@ -35,22 +35,57 @@ export function DeleteGroup({
   const id = useId()
   const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
+  const notice = useRef<HTMLParagraphElement>(null)
   const write = useWrite(deleteGroupAction, userId)
+  // The revision the open confirm was shown against. Its counts and
+  // "everyone is settled" hold for that revision only.
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [changed, setChanged] = useState(false)
+
+  // The group changed while the confirm was open (a refresh after
+  // STALE_REVISION, or any other): drop it (adjusting state while
+  // rendering, React's pattern for "reset on prop change"). Deleting needs
+  // a fresh confirm against the new counts, and only while still settled.
+  if (confirming !== null && (confirming !== ledgerRevision || !settled)) {
+    setConfirming(null)
+    setChanged(true)
+  }
+
+  // The native dialog follows: closed whenever no confirm is open, and
+  // focus goes to the notice when it closed because the group changed.
+  useEffect(() => {
+    const d = dialog.current
+    if (confirming !== null || !d?.open) return
+    d.close()
+    if (changed) notice.current?.focus()
+  }, [confirming, changed])
+
+  function open() {
+    write.reset()
+    setChanged(false)
+    setConfirming(ledgerRevision)
+    dialog.current?.showModal()
+  }
 
   async function confirm() {
+    if (confirming === null || !settled) return
     const outcome = await write.submit({
       p_group_id: group.id,
-      p_expected_revision: ledgerRevision,
+      p_expected_revision: confirming,
     })
     if (outcome.status === 'saved') {
-      dialog.current?.close()
+      setConfirming(null)
       router.replace(afterDelete)
       router.refresh()
     } else if (
       outcome.status === 'rejected' &&
-      outcome.code === 'STALE_REVISION'
+      (outcome.code === 'STALE_REVISION' ||
+        outcome.code === 'GROUP_NOT_SETTLED')
     ) {
-      // Show what changed; the message stays until the next attempt.
+      // Close now; the refreshed page shows what changed, and a delete
+      // needs a new confirm against it.
+      setConfirming(null)
+      setChanged(true)
       router.refresh()
     }
   }
@@ -63,6 +98,16 @@ export function DeleteGroup({
       <h2 id={`${id}-title`} className="text-xl font-semibold">
         Delete group
       </h2>
+      <p
+        ref={notice}
+        tabIndex={-1}
+        role="status"
+        className="text-sm empty:hidden"
+      >
+        {changed
+          ? 'The group changed since you opened the confirmation. Check the latest, then delete again if it’s still what you want.'
+          : ''}
+      </p>
       {settled ? (
         <>
           <p className="text-sm text-text-secondary">
@@ -70,10 +115,7 @@ export function DeleteGroup({
           </p>
           <button
             type="button"
-            onClick={() => {
-              write.reset()
-              dialog.current?.showModal()
-            }}
+            onClick={open}
             className={`${secondary} self-start border-error text-error`}
           >
             Delete group…
@@ -88,6 +130,7 @@ export function DeleteGroup({
         ref={dialog}
         aria-labelledby={`${id}-dialog-title`}
         aria-describedby={`${id}-dialog-body`}
+        onClose={() => setConfirming(null)}
         className="m-auto max-w-md rounded-xl border border-border bg-surface p-6 text-text-primary backdrop:bg-black/50"
       >
         <h2 id={`${id}-dialog-title`} className="text-lg font-semibold">
@@ -109,14 +152,14 @@ export function DeleteGroup({
           <button
             type="button"
             autoFocus
-            onClick={() => dialog.current?.close()}
+            onClick={() => setConfirming(null)}
             className={secondary}
           >
             Cancel
           </button>
           <button
             type="button"
-            disabled={write.pending}
+            disabled={write.pending || !settled || confirming === null}
             onClick={confirm}
             className={danger}
           >
