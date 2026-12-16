@@ -21,14 +21,16 @@ describe('rateStatus', () => {
     expect(rateStatus(undefined, next)).toBe('missing')
   })
 
-  it('is fresh until the grace hour after the next update', () => {
+  it('is fresh until the grace (3 h) after the next update', () => {
     expect(rateStatus(snapshot, updated)).toBe('fresh')
     expect(rateStatus(snapshot, at(0))).toBe('fresh')
     expect(rateStatus(snapshot, at(STALE_GRACE_MS - 1))).toBe('fresh')
   })
 
   it('is stale (shown as outdated) from then on: the provider-down case', () => {
-    expect(STALE_GRACE_MS).toBe(HOUR)
+    // 3 h: the cron's hour of jitter after the provider's update, plus
+    // retries (docs/fx.md §4).
+    expect(STALE_GRACE_MS).toBe(3 * HOUR)
     expect(rateStatus(snapshot, at(STALE_GRACE_MS))).toBe('stale')
     expect(rateStatus(snapshot, at(30 * 24 * HOUR))).toBe('stale')
   })

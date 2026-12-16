@@ -22,6 +22,7 @@ const SCALE = 10n ** 12n
 
 async function clearCache() {
   await pool.query('delete from public.fx_snapshot_rates')
+  await pool.query('delete from public.fx_snapshot_quarantine')
   await pool.query('delete from public.fx_snapshots')
 }
 
@@ -305,7 +306,8 @@ describe('fx_pair', () => {
     const migration = readFileSync(
       fileURLToPath(
         new URL(
-          '../../supabase/migrations/20261215200013_fx_snapshots.sql',
+          // fx_pair's live definition (#12 step 2 replaced #125's).
+          '../../supabase/migrations/20261216100000_fx_refresher.sql',
           import.meta.url,
         ),
       ),

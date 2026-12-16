@@ -27,6 +27,9 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 export const SMTP_HOST = 'smtp.forwardemail.net'
 // One origin for the app and this check (lib/fx/endpoint.mjs), not an env var.
 export const CURRENCY_BASE = EXCHANGE_RATE_API_BASE
+// The production app (lib/auth/redirect.ts PRODUCTION_ORIGIN; a .ts file, so
+// not imported here). The CRON_SECRET check calls its refresher route.
+export const APP_ORIGIN = 'https://split.avi-koenig.dev'
 const POOLER_HOST = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/
 
 /** A failure whose message is safe to print. Anything else is hidden. */
@@ -213,13 +216,47 @@ export async function runChecks({
         need('CURRENCY_API_KEY')
         if (!/^[A-Za-z0-9]+$/.test(env.CURRENCY_API_KEY))
           throw new CheckError('CURRENCY_API_KEY is not alphanumeric')
+        // Bearer auth, as the refresher sends it (docs/fx.md §1): the key
+        // is never in a URL.
         const body = await json(
-          await call(`${CURRENCY_BASE}/${env.CURRENCY_API_KEY}/latest/USD`),
+          await call(`${CURRENCY_BASE}/latest/USD`, {
+            headers: { authorization: `Bearer ${env.CURRENCY_API_KEY}` },
+          }),
         )
         if (body?.result !== 'success')
           throw new CheckError(
             `result ${codeOrOther(body?.['error-type'], ['invalid-key', 'inactive-account', 'quota-reached'])}`,
           )
+      },
+    },
+    {
+      // The deployed refresher in check mode (docs/fx.md §0): it verifies
+      // the secret and that its other two variables are present, and
+      // claims nothing, calls no provider and spends no budget. It does
+      // not prove the other two are valid (the entries above do).
+      name: 'Cron secret (CRON_SECRET)',
+      async run() {
+        need('CRON_SECRET')
+        if (!/^[0-9a-f]{64}$/.test(env.CRON_SECRET))
+          throw new CheckError('CRON_SECRET is not 64 hex characters')
+        const res = await call(`${APP_ORIGIN}/api/fx/refresh?check=1`, {
+          headers: { authorization: `Bearer ${env.CRON_SECRET}` },
+        })
+        if (res.status === 204) return
+        if (res.status === 401)
+          throw new CheckError('rejected by the deployed app (not its value)')
+        if (res.status === 503) {
+          const missing = (await json(res))?.missing
+          const names = (Array.isArray(missing) ? missing : []).filter((n) =>
+            ['CURRENCY_API_KEY', 'SUPABASE_SECRET_KEY'].includes(n),
+          )
+          throw new CheckError(
+            names.length
+              ? `the deployed app is missing ${names.join(', ')}`
+              : 'the deployed app has no CRON_SECRET (HTTP 503)',
+          )
+        }
+        throw new CheckError(`HTTP ${res.status}`)
       },
     },
     {

@@ -2,7 +2,7 @@
 // before a credential leaves, redirects are refused, dependent checks skip,
 // and no output line ever contains a secret.
 import { describe, expect, it, vi } from 'vitest'
-import { CURRENCY_BASE, runChecks } from './check-keys.mjs'
+import { APP_ORIGIN, CURRENCY_BASE, runChecks } from './check-keys.mjs'
 
 const targets = {
   production: 'prodref000000000000a',
@@ -21,6 +21,7 @@ const SECRETS = {
   SUPABASE_DB_PASSWORD: 'FAKE-db-password-888',
   STAGING_SUPABASE_DB_PASSWORD: 'FAKE-staging-db-999',
   VERCEL_TOKEN: 'FAKE-vercel-token-000',
+  CRON_SECRET: 'fa'.repeat(32),
 }
 const baseEnv = () => ({
   ...SECRETS,
@@ -46,6 +47,8 @@ function healthyFetch(url: string) {
   if (url.includes('oauth2.googleapis.com'))
     return json({ error: 'invalid_grant' }, 400)
   if (url.startsWith(CURRENCY_BASE)) return json({ result: 'success' })
+  if (url.startsWith(`${APP_ORIGIN}/api/fx/refresh`))
+    return new Response(null, { status: 204 })
   return json({})
 }
 
@@ -178,5 +181,62 @@ describe('check-keys', () => {
     })
     const { out } = await check(baseEnv(), healthyFetch, { smtpLogin })
     expect(out).toContain('unexpected error (details hidden)')
+  })
+})
+
+describe('check-keys: the FX entries (#12 step 2)', () => {
+  it('sends the currency key as a Bearer header, never in the URL', async () => {
+    const { fetch } = await check()
+    const call = fetch.mock.calls.find(([url]) =>
+      (url as string).startsWith(CURRENCY_BASE),
+    )!
+    expect(call[0]).toBe(`${CURRENCY_BASE}/latest/USD`)
+    expect(call[0]).not.toContain(SECRETS.CURRENCY_API_KEY)
+    expect(
+      new Headers((call[1] as RequestInit).headers).get('authorization'),
+    ).toBe(`Bearer ${SECRETS.CURRENCY_API_KEY}`)
+  })
+
+  it('checks CRON_SECRET against the deployed route in check mode', async () => {
+    const { fetch } = await check()
+    const call = fetch.mock.calls.find(([url]) =>
+      (url as string).startsWith(APP_ORIGIN),
+    )!
+    expect(call[0]).toBe(`${APP_ORIGIN}/api/fx/refresh?check=1`)
+    expect(
+      new Headers((call[1] as RequestInit).headers).get('authorization'),
+    ).toBe(`Bearer ${SECRETS.CRON_SECRET}`)
+  })
+
+  it('refuses a malformed CRON_SECRET before sending it', async () => {
+    const { out, fetch } = await check({ ...baseEnv(), CRON_SECRET: 'short' })
+    expect(out).toContain(
+      'FAIL  Cron secret (CRON_SECRET): CRON_SECRET is not 64 hex characters',
+    )
+    expect(sentTo(fetch)).not.toContain(new URL(APP_ORIGIN).host)
+  })
+
+  it.each([
+    [401, null, 'rejected by the deployed app (not its value)'],
+    [
+      503,
+      { result: 'not-configured', missing: ['SUPABASE_SECRET_KEY', 'EVIL'] },
+      'the deployed app is missing SUPABASE_SECRET_KEY',
+    ],
+    [
+      503,
+      { result: 'not-configured' },
+      'the deployed app has no CRON_SECRET (HTTP 503)',
+    ],
+    [500, null, 'HTTP 500'],
+  ])('reports HTTP %s from the route', async (status, body, message) => {
+    const { out, failed } = await check(baseEnv(), (url) => {
+      if (url.startsWith(APP_ORIGIN))
+        return body ? json(body, status) : new Response(null, { status })
+      return healthyFetch(url)
+    })
+    expect(failed).toBe(1)
+    expect(out).toContain(`FAIL  Cron secret (CRON_SECRET): ${message}`)
+    expect(out).not.toContain('EVIL')
   })
 })

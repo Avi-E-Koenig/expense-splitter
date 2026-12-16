@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { DELETED_ACCOUNT_MARK, memberName } from '@/lib/dashboard/present'
 import { LIMITS, nextSwatch } from '@/lib/groups/manage'
 import {
   MEMBER_EMAIL_MAX,
@@ -94,8 +95,8 @@ export function MembersManager({
     setMoved({ id: member.id, removed: nowRemoved })
     announce(
       nowRemoved
-        ? `${member.name} removed. Their name stays on past expenses and payments.`
-        : `${member.name} restored, with their history.`,
+        ? `${memberName(member)} removed. Their name stays on past expenses and payments.`
+        : `${memberName(member)} restored, with their history.`,
     )
   }
   const row = (m: ManagedMember) => (
@@ -330,6 +331,9 @@ function MemberRow({
         <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">
           {m.name}
           {m.isYou && <span className="font-normal"> (you)</span>}
+          {m.accountDeleted && (
+            <span className="font-normal"> {DELETED_ACCOUNT_MARK}</span>
+          )}
         </span>
         {!m.removed && m.balance !== null && (
           <span className="text-sm text-text-secondary tabular-nums">
@@ -350,7 +354,7 @@ function MemberRow({
           className="flex flex-col gap-2"
         >
           <label htmlFor={`${id}-name`} className="text-sm font-semibold">
-            New name for {m.name}
+            New name for {memberName(m)}
           </label>
           <input
             id={`${id}-name`}
@@ -455,7 +459,7 @@ function MemberRow({
             ref={restoreButton}
             type="button"
             disabled={restore.pending}
-            aria-label={`Restore ${m.name}`}
+            aria-label={`Restore ${memberName(m)}`}
             onClick={async () => {
               const outcome = await restore.submit({
                 p_group_id: groupId,
@@ -478,7 +482,7 @@ function MemberRow({
               ref={renameButton}
               type="button"
               disabled={rowBusy}
-              aria-label={`Rename ${m.name}`}
+              aria-label={`Rename ${memberName(m)}`}
               onClick={() => {
                 // From the current name: a rename since may have changed it.
                 setName(m.name)
@@ -538,7 +542,7 @@ function MemberRow({
               <button
                 type="button"
                 disabled={rowBusy}
-                aria-label={`Remove ${m.name}`}
+                aria-label={`Remove ${memberName(m)}`}
                 onClick={async () => {
                   const outcome = await remove.submit({
                     p_group_id: groupId,
@@ -632,8 +636,11 @@ function AddMember({
       p_email: normalized,
     })
     if (outcome.status === 'saved') {
+      // A restore names the member it brought back, marked if their
+      // account was deleted (#28); the typed name may differ in case.
+      const back = removed.find((m) => m.id === outcome.result.member_id)
       const added = outcome.result.restored
-        ? `${name.trim()} was in the group before: restored, with their history.`
+        ? `${back ? memberName(back) : name.trim()} was in the group before: restored, with their history.`
         : `${name.trim()} added.`
       setStatus(
         normalized
@@ -708,7 +715,9 @@ function AddMember({
               })
               if (outcome.status === 'saved') {
                 add.reset()
-                setStatus(`${restorable.name} restored, with their history.`)
+                setStatus(
+                  `${memberName(restorable)} restored, with their history.`,
+                )
                 setName('')
                 // They have an account, so they take no email.
                 setEmail('')
@@ -718,7 +727,7 @@ function AddMember({
             }}
             className={`${secondary} self-start`}
           >
-            Restore {restorable.name} instead
+            Restore {memberName(restorable)} instead
           </button>
         )}
         <WriteStatus

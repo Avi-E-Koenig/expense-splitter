@@ -267,9 +267,10 @@ export default function Privacy() {
           </li>
           <li>
             <strong>Kept:</strong> your name stays in the groups you were in,
-            together with the expenses and settlements you shared. They&apos;re
-            part of the other members&apos; records, and without them their
-            balances wouldn&apos;t still add up.
+            marked &ldquo;(deleted account)&rdquo;, together with the expenses
+            and settlements you shared. They&apos;re part of the other
+            members&apos; records, and without them their balances wouldn&apos;t
+            still add up.
           </li>
           <li>
             <strong>Groups you own:</strong> ownership passes to the member who

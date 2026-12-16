@@ -78,6 +78,28 @@ The live app keeps running on whatever applied, which is safe as long as migrati
 
 **Bad deploy, app broken.** `vercel rollback` (or "Instant Rollback" in the dashboard) restores the previous build in seconds. **Rollback restores code, not the schema:** the database keeps the newer migrations, which the previous build tolerates because they are backward-compatible. Fix the code forward and release again.
 
+**FX rates not refreshing (#12).** The Vercel cron calls `GET /api/fx/refresh` daily at 01:00 UTC (any time in that hour). A manual run, by Avi, obeys the same lease, due-time, cooldown, breaker and budget rules as the cron, so it can't overspend:
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat ~/.config/expense-splitter/cron_secret)" https://split.avi-koenig.dev/api/fx/refresh
+```
+
+Add `?check=1` to verify the secret and that the other two variables are present without claiming anything (`node scripts/check-keys.mjs` runs that check too). What each answer means (the body never carries an error's text or a value):
+
+| HTTP | `result`         | meaning                                                                                                                                                                                                                                          |
+| ---- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 204  | (check mode)     | the secret matches and `CURRENCY_API_KEY` and the secret-key config are present                                                                                                                                                                  |
+| 200  | `refreshed`      | a new snapshot is stored (`quotes`: how many currencies it carried)                                                                                                                                                                              |
+| 200  | `skipped`        | nothing to do now: the newest snapshot isn't due, the last attempt was under 15 minutes ago, the breaker is open, another run holds the lease, or this month's 60 attempts are spent                                                             |
+| 401  | `unauthorized`   | wrong or missing `Authorization: Bearer`                                                                                                                                                                                                         |
+| 409  | `lease-lost`     | the run outlived its 60 s lease; the next run starts over                                                                                                                                                                                        |
+| 500  | `error`          | a DB call failed (`step` says which); nothing was stored                                                                                                                                                                                         |
+| 502  | `failed`         | the provider or the snapshot was refused; `code` says why. `breaker: true` (quota or credential: `quota-reached`, `invalid-key`, `inactive-account`, `MISSING_KEY`, `INVALID_KEY_FORMAT`) blocks runs for 24 h; otherwise retry after 15 minutes |
+| 503  | `not-configured` | `CRON_SECRET` is not set, or `missing` names the variables that aren't                                                                                                                                                                           |
+| 503  | `disabled`       | the launch switch `FX_REFRESHER_LIVE` (`lib/features.ts`) is off                                                                                                                                                                                 |
+
+The state (last attempt, failures, breaker, this month's count) is in `public.fx_refresh_state`, readable only by the owner. Rates that stay unrefreshed show as outdated after the provider's next update plus 3 h; writes keep working on the stale pair or a manual rate.
+
 **A migration itself was wrong.** Never reverse it automatically or delete it from the history. Write a new forward migration that corrects it, test it locally (`npm run db:reset`), and release it like any other change.
 
 ## Vercel setup notes

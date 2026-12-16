@@ -98,6 +98,24 @@ export function actingAs(cookies: Cookie[]) {
         p_description: 'Dinner',
       })
     },
+    /** A payment of `minor` cents, in USD. */
+    async addSettlement(
+      groupId: string,
+      from: string,
+      to: string,
+      minor: string,
+    ) {
+      await rpc('record_settlement', {
+        p_group_id: groupId,
+        p_request_id: crypto.randomUUID(),
+        p_from_member: from,
+        p_to_member: to,
+        p_amount_minor: minor,
+        p_currency: 'USD',
+        p_occurred_on: new Date().toISOString().slice(0, 10),
+        p_note: null,
+      })
+    },
   }
 }
 

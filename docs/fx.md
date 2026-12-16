@@ -1,6 +1,6 @@
 # Exchange rates (#12): plan and contract
 
-Status: **contract for review**. Nothing here is built yet beyond `lib/fx/` (#50). Three PRs, all "Part of #12":
+Status: **contract**. Built so far: `lib/fx/` (#50), the cache and `fx_pair` (#125), and the refresher (§4: `fx_refresh_state`, its three RPCs, the cron route, Bearer auth). Still to build: the write RPCs (§5–6), `lib/fx/cross.ts` with its differential test (§3), then the UI (§7). Three PRs, all "Part of #12":
 
 1. **DB** (the schema slot, after #114): tables, RPCs, tests. It rewrites `save_expense`, `record_settlement` and `update_expense`, whose earlier changes (#76, #10's split types, #11's edits) are already on main.
 2. **Refresher**: the route that fills the cache.
@@ -80,7 +80,7 @@ All three are marked **Sensitive** in Vercel, which means write-only: nobody can
 
 ExchangeRate-API v6, `GET https://v6.exchangerate-api.com/v6/latest/USD` with `Authorization: Bearer <CURRENCY_API_KEY>` ([docs](https://www.exchangerate-api.com/docs/authentication)).
 
-- The key goes in the header only, never in the path. Today `lib/fx/provider.ts` (`fetchLatestRates`) builds the URL with the key in its path (`lib/fx/server.ts` only re-exports it). The **refresher PR** moves it to the Bearer header in `provider.ts`, and `scripts/check-keys.mjs` to the header form too.
+- The key goes in the header only, never in the path. Done in the refresher PR: `lib/fx/provider.ts` (`fetchLatestRates`) and `scripts/check-keys.mjs` both send `Authorization: Bearer`, and the URL carries no credential.
 - Its test changes with it: the `provider.test.ts` assertion that the URL is `…/${KEY}/latest/USD` is replaced by two checks: the URL is exactly `…/latest/USD` and contains no credential, and the request carries exactly `Authorization: Bearer <key>`.
 - `redirect: 'error'`, `cache: 'no-store'`.
 - `lib/fx/provider.ts` keeps its strict parsing, size cap and redacted `FxError`.
@@ -153,6 +153,8 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 
 `GET /api/fx/refresh` is a Node route handler, run by the Vercel cron (approved) or by hand. `?check=1` only verifies the secret and the variables (§0).
 
+**Launch switch:** `FX_REFRESHER_LIVE` in `lib/features.ts`, false by default. While it is false an authorised real run answers 503 `disabled` without claiming or calling the provider, and `?check=1` still works, so the production variables can be checked first. The cron entry is in `vercel.json` either way. Turning it on is Avi's call. The answers and their meanings are in `docs/release.md` (Recovery).
+
 ### The endpoint
 
 - **Fails closed**: with no `CRON_SECRET` set it answers 503, without calling anything.
@@ -187,6 +189,12 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 4. **Or on failure**, `fx_record_failure(p_token, p_code)` (same token rule) records the code. Two kinds, never mixed:
    - **Quota or credential errors** (`quota-reached`, `invalid-key`, `inactive-account`, `MISSING_KEY`, `INVALID_KEY_FORMAT`) open the **breaker for 24 h**.
    - **Anything else** (timeout, outage, 5xx, a refused redirect, an invalid answer) is **transient**: no breaker, only the 15-minute retry cooldown, subject to the budget.
+
+**Clock and untrusted snapshots** (GPT review of #134):
+
+- Every refresher RPC reads `clock_timestamp()` after it holds the state row's lock, never `now()` (the transaction's start). So a call that waited past a lease's expiry sees the lease as expired.
+- A stored snapshot dated more than 5 minutes ahead of the clock (a bad row, or a clock that went back) is untrusted, as in `policy.ts`. The claim's due check, the apply's ordering check and `fx_pair` all skip it, so the next real answer is accepted and served instead of being refused on every run.
+- When a real answer is applied past it, the untrusted row is quarantined for good: listed in `fx_snapshot_quarantine` (with the snapshot that superseded it), which the same three queries skip. It stays out once the clock catches up. `fx_snapshots.quarantined` mirrors that list (kept in step by a composite FK and the post-migrate check), so the provider time is unique among live snapshots only (a partial unique index replaces #125's `UNIQUE`). A real answer dated exactly at a quarantined row's time is therefore stored and served (review round 3). History stays append-only; the table is RLS-on with no policy and no grant (the orchestrator's call, round 2 of the GPT review).
 
 Every refresher RPC is `service_role` only. That's a deliberate carve-out in the post-migrate privilege check, which today forbids `service_role` EXECUTE on every public function: these three are allow-listed by name. Authenticated tests show that users can't call them and can't write either table.
 

@@ -164,6 +164,28 @@ describe('MembersManager', () => {
     ).toBeVisible()
   })
 
+  it('names a restored deleted account with the mark (#28)', async () => {
+    action.addMemberAction.mockResolvedValue(
+      saved({ member_id: 'm3', restored: true }),
+    )
+    render(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) =>
+          m.id === 'm3' ? { ...m, accountDeleted: true } : m,
+        )}
+      />,
+    )
+    await userEvent.type(screen.getByLabelText('Name'), 'jo{Enter}')
+    expect(
+      await screen.findByText(
+        'Jo (deleted account) was in the group before: restored, with their history.',
+      ),
+    ).toBeVisible()
+  })
+
   it('names every colour, and picks one no active member uses', () => {
     renderIt()
     const colours = within(screen.getByRole('group', { name: 'Colour' }))
@@ -338,6 +360,55 @@ describe('MembersManager', () => {
     await screen.findByText('Robin added.')
     const ids = action.addMemberAction.mock.calls.map((c) => c[1].p_request_id)
     expect(new Set(ids).size).toBe(1)
+  })
+
+  it('marks a deleted account in names and labels; a rename edits the stored name (#28)', async () => {
+    action.removeMemberAction.mockResolvedValue(saved({ member_id: 'm1' }))
+    const gone = members.map((m) =>
+      m.id === 'm1' ? { ...m, accountDeleted: true } : m,
+    )
+    const { rerender } = render(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={gone}
+      />,
+    )
+    const rename = screen.getByRole('button', {
+      name: 'Rename Alex (deleted account)',
+    })
+    expect(rename.closest('li')).toHaveTextContent('Alex (deleted account)')
+    expect(
+      screen.getByRole('button', { name: 'Rename Kai' }).closest('li'),
+    ).not.toHaveTextContent('deleted account')
+    await userEvent.click(rename)
+    expect(
+      screen.getByLabelText('New name for Alex (deleted account)'),
+    ).toHaveValue('Alex')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove Alex (deleted account)' }),
+    )
+    rerender(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={gone.map((m) => (m.id === 'm1' ? { ...m, removed: true } : m))}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Restore Alex (deleted account)' }),
+      ).toHaveFocus(),
+    )
+    expect(
+      screen.getByText(
+        'Alex (deleted account) removed. Their name stays on past expenses and payments.',
+      ),
+    ).toBeInTheDocument()
   })
 })
 

@@ -3,9 +3,13 @@ import { join, relative } from 'node:path'
 
 /**
  * lib/supabase/admin.ts holds the secret key's client: pin who imports
- * it. Adding a file here is a review decision (#12's refresher is next).
+ * it. Adding a file here is a review decision. #12's refresher route is
+ * the only importer under app/api/ (docs/fx.md §0).
  */
-const ALLOWED = ['app/settings/delete-account/actions.ts']
+const ALLOWED = [
+  'app/api/fx/refresh/route.ts',
+  'app/settings/delete-account/actions.ts',
+]
 
 const ROOT = join(__dirname, '..', '..')
 const SKIP = new Set(['node_modules', '.next', '.git', 'test-results'])

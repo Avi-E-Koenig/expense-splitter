@@ -1,8 +1,8 @@
 /**
  * Why an FX operation failed. Messages are built only from the code and an
  * allowlisted detail (an HTTP status or a known provider error-type), never
- * from a response body, a URL or a caught error's text: the API key travels
- * in the request path, so any of those could echo it into a log.
+ * from a response body or a caught error's text: the API key travels in
+ * the request's Authorization header, and either could echo it into a log.
  */
 export type FxErrorCode =
   | 'NOT_ON_SERVER' // the provider client was loaded in a browser

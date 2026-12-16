@@ -45,6 +45,23 @@ const draft = (over: Partial<Draft> = {}): Draft => ({
 })
 
 describe('defaultDraft', () => {
+  it('leaves a deleted account unticked, still choosable and valid (#28)', () => {
+    const withDeleted: EntryContext = {
+      ...ctx,
+      members: ctx.members.map((m) =>
+        m.id === BEN ? { ...m, accountDeleted: true } : m,
+      ),
+    }
+    const d = defaultDraft(withDeleted, null)
+    expect(d.participantIds).toEqual([CARA, ALEX])
+    expect(
+      validateDraft(
+        { ...d, amount: '100', description: 'x', participantIds: [ALEX, BEN] },
+        withDeleted,
+      ),
+    ).toEqual({})
+  })
+
   it('you paid, every active member, today, Other', () => {
     expect(defaultDraft(ctx, null)).toEqual({
       amount: '',

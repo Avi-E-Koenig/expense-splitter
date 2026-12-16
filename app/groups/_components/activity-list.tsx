@@ -20,7 +20,7 @@ import type {
   Member,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import { formatDay } from '@/lib/dashboard/present'
+import { formatDay, memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
 import { Avatar, Money } from './money'
 
@@ -64,7 +64,7 @@ type Members = Map<string, Member>
 function name(members: Members, id: string): string {
   const m = members.get(id)
   if (!m) return 'Unknown member'
-  return m.isYou ? `${m.name} (you)` : m.name
+  return m.isYou ? `${m.name} (you)` : memberName(m)
 }
 
 function Badge({ children }: { children: React.ReactNode }) {

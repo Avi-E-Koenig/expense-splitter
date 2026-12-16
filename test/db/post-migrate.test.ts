@@ -6,6 +6,29 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { pool } from './pool'
 
+// The refresher's functions as the migration defines them (#12 step 2),
+// as CREATE OR REPLACE, for the break cases that edit their bodies.
+const refresher = readFileSync(
+  fileURLToPath(
+    new URL(
+      '../../supabase/migrations/20261216100000_fx_refresher.sql',
+      import.meta.url,
+    ),
+  ),
+  'utf8',
+)
+function definition(name: string): string {
+  const match = new RegExp(
+    `^create function public\\.${name}\\([\\s\\S]*?^\\$\\$;$`,
+    'm',
+  ).exec(refresher)
+  if (!match) throw new Error(`no ${name} in the migration`)
+  return match[0].replace(/^create function/, 'create or replace function')
+}
+const CLAIM = definition('fx_claim_refresh')
+const FAIL = definition('fx_record_failure')
+const APPLY = definition('fx_apply_snapshot')
+
 const file = readFileSync(
   fileURLToPath(
     new URL('../../supabase/checks/post-migrate.sql', import.meta.url),
@@ -829,8 +852,191 @@ describe('post-migrate checks', () => {
       'fx_pair(USD, USD) not the identity',
       `create or replace function public.fx_pair(p_from text, p_to text)
        returns jsonb language sql stable security definer
-       set search_path = '' as $$ select null::jsonb $$`,
+       set search_path = '' as $$
+         -- keeps the refresher block's pin, so the smoke is what fails:
+         -- and s.provider_updated_at <= now() + interval '5 minutes'
+         -- and not s.quarantined
+         select null::jsonb $$`,
       /fx_pair\(USD, USD\) is not the identity/,
+    ],
+    // #12 step 2: the refresher.
+    [
+      'RLS off on fx_refresh_state',
+      'alter table public.fx_refresh_state disable row level security',
+      /RLS off: fx_refresh_state/,
+    ],
+    [
+      'fx_refresh_state readable by authenticated',
+      'grant select on public.fx_refresh_state to authenticated',
+      /authenticated can read fx_refresh_state/,
+    ],
+    [
+      'a service_role write grant on fx_refresh_state',
+      'grant update on public.fx_refresh_state to service_role',
+      /service_role has UPDATE on fx_refresh_state/,
+    ],
+    [
+      'a refresher RPC for authenticated',
+      'grant execute on function public.fx_claim_refresh(integer) to authenticated',
+      /function definer\/EXECUTE wrong: public\.fx_claim_refresh/,
+    ],
+    [
+      'a refresher RPC without service_role',
+      'revoke execute on function public.fx_record_failure(uuid, text) from service_role',
+      /function definer\/EXECUTE wrong: public\.fx_record_failure/,
+    ],
+    [
+      'the lease helper for service_role',
+      'grant execute on function public.fx_hold_lease(uuid) to service_role',
+      /function definer\/EXECUTE wrong: public\.fx_hold_lease/,
+    ],
+    [
+      'another service_role function',
+      'grant execute on function public.fx_pair(text, text) to service_role',
+      /function definer\/EXECUTE wrong: public\.fx_pair/,
+    ],
+    [
+      'a refresher RPC as an invoker',
+      'alter function public.fx_apply_snapshot(uuid, timestamptz, timestamptz, jsonb) security invoker',
+      /function definer\/EXECUTE wrong: public\.fx_apply_snapshot/,
+    ],
+    [
+      'no state row',
+      'delete from public.fx_refresh_state',
+      /fx refresher: 0 state rows/,
+    ],
+    [
+      'no budget bound on the column',
+      'alter table public.fx_refresh_state drop constraint fx_refresh_state_attempts_month_check',
+      /fx refresher: constraints differ/,
+    ],
+    [
+      'a second claim overload',
+      `create function public.fx_claim_refresh() returns uuid
+       language sql volatile security invoker set search_path = ''
+       as $$ select null::uuid $$;
+       revoke all on function public.fx_claim_refresh()
+         from public, anon, authenticated, service_role`,
+      /fx refresher: 5 overloads/,
+    ],
+    [
+      'a claim without the row lock',
+      CLAIM.replace(
+        'from public.fx_refresh_state where id for update',
+        'from public.fx_refresh_state where id',
+      ),
+      /the claim lock, cooldown, budget or lease check changed/,
+    ],
+    [
+      'a failure record without the lease check',
+      FAIL.replace(
+        'v_now := public.fx_hold_lease(p_token);',
+        'v_now := now();',
+      ),
+      /the claim lock, cooldown, budget or lease check changed/,
+    ],
+    [
+      'a claim on the transaction clock',
+      CLAIM.replace('v_now := clock_timestamp();', 'v_now := now();'),
+      /lock-then-clock order or the untrusted-snapshot skip changed/,
+    ],
+    [
+      'fx_pair serving untrusted snapshots',
+      `create or replace function public.fx_pair(p_from text, p_to text)
+       returns jsonb language sql stable security definer
+       set search_path = '' as $$ select '{"rate": "1", "snapshot_id": null, "next_update_at": null, "provider_updated_at": null}'::jsonb $$`,
+      /lock-then-clock order or the untrusted-snapshot skip changed/,
+    ],
+    [
+      'RLS off on fx_snapshot_quarantine',
+      'alter table public.fx_snapshot_quarantine disable row level security',
+      /RLS off: fx_snapshot_quarantine/,
+    ],
+    [
+      'fx_snapshot_quarantine readable by authenticated',
+      'grant select on public.fx_snapshot_quarantine to authenticated',
+      /authenticated can read fx_snapshot_quarantine/,
+    ],
+    [
+      'a service_role write grant on fx_snapshot_quarantine',
+      'grant insert on public.fx_snapshot_quarantine to service_role',
+      /service_role has INSERT on fx_snapshot_quarantine/,
+    ],
+    [
+      'a policy on fx_snapshot_quarantine',
+      `create policy q_read on public.fx_snapshot_quarantine
+         for select to authenticated using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'a quarantine without its FK',
+      'alter table public.fx_snapshot_quarantine drop constraint fx_snapshot_quarantine_superseded_by_fkey',
+      /fx refresher: constraints differ/,
+    ],
+    [
+      'a claim ignoring the quarantine',
+      CLAIM.replace(
+        `
+     and not s.quarantined`,
+        '',
+      ),
+      /the snapshot quarantine changed/,
+    ],
+    // Round 3: provider times unique among live snapshots only.
+    [
+      'the old global unique restored',
+      `alter table public.fx_snapshots
+         add constraint fx_snapshots_provider_updated_at_key unique (provider_updated_at)`,
+      /fx: constraints differ/,
+    ],
+    [
+      'a global unique index on the time',
+      `create unique index fx_snapshots_time_all
+         on public.fx_snapshots (provider_updated_at)`,
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'the partial unique index dropped',
+      'drop index public.fx_snapshots_provider_updated_at_live_key',
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'the partial index over every row',
+      `drop index public.fx_snapshots_provider_updated_at_live_key;
+       create unique index fx_snapshots_provider_updated_at_live_key
+         on public.fx_snapshots (provider_updated_at)`,
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'a quarantine row without the flag FK',
+      `alter table public.fx_snapshot_quarantine
+         drop constraint fx_snapshot_quarantine_snapshot_id_quarantined_fkey`,
+      /fx refresher: constraints differ/,
+    ],
+    [
+      'a snapshot flagged without its quarantine row',
+      `insert into public.fx_snapshots
+         (provider_updated_at, next_update_at, quarantined)
+       values (now(), now() + interval '1 hour', true)`,
+      /snapshots flagged quarantined without a quarantine row/,
+    ],
+    [
+      'fx_snapshots.quarantined writable by authenticated',
+      'grant update (quarantined) on public.fx_snapshots to authenticated',
+      /authenticated has column-level UPDATE on fx_snapshots/,
+    ],
+    [
+      'an apply that quarantines nothing',
+      APPLY.replace(
+        'insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)',
+        'insert into public.fx_snapshot_quarantine (superseded_by, snapshot_id)',
+      ),
+      /the snapshot quarantine changed/,
+    ],
+    [
+      'a breaker code dropped',
+      FAIL.replace("'MISSING_KEY', ", ''),
+      /the breaker codes changed/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()

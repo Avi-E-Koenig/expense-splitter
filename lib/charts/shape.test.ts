@@ -464,3 +464,19 @@ describe('memberContributions', () => {
     )
   })
 })
+
+describe('memberContributions and deleted accounts (#28)', () => {
+  it('carries the flag, false when the member has none', () => {
+    const rows = memberContributions(
+      [],
+      [
+        { id: 'a', name: 'Alex', removed: false, accountDeleted: true },
+        { id: 'b', name: 'Blair', removed: false },
+      ],
+    )
+    expect(rows.map((r) => [r.name, r.accountDeleted])).toEqual([
+      ['Alex', true],
+      ['Blair', false],
+    ])
+  })
+})

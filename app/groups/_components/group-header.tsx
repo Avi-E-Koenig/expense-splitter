@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { memberName } from '@/lib/dashboard/present'
 import type { ActivityItem, Group, Member } from '@/lib/dashboard/rows'
 import { plural } from './activity-list'
 import { Avatar, Money } from './money'
@@ -86,7 +87,7 @@ export function GroupHeader({
             {plural(active.length, 'member')}
             {active.length > 0 && (
               <span className="sr-only">
-                : {active.map((m) => m.name).join(', ')}
+                : {active.map(memberName).join(', ')}
               </span>
             )}
           </dd>

@@ -305,6 +305,8 @@ export interface MemberContribution {
   memberId: string
   name: string
   removed: boolean
+  /** Their account was deleted (#28): named with the mark. */
+  accountDeleted: boolean
   /** What this member paid out. */
   paid: bigint
   /** What this member's shares of those expenses add up to. */
@@ -322,7 +324,14 @@ export function memberContributions(
   const rows = new Map<string, MemberContribution>(
     members.map((m) => [
       m.id,
-      { memberId: m.id, name: m.name, removed: m.removed, paid: 0n, share: 0n },
+      {
+        memberId: m.id,
+        name: m.name,
+        removed: m.removed,
+        accountDeleted: m.accountDeleted ?? false,
+        paid: 0n,
+        share: 0n,
+      },
     ]),
   )
   for (const expense of expenses) {
