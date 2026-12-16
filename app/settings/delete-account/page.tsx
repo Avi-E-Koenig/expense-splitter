@@ -112,8 +112,8 @@ async function DeleteAccount({
         <li>Your sign-in, email address and settings are deleted.</li>
         <li>You leave every group you’re a member of.</li>
         <li>
-          Your name stays in other people’s groups, marked as a deleted account,
-          so their expenses and balances still add up.
+          Your name stays in other people’s groups, so their expenses and
+          balances still add up.
         </li>
       </ul>
       {/* Keyed by plan: a changed plan starts the confirmation over. */}
@@ -139,8 +139,8 @@ function GroupOutcomes({ groups }: { groups: AffectedGroup[] }) {
             {g.outcome === 'transfer'
               ? `Ownership passes to ${g.successor}.`
               : g.unsettled
-                ? 'Deleted, with its unsettled balances: nobody else in it has an account.'
-                : 'Deleted: nobody else in it has an account.'}
+                ? 'Deleted, with its unsettled balances: nobody else still in it has their own account.'
+                : 'Deleted: nobody else still in it has their own account.'}
           </span>
         </li>
       ))}

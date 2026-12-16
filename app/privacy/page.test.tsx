@@ -74,6 +74,16 @@ it('says what deletion removes and what it keeps, and why', () => {
   expect(del).toHaveTextContent(/even if.*not settled/i)
 })
 
+// GPT #7 on #115: only what's deployed, and the SQL's successor rule.
+it('promises no deleted-account marker; the successor rule matches the SQL', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).not.toHaveTextContent(/marked as a deleted account/i)
+  expect(del).toHaveTextContent(/joined it first/i)
+  expect(del).toHaveTextContent(/still in the group/i)
+  expect(del).toHaveTextContent(/not a guest/i)
+})
+
 it('keeps guest deletion on request', () => {
   render(<Privacy />)
   const del = section(/deleting your account/i)

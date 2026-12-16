@@ -234,15 +234,16 @@ export default function Privacy() {
           </li>
           <li>
             <strong>Kept:</strong> your name stays in the groups you were in,
-            marked as a deleted account, together with the expenses and
-            settlements you shared. They&apos;re part of the other members&apos;
-            records, and without them their balances wouldn&apos;t still add up.
+            together with the expenses and settlements you shared. They&apos;re
+            part of the other members&apos; records, and without them their
+            balances wouldn&apos;t still add up.
           </li>
           <li>
             <strong>Groups you own:</strong> ownership passes to the member who
-            joined first among those who still have an account. If nobody else
-            in a group has one, the group is deleted with all its records, even
-            if it&apos;s not settled.
+            joined it first among the others who are still in the group and have
+            their own account (not a guest). If there&apos;s no such member, the
+            group is deleted with all its records, even if it&apos;s not
+            settled.
           </li>
         </ul>
         <p>
