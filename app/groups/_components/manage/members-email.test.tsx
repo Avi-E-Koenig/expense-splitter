@@ -318,6 +318,32 @@ describe('one write per row (#127 review)', () => {
   })
 })
 
+describe('one current message (#127 review)', () => {
+  it('a row change supersedes the add form’s "Invite pending"', async () => {
+    action.addMemberAction.mockResolvedValue(
+      saved({ member_id: 'm9', restored: false }),
+    )
+    action.setMemberEmailAction.mockResolvedValue(
+      saved({ member_id: 'm2', invite_pending: false }),
+    )
+    renderIt()
+    await userEvent.type(screen.getByLabelText('Name'), 'Mia')
+    await userEvent.type(
+      screen.getByLabelText('Email (optional)'),
+      'mia@example.com{Enter}',
+    )
+    const form = screen.getByRole('form', { name: 'Add a member' })
+    const formStatus = within(form).getByRole('status')
+    expect(await within(form).findByText(/Mia added/)).toBeVisible()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cancel invite for Kai' }),
+    )
+    expect(await screen.findByText('Invite for Kai cancelled.')).toBeVisible()
+    expect(formStatus).toBeEmptyDOMElement()
+    expect(screen.queryByText(/Invite pending: they join/)).toBeNull()
+  })
+})
+
 describe('adding a member with an email', () => {
   it('is optional: blank adds by name only', async () => {
     action.addMemberAction.mockResolvedValue(

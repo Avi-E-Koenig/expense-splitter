@@ -82,10 +82,17 @@ export function MembersManager({
     null,
   )
   const [announcement, setAnnouncement] = useState('')
-  const announce = (text: string) => setAnnouncement(text)
+  // The add form's own outcome. Lifted here so a later row change can
+  // supersede it: two live messages about the same member (Invite pending
+  // vs cancelled) must never stand side by side.
+  const [addStatus, setAddStatus] = useState('')
+  const announce = (text: string) => {
+    setAnnouncement(text)
+    setAddStatus('')
+  }
   const onMoved = (member: ManagedMember, nowRemoved: boolean) => {
     setMoved({ id: member.id, removed: nowRemoved })
-    setAnnouncement(
+    announce(
       nowRemoved
         ? `${member.name} removed. Their name stays on past expenses and payments.`
         : `${member.name} restored, with their history.`,
@@ -144,6 +151,8 @@ export function MembersManager({
         usedColors={active.map((m) => m.color)}
         removed={removed}
         guest={guest}
+        status={addStatus}
+        setStatus={setAddStatus}
         onChange={() => setAnnouncement('')}
       />
     </section>
@@ -556,6 +565,8 @@ function AddMember({
   usedColors,
   removed,
   guest,
+  status,
+  setStatus,
   onChange,
 }: {
   userId: string
@@ -563,6 +574,9 @@ function AddMember({
   usedColors: string[]
   removed: ManagedMember[]
   guest: boolean
+  /** This form's last outcome, kept by the list so a row change clears it. */
+  status: string
+  setStatus: (text: string) => void
   /** Something here changed: an earlier announcement is out of date. */
   onChange: () => void
 }) {
@@ -574,7 +588,6 @@ function AddMember({
   const [nameError, setNameError] = useState<string>()
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState<string>()
-  const [status, setStatus] = useState('')
   const add = useWrite(addMemberAction, userId)
   const restore = useWrite(restoreMemberAction, userId)
   const nameField = useRef<HTMLInputElement>(null)
