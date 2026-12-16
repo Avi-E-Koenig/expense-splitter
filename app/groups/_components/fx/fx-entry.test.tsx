@@ -519,6 +519,43 @@ describe('settle up in another currency', () => {
     )
   })
 
+  it('"no payment fits" clears once its rate or pair changes', async () => {
+    // A $0.01 balance: €0.01 at a manual 2 is $0.02 (none fits); at 1 it fits.
+    const user = userEvent.setup()
+    render(
+      <SettlePage
+        ctx={{
+          ...settleCtx,
+          members: [
+            { ...settleCtx.members[0]!, net: 1n },
+            { ...settleCtx.members[1]!, net: -1n },
+            { id: id(3), name: 'Cara', order: 2, removed: false, net: 0n },
+          ],
+        }}
+      />,
+    )
+    await user.selectOptions(currency(), 'EUR')
+    await user.type(screen.getByLabelText('Amount'), '0.01')
+    await user.click(await screen.findByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '2')
+    const record = () =>
+      user.click(screen.getByRole('button', { name: 'Record payment' }))
+    await record()
+    expect(currency()).toHaveAccessibleDescription(/No payment in EUR fits/)
+    await user.clear(rateInput())
+    await user.type(rateInput(), '1')
+    expect(screen.queryByText(/No payment in EUR fits/)).toBeNull()
+    expect(currency()).not.toHaveAttribute('aria-invalid', 'true')
+
+    // Back to 2, refused again; then another payer clears it too.
+    await user.clear(rateInput())
+    await user.type(rateInput(), '2')
+    await record()
+    expect(screen.getByText(/No payment in EUR fits/)).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText(/^From/), id(3))
+    expect(screen.queryByText(/No payment in EUR fits/)).toBeNull()
+  })
+
   it('back to the group currency prefills the cap again', async () => {
     const user = userEvent.setup()
     render(<SettlePage />)

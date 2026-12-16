@@ -400,14 +400,18 @@ function SettleState({
         return next
       })
       setConfirmingNew(false)
-      // The amount, the currency and the rate are checked together.
+      // The amount, the currency and the rate are checked together, and
+      // against the pair's balance: "no payment fits" (on the currency)
+      // depends on the rate and the pair, so either clears it.
       const key: SettleField = field === 'manualRate' ? 'rate' : field
       const stale: SettleField[] =
-        key === 'currency'
+        key === 'currency' || key === 'rate'
           ? ['currency', 'amount', 'rate']
-          : key === 'amount' || key === 'rate'
+          : key === 'amount'
             ? ['amount', 'rate']
-            : [key]
+            : key === 'fromId' || key === 'toId'
+              ? [key, 'amount', 'currency']
+              : [key]
       setErrors((e) =>
         stale.some((k) => e[k])
           ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
