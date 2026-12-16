@@ -134,6 +134,39 @@ describe('confirmEmailLink', () => {
     },
   )
 
+  it.each([
+    ['a network failure', { name: 'AuthRetryableFetchError', status: 0 }],
+    ['an Auth server fault', { name: 'AuthApiError', status: 503 }],
+  ])(
+    '%s reading the session: back to the page to try again; nothing is verified',
+    async (_, error) => {
+      // A guest's cookies are there, but Auth can't say whose: "seen" was
+      // "none" because the page couldn't tell either.
+      getClaims.mockResolvedValue({ data: null, error })
+      for (const type of ['signup', 'email_change']) {
+        const fields = valid().map(([k, v]): [string, string] =>
+          k === 'type' ? [k, type] : [k, v],
+        )
+        const to = await redirectOf(form(fields))
+        expect(to).toMatch(/^REDIRECT \/auth\/confirm\?/)
+        expect(
+          new URL(to.slice(9), 'https://x').searchParams.get('unchecked'),
+        ).toBe('1')
+      }
+      expect(verifyOtp).not.toHaveBeenCalled()
+      expect(detachedVerify).not.toHaveBeenCalled()
+      expect(setSession).not.toHaveBeenCalled()
+    },
+  )
+
+  it('an invalid session (not an outage) reads as nobody, as before', async () => {
+    getClaims.mockResolvedValue({
+      data: null,
+      error: { name: 'AuthInvalidJwtError', status: 400 },
+    })
+    expect(await redirectOf(form(valid()))).toBe('REDIRECT /groups/x')
+  })
+
   describe('a guest saving their demo (#18): an email_change link', () => {
     const change = (): [string, string][] =>
       valid('guest-a').map(([k, v]): [string, string] =>
@@ -169,6 +202,7 @@ describe('confirmEmailLink', () => {
     it.each([
       ['another user', { id: 'user-b', is_anonymous: false }],
       ['the same user, still anonymous', { id: 'guest-a', is_anonymous: true }],
+      ['the same user, with no anonymous flag', { id: 'guest-a' }],
     ])(
       '%s: that session is revoked and never written; the guest keeps theirs',
       async (_, user) => {

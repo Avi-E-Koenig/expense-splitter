@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation'
 import { NOBODY, landingAfter, parseLinkQuery } from '@/lib/auth/email-link'
+import { isRetryable } from '@/lib/auth/forms'
 import { PASSWORD_PENDING_URL } from '@/lib/auth/password-pending'
 import { createActionClient, createDetachedClient } from '@/lib/supabase/server'
 
@@ -30,12 +31,19 @@ export async function confirmEmailLink(formData: FormData) {
   if (link.kind !== 'token' || typeof seen !== 'string' || !seen)
     redirect('/sign-in?error=link')
 
-  let outcome: 'ok' | 'saved' | 'unfinished' | 'changed' | 'failed' = 'failed'
+  let outcome:
+    'ok' | 'saved' | 'unfinished' | 'changed' | 'unchecked' | 'failed' =
+    'failed'
   try {
     const supabase = await createActionClient()
-    const { data } = await supabase.auth.getClaims()
+    const { data, error: claimsError } = await supabase.auth.getClaims()
     const claims = data?.claims
-    if ((claims?.sub ?? NOBODY) !== seen) {
+    if (claimsError && isRetryable(claimsError)) {
+      // Auth can't say who's signed in: a guest's session may be there.
+      // Verifying now could replace it, so nothing is, and the cookies
+      // stay as they are. (A session Auth rejects is no one, as before.)
+      outcome = 'unchecked'
+    } else if ((claims?.sub ?? NOBODY) !== seen) {
       outcome = 'changed'
     } else if (link.type === 'email_change' && claims?.is_anonymous) {
       outcome = await saveGuest(supabase, link.tokenHash, seen)
@@ -50,12 +58,12 @@ export async function confirmEmailLink(formData: FormData) {
     outcome = 'failed'
   }
   // redirect() throws, so it stays outside the try.
-  if (outcome === 'changed') {
+  if (outcome === 'changed' || outcome === 'unchecked') {
     const query = new URLSearchParams({
       token_hash: link.tokenHash,
       type: link.type,
       next: link.next,
-      changed: '1',
+      [outcome]: '1',
     })
     redirect(`/auth/confirm?${query}`)
   }
@@ -85,7 +93,8 @@ async function saveGuest(
   })
   const session = data?.session
   if (error || !session || !data.user) return 'failed'
-  if (data.user.id !== guest || data.user.is_anonymous) {
+  // is_anonymous must be present and false: a missing flag isn't proof.
+  if (data.user.id !== guest || data.user.is_anonymous !== false) {
     await detached.auth.admin.signOut(session.access_token, 'local')
     return 'failed'
   }
