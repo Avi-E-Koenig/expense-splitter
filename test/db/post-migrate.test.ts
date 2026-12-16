@@ -291,7 +291,10 @@ describe('post-migrate checks', () => {
       "a snapshot of a stranger's group",
       `create or replace function public.get_group_snapshot(p_group_id uuid)
        returns jsonb language sql stable security invoker
-       set search_path = '' as $$ select '{}'::jsonb $$`,
+       set search_path = '' as $$
+         -- 'capabilities', jsonb_build_object('ledger_edit', true)
+         -- 'version', e.version
+         select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
     [
@@ -414,6 +417,46 @@ describe('post-migrate checks', () => {
        returns text language plpgsql immutable security invoker
        set search_path = '' as $$ begin return btrim(name); end $$`,
       /btrim is back in public.clean_name/,
+    ],
+    // #11: edits and deletes.
+    [
+      'delete_expense for anon',
+      'grant execute on function public.delete_expense(uuid, uuid, integer, uuid) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'delete_settlement accepting a stranger',
+      `create or replace function public.delete_settlement(
+         p_group_id uuid, p_settlement_id uuid, p_request_id uuid)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         -- keeps errcode = 'PT404' in the text; answers anyone
+         return '{}'::jsonb;
+       end $$`,
+      /a group write accepted a stranger/,
+    ],
+    [
+      'the snapshot without capabilities',
+      `create or replace function public.get_group_snapshot(p_group_id uuid)
+       returns jsonb language sql stable set search_path = ''
+       as $$ select null::jsonb $$`,
+      /lost capabilities.ledger_edit or expenses\[\].version/,
+    ],
+    [
+      'update_expense back on btrim',
+      `create or replace function public.update_expense(
+         p_group_id uuid, p_expense_id uuid, p_expected_version integer,
+         p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[],
+         p_occurred_on date, p_category_id uuid, p_description text,
+         p_notes text default null)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         if btrim(p_description) = '' then return null; end if;
+         raise exception 'NOT_A_MEMBER' using errcode = '42501';
+         raise exception 'X' using errcode = 'PT404';
+       end $$`,
+      /btrim is back in public.update_expense/,
     ],
     // #72: category writes.
     [
