@@ -5,15 +5,17 @@
  * The page's <main> also keeps a viewport's min height, so nothing below
  * it moves when the content arrives.
  *
- * Busy, not a live region: screen readers hear "Loading the group…" once,
- * and the content that replaces it is announced as the page. The pulse
- * only plays without reduced motion.
+ * No announcement is promised: it's there for a moment and then replaced,
+ * so it isn't a live region and isn't marked busy. The words "Loading the
+ * group…" are in the text for anyone reading the page while it's up; the
+ * shapes are hidden from screen readers. The pulse only plays without
+ * reduced motion.
  */
 const BLOCK = 'rounded-lg bg-bg-tertiary motion-safe:animate-pulse'
 
 export function DashboardSkeleton() {
   return (
-    <div aria-busy="true">
+    <div>
       <p className="sr-only">Loading the group…</p>
       <div aria-hidden="true">
         <div className="border-b border-border-subtle pb-6">

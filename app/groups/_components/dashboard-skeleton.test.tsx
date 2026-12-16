@@ -2,11 +2,12 @@ import { render, screen } from '@testing-library/react'
 import { DashboardSkeleton } from './dashboard-skeleton'
 
 describe('DashboardSkeleton (#95)', () => {
-  it('is busy, says it is loading once, and hides its shapes', () => {
+  it('says it is loading in text, promises no announcement, hides its shapes', () => {
     const { container } = render(<DashboardSkeleton />)
     const root = container.firstElementChild!
-    expect(root).toHaveAttribute('aria-busy', 'true')
+    expect(root).not.toHaveAttribute('aria-busy')
     expect(root).not.toHaveAttribute('aria-live')
+    expect(root).not.toHaveAttribute('role')
     expect(screen.getByText('Loading the group…')).toHaveClass('sr-only')
     expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull()
   })
