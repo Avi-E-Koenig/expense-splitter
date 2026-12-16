@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { parseLinkQuery } from '@/lib/auth/email-link'
 import {
+  FIXED_VERIFIER,
+  flowIndexWithout,
   GOOGLE_FLOW_COOKIE,
   GOOGLE_FLOW_PATH,
   type GoogleFlow,
@@ -14,6 +16,7 @@ import {
 import { type AuthErrorLike, isRetryable } from '@/lib/auth/forms'
 import { siteOrigin } from '@/lib/auth/redirect'
 import { authFlowSecretOf } from '@/lib/deploy-env'
+import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { createRouteClient } from '@/lib/supabase/server'
 
 /**
@@ -118,8 +121,7 @@ function spent(response: NextResponse) {
 /**
  * Expires the named verifier cookies explicitly. @supabase/ssr buffers
  * supabase-js's removal of a spent verifier until an auth event, and a
- * failed exchange emits none. Only the affected flow's: another tab's
- * pending flow, the flow index and an unrelated reset stay.
+ * failed exchange emits none.
  */
 function expire(response: NextResponse, names: string[]) {
   for (const name of names)
@@ -132,19 +134,40 @@ const fixedVerifiers = (request: NextRequest) =>
   request.cookies
     .getAll()
     .map((c) => c.name)
-    .filter((name) => /^sb-.+-auth-token-code-verifier(\.\d+)?$/.test(name))
+    .filter((name) => FIXED_VERIFIER.test(name))
+
+/** @supabase/ssr's cookie lifetime (400 days), for a rewritten index. */
+const VERIFIER_MAX_AGE = 400 * 24 * 60 * 60
 
 /**
- * A Google flow's own verifier: its slot, plus the fixed key only while
- * it still mirrors that same verifier.
+ * What a refused Google flow spends, as supabase-js's removePKCEVerifier
+ * would: its slot, the fixed key only while it mirrors that slot, and its
+ * id in the pending-flow index (the other ids kept; the index removed
+ * once empty). Another tab's flow and an unrelated reset stay.
  */
-function flowVerifiers(request: NextRequest, flowId: string) {
-  const slot = verifierCookieOf(request.cookies.getAll(), flowId)
-  if (!slot) return []
+function spendFlow(request: NextRequest, flowId: string) {
+  const cookies = request.cookies.getAll()
+  const slot = verifierCookieOf(cookies, flowId)
+  if (!slot) return (response: NextResponse) => response
   const legacy = legacyVerifierName(slot.name, flowId)
-  return request.cookies.get(legacy)?.value === slot.value
-    ? [slot.name, legacy]
-    : [slot.name]
+  const names =
+    request.cookies.get(legacy)?.value === slot.value
+      ? [slot.name, legacy]
+      : [slot.name]
+  const index = flowIndexWithout(cookies, slot.name, flowId)
+  return (response: NextResponse) => {
+    if (index?.value === null) names.push(index.name)
+    else if (index) {
+      const base = serverCookieOptions(process.env)
+      response.cookies.set(index.name, index.value, {
+        path: base.path,
+        sameSite: base.sameSite,
+        secure: base.secure,
+        maxAge: VERIFIER_MAX_AGE,
+      })
+    }
+    return expire(response, names)
+  }
 }
 
 /**
@@ -160,7 +183,7 @@ function flowVerifiers(request: NextRequest, flowId: string) {
  *   its cookies never written, and the guest's own session stays. If the
  *   exchange passed but the refresh didn't, Auth has already converted
  *   the account: that says so (unfinished), not "nothing changed".
- * Every refusal expires only this flow's verifier.
+ * Every refusal spends only this flow (spendFlow).
  */
 async function google(
   request: NextRequest,
@@ -168,15 +191,14 @@ async function google(
   redirect: Redirect,
 ): Promise<NextResponse> {
   const params = request.nextUrl.searchParams
-  // Named before the exchange: the route client writes supabase-js's
+  // Read before the exchange: the route client writes supabase-js's
   // cookie changes back onto the request.
-  const ownVerifiers = flowVerifiers(request, flow.flow)
+  const spend = spendFlow(request, flow.flow)
   const refuse = (outcome: GoogleOutcome) =>
-    expire(
+    spend(
       redirect(
         `${outcome === 'unfinished' ? '/sign-in' : googleReturnPath(flow.mode)}?google=${outcome}`,
       ),
-      ownVerifiers,
     )
   const codes = params.getAll('code')
   if (params.has('error') || codes.length !== 1 || !codes[0])

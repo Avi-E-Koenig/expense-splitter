@@ -53,9 +53,54 @@ export function verifierCookieOf(
     : null
 }
 
+/**
+ * The fixed verifier cookie (and its chunks): the key supabase-js mirrors
+ * the latest flow into, and the one an exchange without a flow id reads.
+ */
+export const FIXED_VERIFIER = /^sb-.+-auth-token-code-verifier(\.\d+)?$/
+
+const storageKeyOf = (slotName: string, flowId: string) =>
+  slotName.slice(0, -`-flow-${flowId}-code-verifier`.length)
+
 /** The fixed verifier key supabase-js mirrors the latest flow into. */
 export const legacyVerifierName = (slotName: string, flowId: string) =>
-  `${slotName.slice(0, -`-flow-${flowId}-code-verifier`.length)}-code-verifier`
+  `${storageKeyOf(slotName, flowId)}-code-verifier`
+
+/** @supabase/ssr's cookie value: `base64-` + base64url(JSON), or JSON. */
+const decodeStored = (raw: string): unknown => {
+  try {
+    return JSON.parse(
+      raw.startsWith('base64-')
+        ? Buffer.from(raw.slice('base64-'.length), 'base64url').toString('utf8')
+        : raw,
+    )
+  } catch {
+    return null
+  }
+}
+const encodeStored = (value: unknown) =>
+  `base64-${Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')}`
+
+/**
+ * The pending-flow index (`<key>-flows-code-verifier`) once `flowId` is
+ * spent, as supabase-js's removePKCEVerifier writes it: the other ids kept
+ * in order, the cookie removed (value null) when none remain, and null
+ * when the index didn't list the flow (nothing to write).
+ */
+export function flowIndexWithout(
+  cookies: { name: string; value: string }[],
+  slotName: string,
+  flowId: string,
+): { name: string; value: string | null } | null {
+  const name = `${storageKeyOf(slotName, flowId)}-flows-code-verifier`
+  const raw = cookies.find((c) => c.name === name)?.value
+  if (raw === undefined) return null
+  const stored = decodeStored(raw)
+  const index = Array.isArray(stored) ? stored.filter(isFlowId) : []
+  const remaining = index.filter((id) => id !== flowId)
+  if (remaining.length === index.length) return null
+  return { name, value: remaining.length ? encodeStored(remaining) : null }
+}
 
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
 

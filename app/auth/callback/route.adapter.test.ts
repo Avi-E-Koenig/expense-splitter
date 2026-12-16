@@ -57,6 +57,17 @@ const call = (query: string, cookies: Record<string, string>) =>
       },
     }),
   )
+/** A cookie the response sets to a value, decoded as @supabase/ssr would. */
+const written = (res: Response, name: string) => {
+  const header = res.headers
+    .getSetCookie()
+    .find((h) => h.startsWith(`${name}=`) && !/Max-Age=0/.test(h))
+  if (!header) return undefined
+  const raw = decodeURIComponent(header.slice(name.length + 1).split(';')[0])
+  return JSON.parse(
+    Buffer.from(raw.slice('base64-'.length), 'base64url').toString(),
+  )
+}
 const expired = (res: Response) =>
   res.headers
     .getSetCookie()
@@ -82,9 +93,11 @@ it('Google: a failed exchange used this flow’s verifier, and expires it', asyn
     code_verifier: 'the-flow-verifier',
   })
   expect(new URL(res.headers.get('location')!).search).toBe('?google=failed')
-  // This flow's slot, and the fixed key while it mirrors it; the index
-  // stays (supabase-js tolerates a stale entry).
-  expect(expired(res)).toEqual([SLOT, `${KEY}-code-verifier`].sort())
+  // This flow's slot, the fixed key while it mirrors it, and the index,
+  // which listed only this flow.
+  expect(expired(res)).toEqual(
+    [SLOT, `${KEY}-code-verifier`, `${KEY}-flows-code-verifier`].sort(),
+  )
   expect(res.headers.getSetCookie().some((h) => h.startsWith(`${KEY}=`))).toBe(
     false,
   )
@@ -107,6 +120,24 @@ it('Google: a refusal keeps an unrelated newer flow (another tab, a reset)', asy
   })
   expect(tokenCalls).toHaveLength(0)
   expect(expired(res)).toEqual([SLOT])
+  // The index loses only the spent id; the newer flow stays listed.
+  expect(written(res, `${KEY}-flows-code-verifier`)).toEqual([OTHER])
+  expect(written(res, otherSlot)).toBeUndefined()
+})
+
+it('Google: a refusal leaves an index that doesn’t list the flow alone', async () => {
+  const OTHER = 'ffffffffffffffffffffffffffffffff'
+  const res = await call('?error=access_denied', {
+    'es-google-flow': sealGoogleFlow(
+      { mode: 'sign-in', next: '/', flow: FLOW },
+      SLOT_VALUE,
+      SECRET,
+    ),
+    [SLOT]: SLOT_VALUE,
+    [`${KEY}-flows-code-verifier`]: stored([OTHER]),
+  })
+  expect(expired(res)).toEqual([SLOT])
+  expect(written(res, `${KEY}-flows-code-verifier`)).toBeUndefined()
 })
 
 // Round 2, item 2: the Google actions keep their verifier out of the fixed
