@@ -153,6 +153,30 @@ describe('deleteAccount', () => {
     expect(deleteUser).not.toHaveBeenCalled()
   })
 
+  it('after an unknown outcome, a refusal speaks for this attempt only (GPT round 2, #3)', async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: '57014', message: '' } })
+    const state = await deleteAccount({ unknown: true }, form())
+    expect(state.unknown).toBe(true)
+    expect(state.message).toMatch(/This attempt didn’t delete anything/)
+    expect(state.message).toMatch(/earlier attempt/)
+    expect(state.message).not.toMatch(/Nothing was deleted/)
+  })
+
+  it('the unresolved state survives a field refusal and a missing admin client', async () => {
+    expect(
+      await deleteAccount({ unknown: true }, form({ confirm: 'x' })),
+    ).toMatchObject({ unknown: true, field: expect.any(String) })
+    expect(
+      await deleteAccount({ partial: true }, form({ confirm: 'x' })),
+    ).toMatchObject({ partial: true })
+    createAdminClient.mockImplementationOnce(() => {
+      throw new Error('no key')
+    })
+    const state = await deleteAccount({ unknown: true }, form())
+    expect(state.unknown).toBe(true)
+    expect(state.message).toMatch(/This attempt didn’t delete anything/)
+  })
+
   it('a refusal on a retry after a partial deletion stays partial', async () => {
     rpc.mockResolvedValue({ data: null, error: { code: '57014', message: '' } })
     const state = await deleteAccount({ partial: true }, form())

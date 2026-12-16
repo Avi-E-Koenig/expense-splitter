@@ -48,6 +48,38 @@ export async function deleteAccount(
   previous: DeleteState,
   data: FormData,
 ): Promise<DeleteState> {
+  return carry(previous, await attempt(data))
+}
+
+/**
+ * An earlier attempt's outcome outlives this one (GPT round 2, #3): after
+ * a partial deletion the data is gone, and after an unknown outcome it
+ * may be. A refusal of this attempt then keeps that state and speaks
+ * only for itself; a field error keeps it silently. A stale sign-in, a
+ * changed account, a new partial or unknown result replace it.
+ */
+function carry(previous: DeleteState, result: DeleteState): DeleteState {
+  if (result.stale || result.ended || result.partial || result.unknown) {
+    return result
+  }
+  if (previous.partial) {
+    return {
+      ...result,
+      partial: true,
+      ...(result.field ? {} : { message: PARTIAL }),
+    }
+  }
+  if (previous.unknown) {
+    return {
+      ...result,
+      unknown: true,
+      ...(result.field ? {} : { message: ATTEMPT_REFUSED }),
+    }
+  }
+  return result
+}
+
+async function attempt(data: FormData): Promise<DeleteState> {
   if (!isConfirmed(text(data, 'confirm'))) {
     return { field: 'Type DELETE in capitals to confirm.' }
   }
@@ -84,11 +116,9 @@ export async function deleteAccount(
     if (rpcFailure(error) === 'unknown') {
       return { unknown: true, message: UNCERTAIN }
     }
-    // Rolled back. After a partial deletion the data is already gone, so
-    // "nothing was deleted" would be false: stay on the partial path.
-    return previous.partial
-      ? { partial: true, message: PARTIAL }
-      : { message: NOTHING_DELETED }
+    // Rolled back: this attempt changed nothing (carry() words it when an
+    // earlier attempt may have).
+    return { message: NOTHING_DELETED }
   }
 
   if (!(await deleteAuthUser(admin, user.id))) {
@@ -146,6 +176,8 @@ const UNAVAILABLE =
   'Deleting an account isn’t available here. Nothing was deleted.'
 const UNCERTAIN =
   'We couldn’t confirm whether your account was deleted. Reload the page to see where things stand.'
+const ATTEMPT_REFUSED =
+  'This attempt didn’t delete anything, but an earlier attempt may have. Reload the page to see where things stand.'
 const NOTHING_DELETED =
   'We couldn’t delete your account. Nothing was deleted. Try again in a moment.'
 const PARTIAL =

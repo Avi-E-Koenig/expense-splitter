@@ -93,8 +93,9 @@ async function submit(previous: DeleteState, data: FormData) {
   } catch (e) {
     // redirect() throws on success: let Next handle it.
     if (isRedirect(e)) throw e
+    // The outcome is now unknown (unless already partial: data gone).
     return {
-      ...(previous.partial ? { partial: true } : {}),
+      ...(previous.partial ? { partial: true } : { unknown: true }),
       message: UNREACHABLE,
     }
   }

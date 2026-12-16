@@ -82,6 +82,16 @@ describe('DeleteAccountForm', () => {
     expect(screen.getByText(/couldn’t confirm whether/)).toBeVisible()
   })
 
+  it('a lost response marks the outcome unknown and keeps it (GPT round 2, #3)', async () => {
+    replies.push(new Error('offline'), { field: 'x' })
+    render(<DeleteAccountForm user="u" plan="p1" />)
+    await submit()
+    expect(screen.getByText(/couldn’t confirm whether/)).toBeVisible()
+    await submit()
+    const second = deleteAccount.mock.calls[1][0]
+    expect(second.unknown).toBe(true)
+  })
+
   it('disables the button once the shown account is gone', async () => {
     replies.push({ ended: true, message: 'Reload the page.' })
     render(<DeleteAccountForm user="u" plan="p1" />)
