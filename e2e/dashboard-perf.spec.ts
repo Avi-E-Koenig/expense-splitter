@@ -5,8 +5,9 @@ import { dashboardGuests, signInAs } from './support/guest'
 // #22 (docs/perf.md, "Group page"): the signed-in group page on CI's
 // production build, as the shared owner on Trip to Japan. Read-only.
 // Layout shift is measured over the whole page: the load, the streamed
-// sections arriving, and a row expanded. LCP here is unthrottled, so it
-// is a loose guard, not a field measure. Chromium only (the APIs are).
+// sections arriving, and a row expanded; the first test's LCP is
+// unthrottled, a loose guard. The second test throttles to Lighthouse's
+// mobile profile for spec 130's "< 3 s". Chromium only (the APIs are).
 
 test.beforeEach(needsStack)
 // No retries: a retry measures a warmer page and can hide a regression
@@ -17,6 +18,75 @@ test.describe.configure({ retries: 0 })
 const LCP_BUDGET_MS = 3_000
 const CLS_BUDGET = 0.1
 
+/**
+ * Runs in the page before its scripts: records CLS (largest session
+ * window), the total shift, LCP and each shift's elements on window.
+ */
+function observeVitals() {
+  const w = window as unknown as {
+    __cls: number
+    __total: number
+    __lcp: number
+    __lcpElement: string
+    __lcpNode: Element | null
+    __shifts: string[]
+  }
+  // CLS as Chrome defines it: the largest session window. A window
+  // takes shifts less than 1 s apart, for at most 5 s; the total of
+  // every shift is reported apart.
+  w.__cls = 0
+  w.__total = 0
+  w.__lcp = 0
+  w.__lcpElement = 'none'
+  w.__lcpNode = null
+  w.__shifts = []
+  let windowValue = 0
+  let windowStart = -Infinity
+  let windowLast = -Infinity
+  const describe = (n: Node | null) => {
+    if (!(n instanceof Element)) return String(n?.nodeName)
+    const label =
+      n.getAttribute('aria-labelledby') ??
+      n.id ??
+      n.getAttribute('aria-label') ??
+      ''
+    return `${n.tagName}${label ? '#' + label : ''}.${(n.getAttribute('class') ?? '').slice(0, 50)} "${(n.textContent ?? '').slice(0, 30)}"`
+  }
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as (PerformanceEntry & {
+      value: number
+      hadRecentInput: boolean
+      sources: { node: Node | null }[]
+    })[]) {
+      if (e.hadRecentInput) continue
+      w.__total += e.value
+      if (e.startTime - windowLast < 1000 && e.startTime - windowStart < 5000) {
+        windowValue += e.value
+      } else {
+        windowValue = e.value
+        windowStart = e.startTime
+      }
+      windowLast = e.startTime
+      w.__cls = Math.max(w.__cls, windowValue)
+      // Which elements moved: for docs/perf.md and diagnosis.
+      w.__shifts.push(
+        `${e.value.toFixed(4)} at ${Math.round(e.startTime)} ms: ${e.sources.map((s) => describe(s.node)).join(' | ')}`,
+      )
+    }
+  }).observe({ type: 'layout-shift', buffered: true })
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as (PerformanceEntry & {
+      element: Element | null
+    })[]) {
+      w.__lcp = e.startTime
+      // The entry's element as it was when it painted, and the node, to
+      // tell later whether it is still in the page.
+      w.__lcpElement = describe(e.element)
+      w.__lcpNode = e.element
+    }
+  }).observe({ type: 'largest-contentful-paint', buffered: true })
+}
+
 test('the group page: no layout shift over load, streaming and a row opened; LCP under 3 s', async ({
   page,
   baseURL,
@@ -26,61 +96,7 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
     browserName !== 'chromium',
     'layout-shift and LCP entries are Chromium only',
   )
-  await page.addInitScript(() => {
-    const w = window as unknown as {
-      __cls: number
-      __total: number
-      __lcp: number
-      __shifts: string[]
-    }
-    // CLS as Chrome defines it: the largest session window. A window
-    // takes shifts less than 1 s apart, for at most 5 s; the total of
-    // every shift is reported apart.
-    w.__cls = 0
-    w.__total = 0
-    w.__lcp = 0
-    w.__shifts = []
-    let windowValue = 0
-    let windowStart = -Infinity
-    let windowLast = -Infinity
-    const describe = (n: Node | null) => {
-      if (!(n instanceof Element)) return String(n?.nodeName)
-      const label =
-        n.getAttribute('aria-labelledby') ??
-        n.id ??
-        n.getAttribute('aria-label') ??
-        ''
-      return `${n.tagName}${label ? '#' + label : ''}.${(n.getAttribute('class') ?? '').slice(0, 50)} "${(n.textContent ?? '').slice(0, 30)}"`
-    }
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries() as (PerformanceEntry & {
-        value: number
-        hadRecentInput: boolean
-        sources: { node: Node | null }[]
-      })[]) {
-        if (e.hadRecentInput) continue
-        w.__total += e.value
-        if (
-          e.startTime - windowLast < 1000 &&
-          e.startTime - windowStart < 5000
-        ) {
-          windowValue += e.value
-        } else {
-          windowValue = e.value
-          windowStart = e.startTime
-        }
-        windowLast = e.startTime
-        w.__cls = Math.max(w.__cls, windowValue)
-        // Which elements moved: for docs/perf.md and diagnosis.
-        w.__shifts.push(
-          `${e.value.toFixed(4)} at ${Math.round(e.startTime)} ms: ${e.sources.map((s) => describe(s.node)).join(' | ')}`,
-        )
-      }
-    }).observe({ type: 'layout-shift', buffered: true })
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) w.__lcp = e.startTime
-    }).observe({ type: 'largest-contentful-paint', buffered: true })
-  })
+  await page.addInitScript(observeVitals)
   const { owner } = dashboardGuests()
   await signInAs(page.context(), baseURL, owner)
   await page.setViewportSize({ width: 375, height: 800 })
@@ -134,4 +150,106 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
   expect(cls, 'cumulative layout shift').toBeLessThanOrEqual(CLS_BUDGET)
   expect(lcp, 'largest contentful paint (ms)').toBeGreaterThan(0)
   expect(lcp, 'largest contentful paint (ms)').toBeLessThan(LCP_BUDGET_MS)
+})
+
+// Lighthouse's mobile profile as DevTools (request-level) throttling
+// applies it: Slow 4G's 150 ms RTT and 1.6 Mbps become 562.5 ms latency,
+// 1474.56 kbps down and 675 kbps up, with the CPU slowed 4x. A CI runner,
+// not a phone: indicative, but no longer unthrottled. Spec 130: < 3 s.
+const MOBILE = {
+  latency: 562.5,
+  downloadThroughput: (1474.56 * 1024) / 8,
+  uploadThroughput: (675 * 1024) / 8,
+  cpuSlowdown: 4,
+}
+
+test('the group page on a throttled mobile profile: LCP and the dashboard under 3 s', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP throttling is Chromium only')
+  // A throttled load is slow by design.
+  test.setTimeout(120_000)
+  await page.addInitScript(observeVitals)
+  // LCP is whichever element paints largest, so also time the dashboard
+  // itself: the Member balances heading rendered
+  // and visible (not just inserted, which streaming does inside a hidden
+  // Suspense boundary). Checked every frame; recorded after that frame's
+  // paint (a task queued from rAF runs once the frame is presented).
+  await page.addInitScript(() => {
+    const w = window as unknown as { __content: number }
+    w.__content = 0
+    const check = () => {
+      const h = document.getElementById('member-balances')
+      const box = h?.getBoundingClientRect()
+      if (h && box && box.width > 0 && box.height > 0 && h.checkVisibility()) {
+        setTimeout(() => (w.__content = performance.now()), 0)
+        return
+      }
+      requestAnimationFrame(check)
+    }
+    requestAnimationFrame(check)
+  })
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  await page.setViewportSize({ width: 375, height: 800 })
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Network.enable')
+  await cdp.send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: MOBILE.latency,
+    downloadThroughput: MOBILE.downloadThroughput,
+    uploadThroughput: MOBILE.uploadThroughput,
+  })
+  await cdp.send('Emulation.setCPUThrottlingRate', {
+    rate: MOBILE.cpuSlowdown,
+  })
+
+  await page.goto(`/groups/${owner.groups.grp_japan_2024}`, {
+    timeout: 60_000,
+  })
+  for (const name of [
+    'Your balance',
+    'Member balances',
+    'Suggested settlements',
+  ]) {
+    await expect(page.getByRole('region', { name })).toBeVisible({
+      timeout: 30_000,
+    })
+  }
+  await page.waitForLoadState('networkidle', { timeout: 60_000 })
+  const { lcp, fcp, ttfb, cls, lcpElement, content } = await page.evaluate(
+    () => {
+      const w = window as unknown as {
+        __cls: number
+        __lcp: number
+        __lcpElement: string
+        __lcpNode: Element | null
+        __content: number
+      }
+      const nav = performance.getEntriesByType(
+        'navigation',
+      )[0] as PerformanceNavigationTiming
+      const paint = performance.getEntriesByName('first-contentful-paint')[0]
+      return {
+        lcp: w.__lcp,
+        fcp: paint?.startTime ?? 0,
+        ttfb: nav.responseStart,
+        cls: w.__cls,
+        content: w.__content,
+        lcpElement: `${w.__lcpElement}${w.__lcpNode && !w.__lcpNode.isConnected ? ' (since removed)' : ''}`,
+      }
+    },
+  )
+  await cdp.detach()
+  // Printed for docs/perf.md.
+  console.log(
+    `group page throttled: LCP ${Math.round(lcp)} ms (${lcpElement}), dashboard ${Math.round(content)} ms, FCP ${Math.round(fcp)} ms, TTFB ${Math.round(ttfb)} ms, CLS ${cls.toFixed(4)}`,
+  )
+  expect(lcp, 'largest contentful paint (ms)').toBeGreaterThan(0)
+  expect(lcp, 'largest contentful paint (ms), throttled').toBeLessThan(3_000)
+  expect(content, 'dashboard shown (ms), throttled').toBeGreaterThan(0)
+  expect(content, 'dashboard shown (ms), throttled').toBeLessThan(3_000)
 })
