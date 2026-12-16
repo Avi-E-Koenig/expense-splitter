@@ -77,6 +77,31 @@ describe('credentialNames', () => {
     expect(credentialNames({ [name]: 'x' })).toEqual([name])
   })
 
+  it.each(['FOO_API_KEY', 'STRIPE_API_KEY', 'GITHUB_TOKEN', 'SOME_TOKEN_V2'])(
+    'names an unlisted server-side API key or token: %s (#38)',
+    (name) => {
+      expect(credentialNames({ [name]: 'x' })).toEqual([name])
+    },
+  )
+
+  it('allows only the listed Vercel system tokens, not any VERCEL_ name (#38)', () => {
+    expect(credentialNames({ VERCEL_OIDC_TOKEN: 'x' })).toEqual([])
+    expect(credentialNames({ VERCEL_SOME_NEW_TOKEN: 'x' })).toEqual([
+      'VERCEL_SOME_NEW_TOKEN',
+    ])
+  })
+
+  // release.yml builds and starts the staging candidate as a preview on an
+  // Actions runner, so the runner's own variables meet this check there.
+  // CI's unit job runs on the same kind of runner with no env of its own:
+  // if GitHub injects a token-named variable, this names it here first.
+  it.runIf(process.env.GITHUB_ACTIONS === 'true')(
+    "an Actions runner's own environment holds no credential-looking name (#38)",
+    () => {
+      expect(credentialNames(process.env)).toEqual([])
+    },
+  )
+
   it('ignores public, empty and unrelated variables', () => {
     expect(
       credentialNames({
