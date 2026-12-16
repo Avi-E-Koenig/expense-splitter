@@ -42,7 +42,7 @@ test('Automatic: a German browser sees German amounts in the page and the sheet'
   // Client-rendered from the same locale: the split preview. Nothing is
   // saved: only the preview is read.
   await page.locator('#add-expense-button').click()
-  await page.getByLabel('Amount').fill('4000')
+  await page.getByLabel('Amount', { exact: true }).fill('4000')
   const preview = page.getByRole('region', { name: 'Split preview' })
   await expect(preview).toContainText(/1\.000,00\s\$/)
   await expect(preview).not.toContainText('$1,000.00')
