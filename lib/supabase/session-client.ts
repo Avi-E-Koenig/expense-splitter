@@ -5,6 +5,7 @@ import {
 } from '@supabase/ssr'
 import { unansweredStatus } from '@/lib/auth/unanswered'
 import { supabasePublicConfig } from '@/lib/deploy-env'
+import { boundedAuthFetch } from './auth-fetch'
 import { serverCookieOptions } from './cookie-options'
 
 type Cookie = { name: string; value: string; options: CookieOptions }
@@ -29,9 +30,11 @@ const isSessionDeletion = ({ name, value, options }: Cookie) =>
 export function createSessionClient(cookies: CookieMethodsServer) {
   const { url, key } = supabasePublicConfig(process.env)
   let lastRefreshUnanswered = false
+  // Session upkeep is bounded when Auth is down (#58); global fetch is
+  // looked up per call, so a test's stub is used.
+  const upkeepFetch = boundedAuthFetch()
   const guardedFetch: typeof fetch = async (input, init) => {
-    // Looked up per call, so a test's stubbed fetch is used.
-    const response = await globalThis.fetch(input, init)
+    const response = await upkeepFetch(input, init)
     const target = input instanceof Request ? input.url : String(input)
     if (target.includes('/auth/v1/token?grant_type=refresh_token')) {
       // Auth couldn't answer: not a verdict on the session.
