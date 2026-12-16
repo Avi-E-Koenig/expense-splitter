@@ -11,11 +11,12 @@ export const SIGN_UP_LIVE = true
 
 /**
  * Google sign-in and a guest saving their demo with Google (#18 part B).
- * Off until Avi's manual real-Google check on production (D4); Avi flips
- * it. While false, no Google button renders and the Google actions refuse
- * before calling Auth.
+ * On since 2026-12-16 so Avi can run the manual real-Google check on
+ * production (D4); AUTH_FLOW_SECRET is set for Production. Only production
+ * with the secret (or a local build on the local stack) offers Google
+ * (googleSignInAvailable). Set to false to turn it off again.
  */
-export const GOOGLE_SIGN_IN_LIVE = false
+export const GOOGLE_SIGN_IN_LIVE = true
 
 /**
  * /api/fx/refresh: the daily rate refresher (#12 step 2, docs/fx.md §4).
