@@ -61,9 +61,8 @@ interface LedgerEditApi {
   /** The snapshot says the edit/delete RPCs exist (capabilities). */
   ready: boolean
   /**
-   * An edit or delete of this expense hasn't reached the snapshot yet (in
-   * flight, or saved but not refreshed): another one would start from
-   * stale values and race it.
+   * An edit or delete of this expense is in flight (no answer yet):
+   * another one would start from the values it replaces and race it.
    */
   busy: (expenseId: string) => boolean
   editingId: string | null
@@ -304,9 +303,14 @@ export function LedgerEditProvider({
     view: (filters) => overlaidView(activity, live, filters),
     balances: balances && overlayBalances(balances, activity, live),
     ready: enabled,
+    // In flight only: once saved (a revision), the action's refresh brings
+    // the new version, and focus can return to this row's Edit.
     busy: (expenseId) =>
       live.some(
-        (m) => m.kind !== 'delete-settlement' && m.expenseId === expenseId,
+        (m) =>
+          m.kind !== 'delete-settlement' &&
+          m.expenseId === expenseId &&
+          m.revision === undefined,
       ),
     editingId: enabled ? editingId : null,
     claimEditor: () => {
@@ -546,7 +550,8 @@ export function SettlementActions({
           invoker: ev.currentTarget.id,
         })
       }
-      className="min-h-11 rounded-md px-3 text-sm font-semibold text-error"
+      // Its own surface: the settlement row's tint is too light behind red.
+      className="min-h-11 rounded-md border border-border bg-surface px-3 text-sm font-semibold text-error"
     >
       Delete
     </button>
