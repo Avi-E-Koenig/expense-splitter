@@ -54,6 +54,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(
         page.getByRole('region', { name: 'Edit expense' }),
       ).toBeVisible()
+      // Opening the sheet is a soft navigation (?edit=): its metadata
+      // streams in again, so wait for the title before axe looks.
+      await expect(page).toHaveTitle(/Trip to Japan/)
       await noOverflow(page)
       if (width === 320) {
         // Keyboard traversal with the sheet open: Tab never reaches the
