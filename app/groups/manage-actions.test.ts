@@ -188,3 +188,94 @@ describe('session checks', () => {
     ).toMatchObject({ code: 'BAD_REQUEST' })
   })
 })
+
+describe('category actions (#14)', () => {
+  const CATEGORY = '00000000-0000-4000-8000-000000000077'
+  const createArgs = {
+    p_group_id: GROUP,
+    p_request_id: REQ,
+    p_name: 'Taxi',
+    p_icon: 'car',
+  }
+  const deleteArgs = {
+    p_group_id: GROUP,
+    p_request_id: REQ,
+    p_category_id: CATEGORY,
+    p_expected_revision: '3',
+  }
+  const created = {
+    category_id: CATEGORY,
+    replayed: false,
+    ledger_revision: '4',
+  }
+  const deleted = {
+    ...created,
+    deleted: true,
+    moved_count: '2',
+  }
+
+  it('creates as the session user; the result names its group; refreshes it', async () => {
+    rpc.mockResolvedValue({ data: created, error: null, status: 200 })
+    expect(await actions.createCategoryAction(USER, createArgs)).toEqual({
+      status: 'saved',
+      result: { ...created, group_id: GROUP },
+    })
+    expect(rpc).toHaveBeenCalledWith('create_category', createArgs)
+    expect(revalidatePath).toHaveBeenCalledWith(`/groups/${GROUP}`, 'layout')
+  })
+
+  it('deletes at the revision shown and reports how many moved', async () => {
+    rpc.mockResolvedValue({ data: deleted, error: null, status: 200 })
+    expect(await actions.deleteCategoryAction(USER, deleteArgs)).toEqual({
+      status: 'saved',
+      result: { ...deleted, group_id: GROUP },
+    })
+    expect(rpc).toHaveBeenCalledWith('delete_category', deleteArgs)
+  })
+
+  it('a delete result without a moved count is unknown', async () => {
+    rpc.mockResolvedValue({ data: created, error: null, status: 200 })
+    expect(await actions.deleteCategoryAction(USER, deleteArgs)).toEqual({
+      status: 'unknown',
+    })
+  })
+
+  it('refuses the wrong shape without calling', async () => {
+    expect(
+      await actions.createCategoryAction(USER, {
+        ...createArgs,
+        p_icon: 1,
+      } as never),
+    ).toMatchObject({ code: 'BAD_REQUEST' })
+    expect(
+      await actions.deleteCategoryAction(USER, {
+        ...deleteArgs,
+        p_expected_revision: 'x',
+      }),
+    ).toMatchObject({ code: 'BAD_REQUEST' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('maps refusals in category words, the limit included', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'DUPLICATE_NAME', code: '22023' },
+      status: 400,
+    })
+    expect(await actions.createCategoryAction(USER, createArgs)).toMatchObject({
+      status: 'rejected',
+      field: 'name',
+      message: 'This group already has a category with that name.',
+    })
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'CATEGORY_LIMIT', code: 'P0001' },
+      status: 400,
+    })
+    expect(await actions.createCategoryAction(USER, createArgs)).toMatchObject({
+      status: 'rejected',
+      code: 'CATEGORY_LIMIT',
+    })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+})
