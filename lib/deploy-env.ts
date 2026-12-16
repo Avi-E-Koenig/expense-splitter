@@ -171,6 +171,16 @@ export function supabaseAdminConfig(env: Env): { url: string; key: string } {
   return { url: env.NEXT_PUBLIC_SUPABASE_URL!, key }
 }
 
+/** Whether supabaseAdminConfig would succeed (no value leaves). */
+export function hasAdminConfig(env: Env): boolean {
+  try {
+    supabaseAdminConfig(env)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * The Supabase URL + publishable key for this deployment. Throws instead of
  * falling back: a preview without staging values must not reach production.

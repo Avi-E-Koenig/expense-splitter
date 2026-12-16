@@ -13,6 +13,7 @@ const {
   canUsePrivileged,
   credentialNames,
   supabaseAdminConfig,
+  hasAdminConfig,
   deployEnvProblems,
   health,
   publicCredentialNames,
@@ -236,6 +237,22 @@ describe('canUsePrivileged', () => {
       canUsePrivileged({
         VERCEL: '1',
         NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('hasAdminConfig', () => {
+  it('is supabaseAdminConfig as a boolean, for pages that only ask', () => {
+    const local = { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }
+    expect(
+      hasAdminConfig({ ...local, SUPABASE_SECRET_KEY: 'sb_secret_x' }),
+    ).toBe(true)
+    expect(hasAdminConfig(local)).toBe(false)
+    expect(
+      hasAdminConfig({
+        NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+        SUPABASE_SECRET_KEY: 'sb_secret_x',
       }),
     ).toBe(false)
   })
