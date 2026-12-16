@@ -339,6 +339,28 @@ describe('MembersManager', () => {
     const ids = action.addMemberAction.mock.calls.map((c) => c[1].p_request_id)
     expect(new Set(ids).size).toBe(1)
   })
+
+  it('marks a deleted account; a rename starts from the stored name (#28)', async () => {
+    render(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) =>
+          m.id === 'm1' ? { ...m, accountDeleted: true } : m,
+        )}
+      />,
+    )
+    const row = screen
+      .getByRole('button', { name: 'Rename Alex' })
+      .closest('li')!
+    expect(row).toHaveTextContent('Alex (deleted account)')
+    expect(
+      screen.getByRole('button', { name: 'Rename Kai' }).closest('li'),
+    ).not.toHaveTextContent('deleted account')
+    await userEvent.click(screen.getByRole('button', { name: 'Rename Alex' }))
+    expect(screen.getByLabelText('New name for Alex')).toHaveValue('Alex')
+  })
 })
 
 describe('GroupDetailsForm', () => {

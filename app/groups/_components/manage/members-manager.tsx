@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { DELETED_ACCOUNT_MARK } from '@/lib/dashboard/present'
 import { LIMITS, nextSwatch } from '@/lib/groups/manage'
 import {
   MEMBER_EMAIL_MAX,
@@ -330,6 +331,9 @@ function MemberRow({
         <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">
           {m.name}
           {m.isYou && <span className="font-normal"> (you)</span>}
+          {m.accountDeleted && (
+            <span className="font-normal"> {DELETED_ACCOUNT_MARK}</span>
+          )}
         </span>
         {!m.removed && m.balance !== null && (
           <span className="text-sm text-text-secondary tabular-nums">

@@ -8,6 +8,7 @@ import type {
   Group,
   Member,
 } from '@/lib/dashboard/rows'
+import { memberName } from '@/lib/dashboard/present'
 import type { SettleContext } from '@/lib/settlements/types'
 import { SettleProvider } from './settle-provider'
 import { SettleSheet } from './settle-sheet'
@@ -150,7 +151,13 @@ const chain: ActivityItem[] = [
   expense(3, OLIVIA, { [BEN]: 50n }),
 ]
 
-function Page({ activity }: { activity: ActivityItem[] }) {
+function Page({
+  activity,
+  people = members,
+}: {
+  activity: ActivityItem[]
+  people?: Member[]
+}) {
   const balances = balancesOf(activity)
   const ctx: SettleContext = {
     userId: id(900),
@@ -158,9 +165,10 @@ function Page({ activity }: { activity: ActivityItem[] }) {
     currency: 'USD',
     meId: OLIVIA,
     today: '2026-12-15',
-    members: members.map((m) => ({
+    // As the page builds it: names carry the #28 mark.
+    members: people.map((m) => ({
       id: m.id,
-      name: m.name,
+      name: memberName(m),
       order: m.sortOrder,
       removed: false,
       net: balances.get(m.id)!.net,
@@ -170,7 +178,7 @@ function Page({ activity }: { activity: ActivityItem[] }) {
     <SettleProvider ctx={ctx} knownSettlementIds={[]} ledgerRevision="1">
       <SettleSuggestions
         group={group}
-        members={members}
+        members={people}
         balances={balances}
         activity={activity}
       />
@@ -183,6 +191,33 @@ const section = () =>
   screen.getByRole('region', { name: 'Suggested settlements' })
 
 describe('settle-up suggestions', () => {
+  it('marks a deleted account in the suggestion (#28)', () => {
+    const people = members.map((m) =>
+      m.id === CHLOE ? { ...m, accountDeleted: true } : m,
+    )
+    render(<Page activity={chain} people={people} />)
+    expect(section()).toHaveTextContent(
+      'Chloe (deleted account) pays Olivia (you)',
+    )
+    expect(
+      within(section()).getByRole('button', {
+        name: 'Record: Chloe (deleted account) pays Olivia (you) $10.00',
+      }),
+    ).toBeVisible()
+  })
+
+  it('marks a deleted account in the payment form’s choices (#28)', () => {
+    nav.search = `add=settlement&settleFrom=${CHLOE}&settleTo=${OLIVIA}`
+    const people = members.map((m) =>
+      m.id === CHLOE ? { ...m, accountDeleted: true } : m,
+    )
+    render(<Page activity={chain} people={people} />)
+    const from = screen.getByLabelText('From (who paid)')
+    expect(
+      within(from).getByRole('option', { selected: true }),
+    ).toHaveTextContent(/^Chloe \(deleted account\): /)
+  })
+
   it('suggests what squares the group; Record opens the form for that pair and amount', async () => {
     const user = userEvent.setup()
     render(<Page activity={chain} />)

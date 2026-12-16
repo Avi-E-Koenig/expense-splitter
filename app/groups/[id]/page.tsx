@@ -18,7 +18,7 @@ import {
   toChartFilters,
   withFilters,
 } from '@/lib/dashboard/filters'
-import { money } from '@/lib/dashboard/present'
+import { memberLabel, memberName, money } from '@/lib/dashboard/present'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
 import { NumberLocaleProvider } from '@/lib/money/number-locale'
@@ -122,7 +122,7 @@ async function Dashboard({
     (item): item is ExpenseItem => item.kind === 'expense',
   )
   const emptyMessage = filtering ? 'Nothing matches these filters.' : undefined
-  const memberNames = new Map(members.map((m) => [m.id, m.name]))
+  const memberNames = new Map(members.map((m) => [m.id, memberName(m)]))
   const you = members.find((m) => m.isYou)
   const ctx = you && entryContext(dashboard, userId, you.id, locale)
   // Payments need checked balances (one per member, summing to zero).
@@ -300,7 +300,7 @@ function settleContext(
     if (!balance) return null
     members.push({
       id: m.id,
-      name: m.name,
+      name: memberName(m),
       order: m.sortOrder,
       removed: m.removed,
       net: balance.net,
@@ -337,7 +337,7 @@ function entryContext(
     today: new Date().toISOString().slice(0, 10),
     members: dashboard.members.map((m) => ({
       id: m.id,
-      name: m.name,
+      name: memberName(m),
       order: m.sortOrder,
       active: !m.removed,
     })),
@@ -357,12 +357,6 @@ function toSearch(
     }
   }
   return query
-}
-
-function memberLabel(m: DashboardData['members'][number]): string {
-  if (m.isYou) return `${m.name} (you)`
-  if (m.removed) return `${m.name} (removed)`
-  return m.name
 }
 
 /** "3 expenses, $123.45 · Food & Drink · paid by Alex" */

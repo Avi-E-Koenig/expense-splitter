@@ -2,6 +2,8 @@ import {
   avatarTextColor,
   formatDay,
   initials,
+  memberLabel,
+  memberName,
   money,
   position,
 } from './present'
@@ -72,5 +74,29 @@ describe('avatarTextColor', () => {
     expect(avatarTextColor('#1E3A8A')).toBe('#FFFFFF')
     expect(avatarTextColor('#F59E0B')).toBe('#000000')
     expect(avatarTextColor('#14B8A6')).toBe('#000000')
+  })
+})
+
+describe('memberName (#28)', () => {
+  it('marks a deleted account in words, keeping the stored name', () => {
+    expect(memberName({ name: 'Lee', accountDeleted: true })).toBe(
+      'Lee (deleted account)',
+    )
+    expect(memberName({ name: 'Lee', accountDeleted: false })).toBe('Lee')
+    expect(memberName({ name: 'Lee' })).toBe('Lee')
+  })
+})
+
+describe('memberLabel (the filters, #28)', () => {
+  const m = { name: 'Lee', isYou: false, removed: false, accountDeleted: true }
+  it('marks a deleted account, removed or not', () => {
+    expect(memberLabel(m)).toBe('Lee (deleted account)')
+    expect(memberLabel({ ...m, removed: true })).toBe(
+      'Lee (deleted account) (removed)',
+    )
+    expect(memberLabel({ ...m, accountDeleted: false })).toBe('Lee')
+    expect(memberLabel({ ...m, accountDeleted: false, isYou: true })).toBe(
+      'Lee (you)',
+    )
   })
 })

@@ -1,5 +1,5 @@
 import type { Balance, Group, Member } from '@/lib/dashboard/rows'
-import { position } from '@/lib/dashboard/present'
+import { DELETED_ACCOUNT_MARK, position } from '@/lib/dashboard/present'
 import { Avatar, SignedAmount, TONE_TEXT, ToneIcon } from './money'
 import { RecordPaymentButton, SettleRowButton } from './settle/settle-sheet'
 
@@ -60,6 +60,12 @@ export function MemberBalances({
               <span className="min-w-0 flex-1 text-sm">
                 {m.name}
                 {m.isYou && <span className="text-text-secondary"> (you)</span>}
+                {m.accountDeleted && (
+                  <span className="text-text-secondary">
+                    {' '}
+                    {DELETED_ACCOUNT_MARK}
+                  </span>
+                )}
                 {m.removed && (
                   <span className="text-text-secondary"> (removed)</span>
                 )}

@@ -3,7 +3,7 @@
 import { useNumberLocale } from '@/lib/money/number-locale'
 import { PartyPopper } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { money } from '@/lib/dashboard/present'
+import { memberName, money } from '@/lib/dashboard/present'
 import type { ActivityItem, Balance, Group, Member } from '@/lib/dashboard/rows'
 import { MAX_ABS_AMOUNT_MINOR } from '@/lib/money/decimal'
 import type { Debt } from '@/lib/money/settle-types'
@@ -58,7 +58,7 @@ export function SettleSuggestions({
   const name = (id: string) => {
     const m = members.find((x) => x.id === id)
     if (!m) return 'A member'
-    return m.isYou ? `${m.name} (you)` : m.name
+    return m.isYou ? `${m.name} (you)` : memberName(m)
   }
 
   if (!plan || activity.length === 0) {
