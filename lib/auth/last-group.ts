@@ -38,8 +38,3 @@ export async function lastGroupPath(): Promise<string> {
     return '/'
   }
 }
-
-/** True when the cookie already names this group: no need to set it. */
-export async function isRememberedGroup(id: string): Promise<boolean> {
-  return (await cookieGroup()) === id
-}

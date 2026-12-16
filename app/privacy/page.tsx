@@ -145,7 +145,9 @@ export default function Privacy() {
       </Section>
 
       {/* Checked against #7: @supabase/ssr's sb-<ref>-auth-token cookies
-          (path /, SameSite Lax, Secure on https, 400 days). */}
+          (path /, SameSite Lax, Secure on https, 400 days). And #51:
+          last_group (httpOnly, SameSite Lax, Secure on Vercel, 180 days,
+          app/api/last-group/route.ts). */}
       <Section id="storage" title="Browser storage and cookies">
         <ul>
           <li>
@@ -156,6 +158,15 @@ export default function Privacy() {
             sign out or a new demo replaces it. Revoking a session is best
             effort: a short-lived sign-in token already issued stays valid until
             it expires (about an hour).
+          </li>
+          <li>
+            <strong>Your last-visited group</strong>: a cookie holding the id of
+            the group you opened most recently in this browser, so your next
+            sign-in opens it. Only the server can read it. It expires 180 days
+            after your last group visit, and it stays when you sign out, since
+            signing back in is when it&apos;s used. It only ever opens a group
+            the person signing in can already see; for anyone else it does
+            nothing. Clearing your cookies removes it.
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is

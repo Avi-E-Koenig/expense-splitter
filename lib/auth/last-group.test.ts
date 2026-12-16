@@ -15,8 +15,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createReadOnlyClient: async () => ({ from }),
 }))
 
-const { LAST_GROUP_COOKIE, isRememberedGroup, lastGroupPath } =
-  await import('./last-group')
+const { LAST_GROUP_COOKIE, lastGroupPath } = await import('./last-group')
 
 const GROUP = '00000000-0000-4000-8000-000000000800'
 
@@ -66,16 +65,5 @@ describe('lastGroupPath (#51)', () => {
     expect(await lastGroupPath()).toBe('/')
     maybeSingle.mockRejectedValue(new Error('network'))
     expect(await lastGroupPath()).toBe('/')
-  })
-})
-
-describe('isRememberedGroup', () => {
-  it('is true only for the group the cookie names', async () => {
-    expect(await isRememberedGroup(GROUP)).toBe(false)
-    store.set(LAST_GROUP_COOKIE, GROUP)
-    expect(await isRememberedGroup(GROUP)).toBe(true)
-    expect(
-      await isRememberedGroup('00000000-0000-4000-8000-000000000801'),
-    ).toBe(false)
   })
 })
