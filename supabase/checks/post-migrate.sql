@@ -272,7 +272,9 @@ begin
             'public.add_member(uuid, uuid, text, text)'::regprocedure,
             'public.restore_member(uuid, uuid, uuid)'::regprocedure,
             'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
-            'public.remove_member(uuid, uuid, uuid)'::regprocedure))
+            'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+            'public.create_category(uuid, uuid, text, text)'::regprocedure,
+            'public.delete_category(uuid, uuid, uuid, text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -287,6 +289,8 @@ begin
                'public.restore_member(uuid, uuid, uuid)'::regprocedure,
                'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+               'public.create_category(uuid, uuid, text, text)'::regprocedure,
+               'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -439,6 +443,33 @@ begin
 end
 $$;
 
+-- #72: category writes. One overload each, volatile definers; the icon
+-- list is the UI's nine.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('create_category', 'delete_category', 'category_icons');
+  if n <> 3 then
+    raise exception 'category writes: % overloads, expected 3', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('create_category', 'delete_category')
+                and (p.provolatile <> 'v' or not p.prosecdef)) then
+    raise exception 'category writes: volatility or security mode changed';
+  end if;
+  if (select array_agg(x order by x) from unnest(public.category_icons()) x)
+     is distinct from array['bed', 'car', 'ellipsis', 'house', 'shopping-bag',
+                            'shopping-cart', 'ticket', 'utensils', 'zap'] then
+    raise exception 'category writes: category_icons() differs from the UI''s nine';
+  end if;
+  raise notice 'category writes: create/delete, icon list OK';
+end
+$$;
+
 -- #71: the ledger writes, and clean_name (the group and member name
 -- normaliser they call), trim text with trim_ws (JS trim's whitespace),
 -- never btrim (plain spaces only), so a whitespace-only text can't pass.
@@ -451,7 +482,7 @@ begin
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('save_expense', 'record_settlement', 'create_group',
                        'update_group', 'add_member', 'rename_member',
-                       'clean_name')
+                       'clean_name', 'create_category')
      and pg_catalog.pg_get_functiondef(p.oid) like '%btrim(%';
   if bad is not null then
     raise exception 'text trim: btrim is back in %', bad;
@@ -545,7 +576,9 @@ begin
       'select public.add_member($1, gen_random_uuid(), ''x'', ''#000000'')',
       'select public.restore_member($1, gen_random_uuid(), gen_random_uuid())',
       'select public.rename_member($1, gen_random_uuid(), gen_random_uuid(), ''x'')',
-      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())'
+      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())',
+      'select public.create_category($1, gen_random_uuid(), ''x'', ''zap'')',
+      'select public.delete_category($1, gen_random_uuid(), gen_random_uuid(), ''0'')'
     ] loop
       begin
         execute call_sql using g;
