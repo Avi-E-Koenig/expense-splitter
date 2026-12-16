@@ -120,13 +120,56 @@ test('the owner sees a deleted member marked in past activity', async ({
   expect(rows[0].slice(5)).toEqual(['Paid by', 'Split type', 'Avery', BLAKE])
   expect(rows[1][5]).toBe(BLAKE)
 
-  // Still a name-only member: choosable in a new expense, marked.
+  // Still a name-only member: choosable in a new expense, marked, but not
+  // ticked in the default split (Avi, 2026-12-16).
   await page.getByRole('button', { name: 'Add expense' }).first().click()
-  await page.getByText(/^Details:/).click()
-  const paidBy = page.getByRole('group', { name: 'Paid by' })
-  await expect(paidBy.getByRole('radio', { name: BLAKE })).toBeAttached()
+  const adding = page.getByRole('region', { name: 'Add an expense' })
+  await expect(adding.getByText(/^Details:/)).toHaveText(
+    'Details: Avery paid, split equally, 1 of 2',
+  )
+  await adding.getByText(/^Details:/).click()
+  const paidBy = adding.getByRole('group', { name: 'Paid by' })
+  await expect(paidBy.getByRole('radio', { name: BLAKE })).not.toBeChecked()
+  const split = adding.getByRole('group', { name: 'Split equally between' })
+  await expect(split.getByRole('checkbox', { name: BLAKE })).not.toBeChecked()
+  await expect(
+    split.getByRole('checkbox', { name: 'Avery', exact: true }),
+  ).toBeChecked()
   await expectAccessible(page, 'add expense open')
+  await adding
+    .getByRole('button', { name: 'Close the add expense form' })
+    .click()
+
+  // Editing keeps the expense's own participants, the deleted one ticked.
+  await expense.getByRole('button', { name: 'Edit Dinner' }).click()
+  const editing = page.getByRole('region', { name: 'Edit expense' })
+  await expect(editing).toBeVisible()
+  const details = editing.getByText(/^Details:/)
+  await expect(details).toHaveText(
+    `Details: ${BLAKE} paid, split equally, 2 of 2`,
+  )
+  // The edit sheet opens with its details shown.
+  await expect(
+    editing
+      .getByRole('group', { name: 'Paid by' })
+      .getByRole('radio', { name: BLAKE }),
+  ).toBeChecked()
+  await expect(
+    editing
+      .getByRole('group', { name: 'Split equally between' })
+      .getByRole('checkbox', { name: BLAKE }),
+  ).toBeChecked()
+  await expectAccessible(page, 'edit expense open')
   await page.keyboard.press('Escape')
+  await expect(editing).toBeHidden()
+
+  // An applied member filter names them, marked, in its chip.
+  await page.goto(`${path}?member=${blake}`)
+  await expect(
+    page
+      .getByRole('list', { name: 'Active filters' })
+      .getByRole('link', { name: `Remove involving ${BLAKE}` }),
+  ).toBeVisible()
 
   // The members manager in the group's settings.
   await page.goto(`${path}/settings`)
