@@ -83,3 +83,20 @@ describe('settledMessage', () => {
     )
   })
 })
+
+describe('a payment in another currency (#12)', () => {
+  it('says what was paid and about what it came to', () => {
+    expect(
+      settledMessage(
+        {
+          ...result(1, 2, '1608', '-2892', '1392', '1392'),
+          currency: 'JPY',
+          amount_minor: '2400',
+        },
+        ctx,
+      ),
+    ).toBe(
+      'Settlement recorded: you paid Alex ¥2,400 (about $16.08). Up to $13.92 more can be settled between you and Alex.',
+    )
+  })
+})

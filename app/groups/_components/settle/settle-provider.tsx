@@ -15,9 +15,13 @@ import { recordSettlementAction } from '@/app/groups/[id]/settle-actions'
 import { planNew, planSend, type SendPlan } from '@/lib/ledger/requests'
 import { settledMessage } from '@/lib/settlements/announce'
 import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
+import { rateView, type RateView } from '@/lib/fx/quote'
+import { useFxQuote } from '../fx/use-fx-quote'
 import {
   defaultSettleDraft,
   firstSettleError,
+  settleAmountMinor,
+  settleCurrency,
   settleDraftFromRequest,
   settleFingerprint,
   settleShortcuts,
@@ -81,7 +85,12 @@ interface SettleApi {
   ) => void
   close: () => void
   draft: SettleDraft
-  setField: <K extends SettleField>(field: K, value: SettleDraft[K]) => void
+  setField: <K extends keyof SettleDraft>(
+    field: K,
+    value: SettleDraft[K],
+  ) => void
+  /** The payment's rate (#12): identity for the group's currency. */
+  rate: RateView
   errors: SettleErrors
   formMessage: string | null
   saving: boolean
@@ -261,12 +270,15 @@ function SettleState({
   useEffect(() => {
     if (inFlight.current || unconfirmed) return
     setDraft((d) => {
-      const next = amountEdited.current
-        ? d
-        : { ...d, amount: prefill(d.fromId, d.toId).amount }
+      // A foreign payment has no prefill: "in full" is the group
+      // currency's (docs/fx.md §6).
+      const next =
+        amountEdited.current || settleCurrency(d, ctx) !== ctx.currency
+          ? d
+          : { ...d, amount: prefill(d.fromId, d.toId).amount }
       return next.amount === d.amount ? d : next
     })
-  }, [prefill, unconfirmed])
+  }, [prefill, unconfirmed, ctx])
 
   useEffect(() => {
     if (!dateDefaulted.current) return
@@ -360,23 +372,61 @@ function SettleState({
   }, [router, urlWith])
 
   const setField = useCallback(
-    <K extends SettleField>(field: K, value: SettleDraft[K]) => {
+    <K extends keyof SettleDraft>(field: K, value: SettleDraft[K]) => {
       if (inFlight.current) return
       edited.current = true
       if (field === 'amount') amountEdited.current = true
       if (field === 'occurredOn') dateDefaulted.current = false
       setDraft((d) => {
         const next = { ...d, [field]: value }
-        // A new pair, amount untouched: prefill its cap.
-        if ((field === 'fromId' || field === 'toId') && !amountEdited.current) {
-          next.amount = prefill(next.fromId, next.toId).amount
+        // Another currency (#12): a rate typed for the old one means
+        // nothing, and an untouched amount follows: the cap in the group's
+        // currency, empty in another (no "in full" there, §6).
+        if (field === 'currency') next.manualRate = ''
+        if (
+          (field === 'fromId' || field === 'toId' || field === 'currency') &&
+          !amountEdited.current
+        ) {
+          next.amount =
+            settleCurrency(next, ctx) === ctx.currency
+              ? prefill(next.fromId, next.toId).amount
+              : ''
         }
         return next
       })
       setConfirmingNew(false)
-      setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e))
+      // The amount, the currency and the rate are checked together.
+      const key: SettleField = field === 'manualRate' ? 'rate' : field
+      const stale: SettleField[] =
+        key === 'currency'
+          ? ['currency', 'amount', 'rate']
+          : key === 'amount' || key === 'rate'
+            ? ['amount', 'rate']
+            : [key]
+      setErrors((e) =>
+        stale.some((k) => e[k])
+          ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
+          : e,
+      )
     },
-    [prefill],
+    [prefill, ctx],
+  )
+
+  // The payment's rate (#12): fx_pair's market pair while the sheet is
+  // open on a foreign currency, or the typed rate.
+  const currency = settleCurrency(draft, ctx)
+  const quote = useFxQuote(currency, ctx.currency, isOpen)
+  const minor = settleAmountMinor(draft, ctx)
+  const rate = useMemo(
+    () =>
+      rateView({
+        from: currency,
+        to: ctx.currency,
+        minor,
+        manualText: draft.manualRate ?? '',
+        quote: quote ?? { kind: 'loading' },
+      }),
+    [currency, ctx.currency, minor, draft.manualRate, quote],
   )
 
   const focusField = useCallback((field: SettleField) => {
@@ -498,14 +548,14 @@ function SettleState({
   )
 
   const check = useCallback((): boolean => {
-    const found = validateSettleDraft(draft, ctx)
+    const found = validateSettleDraft(draft, ctx, rate)
     const first = firstSettleError(found)
     if (!first) return true
     setErrors(found)
     setFormMessage(null)
     focusField(first)
     return false
-  }, [draft, ctx, focusField])
+  }, [draft, ctx, focusField, rate])
 
   const submit = useCallback(() => {
     if (inFlight.current) return
@@ -574,6 +624,7 @@ function SettleState({
     close,
     draft,
     setField,
+    rate,
     errors,
     formMessage,
     saving,

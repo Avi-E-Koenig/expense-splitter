@@ -36,9 +36,15 @@ export interface SettleDraft {
   amount: string
   occurredOn: string
   note: string
+  /** The payment's currency (#12). Absent: the group's. */
+  currency?: CurrencyCode
+  /** A typed rate, "1 currency = rate group currency" (#12); '' = market. */
+  manualRate?: string
 }
 
-export type SettleField = keyof SettleDraft
+/** The form's fields, for errors and focus (`rate` is manualRate's). */
+export type SettleField =
+  'fromId' | 'toId' | 'amount' | 'currency' | 'rate' | 'occurredOn' | 'note'
 
 /**
  * record_settlement's arguments: what the user entered, nothing derived.

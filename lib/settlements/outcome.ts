@@ -8,7 +8,13 @@
  * gateway or server error) is "unknown": it may have committed, so the
  * form keeps the request and retries it unchanged.
  */
-import type { RpcError } from '@/lib/expenses/outcome'
+import {
+  CONVERTS_TO_ZERO_MESSAGE,
+  FX_RATE_NOT_ALLOWED_MESSAGE,
+  FX_RATE_REQUIRED_MESSAGE,
+  type RpcError,
+} from '@/lib/expenses/outcome'
+import { manualRateMessage } from '@/lib/fx/quote'
 import { settles } from '@/lib/ledger/requests'
 import { isCurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
@@ -25,9 +31,15 @@ const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
     field: 'amount',
     message: "This group's currency isn't supported.",
   },
-  FX_RATE_REQUIRED: {
+  // #12's rate refusals (docs/fx.md §5–6), worded as the expense form's.
+  FX_RATE_REQUIRED: { field: 'rate', message: FX_RATE_REQUIRED_MESSAGE },
+  FX_RATE_NOT_ALLOWED: {
+    field: 'currency',
+    message: FX_RATE_NOT_ALLOWED_MESSAGE,
+  },
+  AMOUNT_CONVERTS_TO_ZERO: {
     field: 'amount',
-    message: "For now, settlements are in the group's currency only.",
+    message: CONVERTS_TO_ZERO_MESSAGE,
   },
   NOTE_INVALID: {
     field: 'note',
@@ -78,8 +90,27 @@ export function settleOutcomeOfError(
 ): SettleOutcome {
   if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
   const code = error.message ?? ''
+  if (code === 'MANUAL_RATE_INVALID') {
+    return {
+      status: 'rejected',
+      code,
+      field: 'rate',
+      message: manualRateMessage(error.details),
+    }
+  }
+  if (code === 'NO_PAYMENT_FITS') {
+    // No payment in this currency converts to a positive amount within the
+    // cap at this rate (docs/fx.md §6): offer the group's currency.
+    return {
+      status: 'rejected',
+      code,
+      field: 'currency',
+      message: `No payment in ${isCurrencyCode(currency) ? currency : 'this currency'} fits this balance at this rate. Record it in the group's currency instead.`,
+    }
+  }
   if (code === 'AMOUNT_EXCEEDS_BALANCE') {
-    // details: the cap now, in minor units, as a decimal string.
+    // details: the most that fits now, in minor units of the PAYMENT's
+    // currency (#12: money.max_original for a foreign one).
     const cap =
       error.details &&
       /^\d{1,19}$/.test(error.details) &&
@@ -124,6 +155,11 @@ export function settleOutcomeOfError(
  */
 const AFTER_REPLAY = new Set([
   'FX_RATE_REQUIRED',
+  // #12: the rate is resolved after the lookup (step 6), and the zero
+  // rule and the fit are judged on its result (step 7).
+  'FX_RATE_NOT_ALLOWED',
+  'AMOUNT_CONVERTS_TO_ZERO',
+  'NO_PAYMENT_FITS',
   'SETTLEMENT_MEMBER_INVALID',
   'PAYER_NOT_OWING',
   'RECIPIENT_NOT_OWED',

@@ -5,6 +5,7 @@
  * A replayed result's nets are historical, so a replay only confirms the
  * payment.
  */
+import { isCurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import type { RecordedSettlement, SettleContext } from './types'
@@ -24,7 +25,13 @@ export function settledMessage(
   const who = isMe(from)
     ? `you paid ${name(to)}`
     : `${name(from)} paid ${isMe(to) ? 'you' : name(to)}`
-  const head = `Settlement recorded: ${who} ${money(result.group_amount_minor)}.`
+  // A payment in another currency (#12): what was paid, and about what it
+  // came to (one rounding, so "about": docs/fx.md §6, no exact payoff).
+  const paid =
+    result.currency !== ctx.currency && isCurrencyCode(result.currency)
+      ? `${formatMoney(BigInt(result.amount_minor), result.currency, ctx.locale ?? FALLBACK_LOCALE)} (about ${money(result.group_amount_minor)})`
+      : money(result.group_amount_minor)
+  const head = `Settlement recorded: ${who} ${paid}.`
   // A replay returns the nets the FIRST call left (docs/ledger-writes.md,
   // "Replay semantics"), not today's: say nothing about balances now.
   if (result.replayed) {
