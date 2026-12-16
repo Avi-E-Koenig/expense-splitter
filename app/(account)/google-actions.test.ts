@@ -31,8 +31,11 @@ const jarCookies = () => [...jar].map(([name, value]) => ({ name, value }))
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     getAll: jarCookies,
-    set: (name: string, value: string, options: Record<string, unknown>) =>
-      set.push({ name, value, options }),
+    set: (name: string, value: string, options: Record<string, unknown>) => {
+      set.push({ name, value, options })
+      if (options.maxAge === 0) jar.delete(name)
+      else jar.set(name, value)
+    },
   }),
   headers: async () => new Headers({ host: 'localhost:3000' }),
 }))
@@ -50,8 +53,14 @@ const AUTHORIZE = `${SUPABASE}/auth/v1/authorize?provider=google&code_challenge=
 const GOOGLE = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x'
 const GUEST = '5b0b6b9e-8f1c-4a57-9d3e-2f4a1c0e7b11'
 const FLOW = '0123456789abcdef0123456789abcdef'
+const SLOT = `sb-127-auth-token-flow-${FLOW}-code-verifier`
+const LEGACY = 'sb-127-auth-token-code-verifier'
+// A throwaway test value, not a real secret.
+const SECRET = 'test-auth-flow-secret-0123456789abcdef'
+// As supabase-js does: the flow's slot, mirrored into the fixed key.
 const writesVerifier = (url: string) => async () => {
-  jar.set(`sb-127-auth-token-flow-${FLOW}-code-verifier`, 'base64-dmVy')
+  jar.set(SLOT, 'base64-Z29vZ2xl')
+  jar.set(LEGACY, 'base64-Z29vZ2xl')
   return { data: { provider: 'google', url, flowId: FLOW }, error: null }
 }
 
@@ -61,8 +70,9 @@ const form = (fields: Record<string, string>) => {
   return data
 }
 const flowCookie = () => {
-  expect(set).toHaveLength(1)
-  const [cookie] = set
+  const records = set.filter((c) => c.name === GOOGLE_FLOW_COOKIE)
+  expect(records).toHaveLength(1)
+  const [cookie] = records
   expect(cookie.name).toBe(GOOGLE_FLOW_COOKIE)
   expect(cookie.options).toMatchObject({
     httpOnly: true,
@@ -70,8 +80,9 @@ const flowCookie = () => {
     path: '/auth/callback',
     maxAge: 600,
   })
-  // Sealed under the verifier that was written: the callback can open it.
-  return openGoogleFlow(cookie.value, jarCookies())
+  // Signed under the server secret, over the verifier that was written:
+  // the callback can open it.
+  return openGoogleFlow(cookie.value, jarCookies(), SECRET)
 }
 
 beforeEach(() => {
@@ -80,6 +91,7 @@ beforeEach(() => {
   jar.clear()
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPABASE)
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test')
+  vi.stubEnv('AUTH_FLOW_SECRET', SECRET)
   for (const fn of Object.values(auth)) fn.mockReset()
   auth.signInWithOAuth.mockImplementation(writesVerifier(AUTHORIZE))
   auth.getUser.mockResolvedValue({
@@ -101,6 +113,62 @@ describe('with the flag off', () => {
     })
     for (const fn of Object.values(auth)) expect(fn).not.toHaveBeenCalled()
     expect(set).toEqual([])
+  })
+})
+
+describe('without AUTH_FLOW_SECRET (or one under 32 bytes)', () => {
+  it.each(['', 'short-secret'])(
+    'neither action calls Auth or sets a cookie (%j)',
+    async (value) => {
+      vi.stubEnv('AUTH_FLOW_SECRET', value)
+      expect(await continueWithGoogle({}, form({}))).toEqual({
+        message: expect.stringMatching(/went wrong/),
+      })
+      expect(await saveGuestWithGoogle({}, form({ user: GUEST }))).toEqual({
+        message: expect.stringMatching(/went wrong/),
+      })
+      for (const fn of Object.values(auth)) expect(fn).not.toHaveBeenCalled()
+      expect(set).toEqual([])
+    },
+  )
+})
+
+// The callback's generic ?code= path exchanges with the fixed verifier and
+// runs no guest checks: a Google verifier must never be left there.
+describe('the fixed verifier key', () => {
+  it.each([
+    ['continueWithGoogle', () => continueWithGoogle({}, form({}))],
+    [
+      'saveGuestWithGoogle',
+      () => saveGuestWithGoogle({}, form({ user: GUEST })),
+    ],
+  ])(
+    '%s restores what it held before (an email flow’s verifier)',
+    async (_n, run) => {
+      jar.set(LEGACY, 'base64-ZW1haWw')
+      await expect(run()).rejects.toThrow('REDIRECT')
+      expect(jar.get(LEGACY)).toBe('base64-ZW1haWw')
+      expect(jar.get(SLOT)).toBe('base64-Z29vZ2xl')
+      expect(set.find((c) => c.name === LEGACY)?.options).toMatchObject({
+        path: '/',
+        sameSite: 'lax',
+      })
+    },
+  )
+
+  it.each([
+    ['continueWithGoogle', () => continueWithGoogle({}, form({}))],
+    [
+      'saveGuestWithGoogle',
+      () => saveGuestWithGoogle({}, form({ user: GUEST })),
+    ],
+  ])('%s removes it when it held nothing before', async (_n, run) => {
+    await expect(run()).rejects.toThrow('REDIRECT')
+    expect(jar.has(LEGACY)).toBe(false)
+    expect(set.find((c) => c.name === LEGACY)?.options).toMatchObject({
+      path: '/',
+      maxAge: 0,
+    })
   })
 })
 
@@ -152,7 +220,7 @@ describe('continueWithGoogle', () => {
     [
       'no flow id came back',
       async () => {
-        jar.set(`sb-127-auth-token-flow-${FLOW}-code-verifier`, 'v')
+        jar.set(SLOT, 'v')
         return { data: { url: AUTHORIZE, flowId: null }, error: null }
       },
     ],

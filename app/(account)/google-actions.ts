@@ -11,11 +11,12 @@ import {
   type GoogleFlow,
   isFlowId,
   isGoogleStartUrl,
+  legacyVerifierName,
   sealGoogleFlow,
   verifierCookieOf,
 } from '@/lib/auth/google-flow'
 import { landingPath, safeNext } from '@/lib/auth/redirect'
-import { supabasePublicConfig } from '@/lib/deploy-env'
+import { authFlowSecretOf, supabasePublicConfig } from '@/lib/deploy-env'
 import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
 import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { createActionClient } from '@/lib/supabase/server'
@@ -34,26 +35,59 @@ const ALREADY_ACCOUNT =
 const GUEST_CHANGED =
   'Who’s signed in here changed since this page opened. Reload it and check the account.'
 
+type Jar = { name: string; value: string }[]
+
+/** @supabase/ssr's cookie lifetime (400 days), for a restored verifier. */
+const VERIFIER_MAX_AGE = 400 * 24 * 60 * 60
+
 /**
- * Records the round trip for /auth/callback, sealed with the flow's code
- * verifier (google-flow.ts), then leaves for Google. Only after Auth gave
- * a start URL we recognise and the verifier was written: otherwise no
- * cookie and a message.
+ * Records the round trip for /auth/callback, signed with AUTH_FLOW_SECRET
+ * and covering the flow's verifier (google-flow.ts), then leaves for
+ * Google. Only after Auth gave a start URL we recognise and the verifier
+ * was written: otherwise no cookie and a message.
+ *
+ * supabase-js also mirrors the new verifier into the fixed
+ * <key>-code-verifier cookie, which an exchange without a flow id reads.
+ * The callback's generic ?code= path is such an exchange, and it runs no
+ * guest checks, so the Google verifier must never be there: the fixed
+ * cookie goes back to what it was before this action (`before`).
  */
-async function leaveFor(url: string, flow: GoogleFlow): Promise<GoogleState> {
+async function leaveFor(
+  url: string,
+  flow: GoogleFlow,
+  secret: string,
+  before: Jar,
+): Promise<GoogleState> {
   const store = await cookies()
   // The verifier supabase-js just wrote through this store.
   const verifier = verifierCookieOf(store.getAll(), flow.flow)
   if (!verifier) return { message: GENERIC_ERROR }
-  store.set(GOOGLE_FLOW_COOKIE, sealGoogleFlow(flow, verifier), {
+  const legacy = legacyVerifierName(verifier.name, flow.flow)
+  const prior = before.find((c) => c.name === legacy)
+  const base = serverCookieOptions(process.env)
+  if (prior) {
+    store.set(legacy, prior.value, {
+      path: base.path,
+      sameSite: base.sameSite,
+      secure: base.secure,
+      maxAge: VERIFIER_MAX_AGE,
+    })
+  } else {
+    store.set(legacy, '', { path: '/', maxAge: 0 })
+  }
+  store.set(GOOGLE_FLOW_COOKIE, sealGoogleFlow(flow, verifier.value, secret), {
     httpOnly: true,
     sameSite: 'lax',
-    secure: serverCookieOptions(process.env).secure,
+    secure: base.secure,
     path: GOOGLE_FLOW_PATH,
     maxAge: GOOGLE_FLOW_MAX_AGE,
   })
   redirect(url)
 }
+
+/** The cookies before Auth is called (a copy: the store changes). */
+const snapshot = async (): Promise<Jar> =>
+  (await cookies()).getAll().map(({ name, value }) => ({ name, value }))
 
 /**
  * "Continue with Google" on /sign-in and /sign-up: signInWithOAuth, PKCE
@@ -66,7 +100,11 @@ export async function continueWithGoogle(
   data: FormData,
 ): Promise<GoogleState> {
   if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
+  // No secret, no way to sign the record: nothing is started.
+  const secret = authFlowSecretOf(process.env)
+  if (!secret) return { message: GENERIC_ERROR }
   const rawNext = text(data, 'next')
+  const before = await snapshot()
   let start: { url: string; flow: string } | null = null
   try {
     const supabase = await createActionClient()
@@ -87,11 +125,12 @@ export async function continueWithGoogle(
   if (!start) return { message: GENERIC_ERROR }
   // Without a next, "/": landingPath() can't see the account's groups
   // before it's signed in. redirect() throws, so this is outside the try.
-  return leaveFor(start.url, {
-    mode: 'sign-in',
-    next: safeNext(rawNext),
-    flow: start.flow,
-  })
+  return leaveFor(
+    start.url,
+    { mode: 'sign-in', next: safeNext(rawNext), flow: start.flow },
+    secret,
+    before,
+  )
 }
 
 /**
@@ -106,6 +145,9 @@ export async function saveGuestWithGoogle(
   data: FormData,
 ): Promise<GoogleState> {
   if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
+  const secret = authFlowSecretOf(process.env)
+  if (!secret) return { message: GENERIC_ERROR }
+  const before = await snapshot()
   let start: { url: string; guest: string; flow: string } | GoogleState = {
     message: GENERIC_ERROR,
   }
@@ -136,11 +178,16 @@ export async function saveGuestWithGoogle(
     start = { message: GENERIC_ERROR }
   }
   if (!('url' in start)) return start
-  return leaveFor(start.url, {
-    mode: 'link',
-    guest: start.guest,
-    // The guest's last group: the same user, so it's still theirs after.
-    next: await landingPath(),
-    flow: start.flow,
-  })
+  return leaveFor(
+    start.url,
+    {
+      mode: 'link',
+      guest: start.guest,
+      // The guest's last group: the same user, so it's still theirs after.
+      next: await landingPath(),
+      flow: start.flow,
+    },
+    secret,
+    before,
+  )
 }

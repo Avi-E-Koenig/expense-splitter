@@ -17,12 +17,15 @@ const SLOT = `${KEY}-flow-${FLOW}-code-verifier`
 const stored = (value: unknown) =>
   `base64-${Buffer.from(JSON.stringify(value)).toString('base64url')}`
 const SLOT_VALUE = stored('the-flow-verifier')
+// A throwaway test value, not a real secret.
+const SECRET = 'test-auth-flow-secret-0123456789abcdef'
 
 const tokenCalls: { url: string; body: Record<string, unknown> }[] = []
 beforeEach(() => {
   tokenCalls.length = 0
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPABASE)
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test')
+  vi.stubEnv('AUTH_FLOW_SECRET', SECRET)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -66,6 +69,7 @@ it('Google: a failed exchange used this flow’s verifier, and expires it', asyn
     'es-google-flow': sealGoogleFlow(
       { mode: 'sign-in', next: '/', flow: FLOW },
       SLOT_VALUE,
+      SECRET,
     ),
     [SLOT]: SLOT_VALUE,
     [`${KEY}-flows-code-verifier`]: stored([FLOW]),
@@ -78,9 +82,45 @@ it('Google: a failed exchange used this flow’s verifier, and expires it', asyn
     code_verifier: 'the-flow-verifier',
   })
   expect(new URL(res.headers.get('location')!).search).toBe('?google=failed')
-  expect(expired(res)).toEqual(
-    [SLOT, `${KEY}-code-verifier`, `${KEY}-flows-code-verifier`].sort(),
+  // This flow's slot, and the fixed key while it mirrors it; the index
+  // stays (supabase-js tolerates a stale entry).
+  expect(expired(res)).toEqual([SLOT, `${KEY}-code-verifier`].sort())
+  expect(res.headers.getSetCookie().some((h) => h.startsWith(`${KEY}=`))).toBe(
+    false,
   )
+})
+
+it('Google: a refusal keeps an unrelated newer flow (another tab, a reset)', async () => {
+  const OTHER = 'ffffffffffffffffffffffffffffffff'
+  const otherSlot = `${KEY}-flow-${OTHER}-code-verifier`
+  const res = await call('?error=access_denied&error_description=denied', {
+    'es-google-flow': sealGoogleFlow(
+      { mode: 'sign-in', next: '/', flow: FLOW },
+      SLOT_VALUE,
+      SECRET,
+    ),
+    [SLOT]: SLOT_VALUE,
+    // The newer flow: its slot, the index, and the fixed key mirroring it.
+    [otherSlot]: stored('newer-verifier'),
+    [`${KEY}-flows-code-verifier`]: stored([FLOW, OTHER]),
+    [`${KEY}-code-verifier`]: stored('newer-verifier'),
+  })
+  expect(tokenCalls).toHaveLength(0)
+  expect(expired(res)).toEqual([SLOT])
+})
+
+// Round 2, item 2: the Google actions keep their verifier out of the fixed
+// key, so a Google code reaching the generic path (its record gone) can't
+// be exchanged there, without the guest checks.
+it('a Google code without its record never spends the Google verifier', async () => {
+  const res = await call('?code=google-code', {
+    [SLOT]: SLOT_VALUE,
+    [`${KEY}-flows-code-verifier`]: stored([FLOW]),
+    'sb-127-auth-token': 'guest-session',
+  })
+  expect(tokenCalls).toHaveLength(0)
+  expect(new URL(res.headers.get('location')!).pathname).toBe('/sign-in')
+  expect(expired(res)).toEqual([])
   expect(res.headers.getSetCookie().some((h) => h.startsWith(`${KEY}=`))).toBe(
     false,
   )

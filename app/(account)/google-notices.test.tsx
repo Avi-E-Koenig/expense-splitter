@@ -81,6 +81,25 @@ describe('signed out', () => {
   )
 })
 
+// Round 2, item 4: the link's exchange passed (Auth converted the account)
+// but the session couldn't be confirmed: never "nothing changed".
+describe('?google=unfinished on /sign-in', () => {
+  it.each([
+    ['still holding the guest session', GUEST],
+    ['signed out', null],
+  ])('%s: says the save may have worked, with focus', async (_n, who) => {
+    claims = who
+    render(await SignInContent(query('unfinished')))
+    const notice = screen.getByText(/may have worked/)
+    expect(notice).toHaveTextContent(/Sign in with Google/)
+    expect(notice).not.toHaveTextContent(/Nothing changed/)
+    expect(notice).toHaveFocus()
+    expect(
+      screen.getByRole('button', { name: 'Continue with Google' }),
+    ).toBeInTheDocument()
+  })
+})
+
 it('with the flag off, no notice and no button', async () => {
   googleLive = false
   claims = GUEST

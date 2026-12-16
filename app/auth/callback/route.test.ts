@@ -156,37 +156,31 @@ describe('GET /auth/callback', () => {
     }
   })
 
-  it('on failure, clears the spent PKCE verifier but never the session', async () => {
-    // supabase-js removes the verifier after a failed exchange; a refresh
-    // of an existing session may be queued too, and must not apply.
+  it('on failure, expires only the fixed verifier it spent, never the session', async () => {
+    // A queued refresh of an existing session must not apply, and another
+    // flow's slot and the flow index stay (another tab may be mid-flow).
     exchangeCodeForSession.mockImplementationOnce(async (_, _o, setAll) => {
       setAll(
         [
           { name: 'sb-x-auth-token', value: 'other', options: {} },
-          removed(VERIFIER),
           removed('sb-x-auth-token-flows-code-verifier'),
         ],
         {},
       )
       return { error: new Error('bad') }
     })
-    const { res } = await get('?code=abc')
-    expect(res.cookies.getAll().map((c) => [c.name, c.value])).toEqual([
-      [VERIFIER, ''],
-      ['sb-x-auth-token-flows-code-verifier', ''],
-    ])
-  })
-
-  it('on failure, expires the request’s verifier cookies itself', async () => {
-    // @supabase/ssr buffers the removal until an auth event, and a failed
-    // exchange emits none: nothing reaches setAll.
-    exchangeCodeForSession.mockResolvedValueOnce({ error: new Error('bad') })
     const { res } = await get(
       '?code=abc',
-      'sb-x-auth-token-code-verifier=v; sb-x-auth-token=s',
+      [
+        'sb-x-auth-token-code-verifier=v',
+        `${VERIFIER}=w`,
+        'sb-x-auth-token-flows-code-verifier=i',
+        'sb-x-auth-token=s',
+      ].join('; '),
     )
-    expect(expired(res)).toEqual(['sb-x-auth-token-code-verifier'])
-    expect(res.cookies.get('sb-x-auth-token')).toBeUndefined()
+    expect(res.cookies.getAll().map((c) => [c.name, c.value])).toEqual([
+      ['sb-x-auth-token-code-verifier', ''],
+    ])
   })
 
   it('redirects to the canonical origin in production', async () => {
@@ -225,8 +219,12 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
       `${SLOT}=${SLOT_VALUE}`,
       'sb-x-auth-token=guest',
     ].join('; ')
-  const LINK = jar(sealGoogleFlow(LINK_FLOW, SLOT_VALUE))
-  const SIGN_IN = jar(sealGoogleFlow(SIGN_IN_FLOW, SLOT_VALUE))
+  // A throwaway test value, not a real secret.
+  const SECRET = 'test-auth-flow-secret-0123456789abcdef'
+  const seal = (flow: GoogleFlow, verifier = SLOT_VALUE, secret = SECRET) =>
+    sealGoogleFlow(flow, verifier, secret)
+  const LINK = jar(seal(LINK_FLOW))
+  const SIGN_IN = jar(seal(SIGN_IN_FLOW))
   const session = { access_token: 'new-at', refresh_token: 'new-rt' }
   const refreshed = { access_token: 'fresh-at', refresh_token: 'fresh-rt' }
   const converted = { id: GUEST, is_anonymous: false, user_metadata: {} }
@@ -274,6 +272,7 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
   }
 
   beforeEach(() => {
+    vi.stubEnv('AUTH_FLOW_SECRET', SECRET)
     adminSignOut.mockReset().mockResolvedValue({ error: null })
     updateUser.mockReset().mockResolvedValue({ error: null })
     refreshesAs({ data: { session: refreshed, user: converted }, error: null })
@@ -372,20 +371,22 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
       'new-at',
     ],
   ])(
-    'a refresh that returns %s: revoked, never written',
+    'a refresh that returns %s: revoked, never written, unfinished',
     async (_n, result, token) => {
       refreshesAs(result)
       const { to, res } = await get('?code=abc', LINK)
       expect(adminSignOut).toHaveBeenCalledWith(token, 'local')
-      expect(to.pathname + to.search).toBe('/sign-up?google=failed')
+      // Auth already converted the account: not "nothing changed".
+      expect(to.pathname + to.search).toBe('/sign-in?google=unfinished')
       refusedCleanly(res)
     },
   )
 
-  it('a refresh that throws: revoked, never written', async () => {
+  it('a refresh that throws: revoked, never written, unfinished', async () => {
     refreshSession.mockRejectedValue(new Error('network'))
-    const { res } = await get('?code=abc', LINK)
+    const { to, res } = await get('?code=abc', LINK)
     expect(adminSignOut).toHaveBeenCalledWith('new-at', 'local')
+    expect(to.pathname + to.search).toBe('/sign-in?google=unfinished')
     refusedCleanly(res)
   })
 
@@ -483,7 +484,7 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
   const tampered = (flow: GoogleFlow, edit: Record<string, unknown>) =>
     jar(
       JSON.stringify({
-        ...JSON.parse(sealGoogleFlow(flow, SLOT_VALUE)),
+        ...JSON.parse(seal(flow)),
         ...edit,
       }),
     )
@@ -494,13 +495,14 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
       tampered(LINK_FLOW, { mode: 'sign-in', guest: undefined }),
     ],
     ['another guest', tampered(LINK_FLOW, { guest: OTHER })],
+    ['over another verifier', jar(seal(LINK_FLOW, 'base64-b3RoZXI'))],
     [
-      'sealed under another verifier',
-      jar(sealGoogleFlow(LINK_FLOW, 'base64-b3RoZXI')),
+      'signed with another secret',
+      jar(seal(LINK_FLOW, SLOT_VALUE, 'another-secret-0123456789abcdef!!')),
     ],
     [
       'without its verifier cookie',
-      `es-google-flow=${encodeURIComponent(sealGoogleFlow(LINK_FLOW, SLOT_VALUE))}; ${SLOT}=; sb-x-auth-token=guest`,
+      `es-google-flow=${encodeURIComponent(seal(LINK_FLOW))}; ${SLOT}=; sb-x-auth-token=guest`,
     ],
   ])(
     'a flow record that is %s: refused, nothing exchanged',
@@ -509,15 +511,60 @@ describe('GET /auth/callback, Google (#18 part B)', () => {
       expect(to.pathname + to.search).toBe('/sign-in?google=failed')
       expect(exchangeCodeForSession).not.toHaveBeenCalled()
       flowCookieDeleted(res)
+      // Its flow id isn't trusted, so no verifier is touched either.
+      expect(expired(res)).toEqual([])
       expect(cookieValues(res)['sb-x-auth-token']).toBeUndefined()
     },
   )
 
-  it('an email link under a stale flow cookie still goes to /auth/confirm', async () => {
-    const { to, res } = await get(`?token_hash=${HASH}&type=signup`, LINK)
-    expect(to.pathname).toBe('/auth/confirm')
+  it('without AUTH_FLOW_SECRET, a valid-looking record is refused', async () => {
+    vi.stubEnv('AUTH_FLOW_SECRET', '')
+    const { to } = await get('?code=abc', LINK)
+    expect(to.pathname + to.search).toBe('/sign-in?google=failed')
     expect(exchangeCodeForSession).not.toHaveBeenCalled()
-    flowCookieDeleted(res)
-    expect(cookieValues(res)['sb-x-auth-token']).toBeUndefined()
+  })
+
+  // Round 2, item 2: an email link in between used to spend the record,
+  // so the Google code that followed took the generic exchange, with no
+  // guest checks.
+  it('an email link leaves the record, so the Google code after it still gets the Google checks', async () => {
+    const first = await get(`?token_hash=${HASH}&type=signup`, LINK)
+    expect(first.to.pathname).toBe('/auth/confirm')
+    expect(cookieValues(first.res)['es-google-flow']).toBeUndefined()
+    expect(exchangeCodeForSession).not.toHaveBeenCalled()
+
+    exchangedAs({ id: OTHER, is_anonymous: false })
+    const second = await get('?code=abc', LINK)
+    expect(exchangeCodeForSession).toHaveBeenCalledWith(
+      'abc',
+      { flowId: FLOW },
+      expect.any(Function),
+    )
+    expect(adminSignOut).toHaveBeenCalledWith('new-at', 'local')
+    expect(second.to.pathname + second.to.search).toBe('/sign-up?google=failed')
+    refusedCleanly(second.res)
+  })
+
+  // Round 2, item 3: a refusal expires only this flow's verifier.
+  it('a refusal keeps another flow’s slot, the index and a fixed key that isn’t this flow’s', async () => {
+    const other = `sb-x-auth-token-flow-${'f'.repeat(32)}-code-verifier`
+    const cookie = [
+      LINK,
+      `${other}=base64-b3RoZXI`,
+      'sb-x-auth-token-flows-code-verifier=base64-aW5kZXg',
+      'sb-x-auth-token-code-verifier=base64-b3RoZXI',
+    ].join('; ')
+    const { res } = await get('?error=access_denied', cookie)
+    expect(expired(res)).toEqual([SLOT])
+  })
+
+  it('a refusal also expires the fixed key while it mirrors this flow', async () => {
+    const { res } = await get(
+      '?error=access_denied',
+      `${LINK}; sb-x-auth-token-code-verifier=${SLOT_VALUE}`,
+    )
+    expect(expired(res).sort()).toEqual(
+      ['sb-x-auth-token-code-verifier', SLOT].sort(),
+    )
   })
 })

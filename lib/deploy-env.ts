@@ -4,6 +4,7 @@
  * unit-tested and shared by next.config.ts (build) and the app (runtime).
  */
 import targets from '../supabase/targets.json'
+import { GOOGLE_SIGN_IN_LIVE } from './features'
 
 type Env = Record<string, string | undefined>
 
@@ -251,7 +252,26 @@ function publicConfigProblems(env: Env): string[] {
  * Build-time guard (next.config.ts): a hosted build with the wrong project
  * or a credential where none belongs fails instead of deploying.
  */
-export function deployEnvProblems(env: Env): string[] {
+/** AUTH_FLOW_SECRET's minimum: 32 bytes (e.g. `openssl rand -base64 32`). */
+export const AUTH_FLOW_SECRET_MIN_BYTES = 32
+
+/**
+ * The server-only key that signs the Google flow record (#18 part B), or
+ * null when unset or shorter than 32 bytes. Never logged or echoed.
+ */
+export function authFlowSecretOf(env: Env): string | null {
+  const value = env.AUTH_FLOW_SECRET ?? ''
+  return Buffer.byteLength(value, 'utf8') >= AUTH_FLOW_SECRET_MIN_BYTES
+    ? value
+    : null
+}
+
+export function deployEnvProblems(
+  env: Env,
+  features: { googleSignInLive: boolean } = {
+    googleSignInLive: GOOGLE_SIGN_IN_LIVE,
+  },
+): string[] {
   // Anything in NEXT_PUBLIC_* is inlined into the browser bundle, so a
   // credential there fails every build, local ones included.
   const leak = publicLeakProblems(env)
@@ -273,6 +293,18 @@ export function deployEnvProblems(env: Env): string[] {
   } else if (!TURNSTILE_LIVE_KEY.test(siteKey)) {
     problems.push(
       'NEXT_PUBLIC_TURNSTILE_SITE_KEY is not a live site key (0x4…)',
+    )
+  }
+  // Google sign-in signs its flow record with AUTH_FLOW_SECRET: once the
+  // flag is on, production can't build without one. Only production: a
+  // preview may hold no credential, so Google stays unavailable there.
+  if (
+    vercelEnv === 'production' &&
+    features.googleSignInLive &&
+    !authFlowSecretOf(env)
+  ) {
+    problems.push(
+      `AUTH_FLOW_SECRET missing or shorter than ${AUTH_FLOW_SECRET_MIN_BYTES} bytes`,
     )
   }
   if (vercelEnv === 'preview') {

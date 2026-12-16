@@ -4,17 +4,18 @@
  *
  * Before sending the browser to Google, the action records what the
  * round trip is for in an httpOnly cookie scoped to /auth/callback: a
- * sign-in, or a guest's link (with the guest's id), plus the PKCE flow id
- * supabase-js gave it. The record is sealed with an HMAC keyed by that
- * flow's code verifier (its cookie value), so it needs no new secret and
- * is bound to the PKCE transaction: a record edited in the browser, or
- * one from another flow, doesn't open, and the callback then refuses
- * without exchanging anything. The callback exchanges the code with that
- * flow id only, reads the record once and always clears it. Supabase's
+ * sign-in, or a guest's link (with the guest's id), the PKCE flow id
+ * supabase-js gave it, and an expiry. The record is signed with an HMAC
+ * under AUTH_FLOW_SECRET, a server-only secret: the browser holds both the
+ * record and the PKCE verifier (@supabase/ssr cookies aren't httpOnly), so
+ * nothing it holds may be the key. The MAC also covers a hash of the
+ * flow's verifier cookie, so a substituted verifier fails too. A record
+ * that doesn't open is refused without any exchange. The callback
+ * exchanges the code with the record's flow id only. Supabase's
  * redirect_to stays exactly the callback URL, so the allow-list never has
  * to match a query string.
  */
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { isUuid } from '@/lib/uuid'
 import { safeNext } from './redirect'
 
@@ -35,44 +36,80 @@ const MAC = /^[0-9a-f]{64}$/
 export const isFlowId = (v: unknown): v is string =>
   typeof v === 'string' && FLOW_ID.test(v)
 
-/** The cookie that holds a flow's code verifier: <storage key>-flow-<id>-code-verifier. */
+/**
+ * The flow's verifier cookie, <storage key>-flow-<id>-code-verifier, as
+ * { name, value }, or null when absent, empty or ambiguous.
+ */
 export function verifierCookieOf(
   cookies: { name: string; value: string }[],
   flowId: string,
-): string | null {
+): { name: string; value: string } | null {
   const suffix = `-flow-${flowId}-code-verifier`
   const found = cookies.filter(
     (c) => c.name.startsWith('sb-') && c.name.endsWith(suffix),
   )
-  return found.length === 1 && found[0].value ? found[0].value : null
+  return found.length === 1 && found[0].value
+    ? { name: found[0].name, value: found[0].value }
+    : null
 }
 
-const macOf = (flow: GoogleFlow, verifier: string) =>
-  createHmac('sha256', verifier)
+/** The fixed verifier key supabase-js mirrors the latest flow into. */
+export const legacyVerifierName = (slotName: string, flowId: string) =>
+  `${slotName.slice(0, -`-flow-${flowId}-code-verifier`.length)}-code-verifier`
+
+const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
+
+const macOf = (
+  flow: GoogleFlow,
+  exp: number,
+  verifier: string,
+  secret: string,
+) =>
+  createHmac('sha256', secret)
     .update(
       JSON.stringify([
+        'es-google-flow/v1',
         flow.mode,
         flow.mode === 'link' ? flow.guest : '',
         flow.next,
         flow.flow,
+        exp,
+        sha256(verifier),
       ]),
     )
     .digest('hex')
 
-/** The cookie value: the record and its MAC under the flow's verifier. */
-export const sealGoogleFlow = (flow: GoogleFlow, verifier: string) =>
-  JSON.stringify({ ...flow, mac: macOf(flow, verifier) })
+/**
+ * The cookie value: the record, its expiry (unix seconds) and its MAC
+ * under the server secret, covering the flow's verifier too.
+ */
+export function sealGoogleFlow(
+  flow: GoogleFlow,
+  verifier: string,
+  secret: string,
+  now = Date.now(),
+) {
+  const exp = Math.floor(now / 1000) + GOOGLE_FLOW_MAX_AGE
+  return JSON.stringify({
+    ...flow,
+    exp,
+    mac: macOf(flow, exp, verifier, secret),
+  })
+}
 
 /**
  * The record the cookie holds, if it opens: strict JSON with only the
- * expected keys, a guest that is a user id, a flow id whose verifier
- * cookie is present, and a MAC that matches under that verifier. Anything
- * else is null. `next` is made safe again: it came back from the browser.
+ * expected keys, a guest that is a user id, not expired, the flow's
+ * verifier cookie present, and a MAC that matches under the secret. Else
+ * null. `next` is made safe again: it came back from the browser.
  */
 export function openGoogleFlow(
   raw: string | undefined,
   cookies: { name: string; value: string }[],
+  secret: string | null,
+  now = Date.now(),
 ): GoogleFlow | null {
+  if (!secret) return null
   if (typeof raw !== 'string' || !raw || raw.length > MAX_LENGTH) return null
   let value: unknown
   try {
@@ -86,12 +123,21 @@ export function openGoogleFlow(
   const keys = Object.keys(v).sort().join(',')
   if (typeof v.next !== 'string' || !isFlowId(v.flow)) return null
   if (typeof v.mac !== 'string' || !MAC.test(v.mac)) return null
+  const exp = v.exp
+  const nowSeconds = Math.floor(now / 1000)
+  if (
+    typeof exp !== 'number' ||
+    !Number.isSafeInteger(exp) ||
+    exp < nowSeconds ||
+    exp > nowSeconds + GOOGLE_FLOW_MAX_AGE
+  )
+    return null
   let flow: GoogleFlow
-  if (v.mode === 'sign-in' && keys === 'flow,mac,mode,next') {
+  if (v.mode === 'sign-in' && keys === 'exp,flow,mac,mode,next') {
     flow = { mode: 'sign-in', next: v.next, flow: v.flow }
   } else if (
     v.mode === 'link' &&
-    keys === 'flow,guest,mac,mode,next' &&
+    keys === 'exp,flow,guest,mac,mode,next' &&
     isUuid(v.guest)
   ) {
     flow = { mode: 'link', guest: v.guest, next: v.next, flow: v.flow }
@@ -100,7 +146,7 @@ export function openGoogleFlow(
   }
   const verifier = verifierCookieOf(cookies, flow.flow)
   if (!verifier) return null
-  const expected = Buffer.from(macOf(flow, verifier), 'hex')
+  const expected = Buffer.from(macOf(flow, exp, verifier.value, secret), 'hex')
   if (!timingSafeEqual(expected, Buffer.from(v.mac, 'hex'))) return null
   return { ...flow, next: safeNext(flow.next) }
 }
@@ -115,8 +161,11 @@ export function openGoogleFlow(
  * - email: email_exists (the Google address belongs to another account,
  *   D3; a link only).
  * - failed: anything else, a cancel at Google included. Nothing changed.
+ * - unfinished: not from Auth's query. Set by the callback when a link's
+ *   exchange succeeded (Auth has converted the account) but the session
+ *   couldn't be confirmed; the guest is told to sign in with Google.
  */
-export type GoogleOutcome = 'taken' | 'email' | 'failed'
+export type GoogleOutcome = 'taken' | 'email' | 'failed' | 'unfinished'
 
 export function googleErrorOutcome(params: URLSearchParams): GoogleOutcome {
   const codes = params.getAll('error_code')
@@ -130,6 +179,7 @@ export const GOOGLE_OUTCOMES: readonly GoogleOutcome[] = [
   'taken',
   'email',
   'failed',
+  'unfinished',
 ]
 
 /** A page's `?google=` value, or null when absent or unknown. */
@@ -169,6 +219,10 @@ export function isGoogleStartUrl(
  * address having an account only to a guest (D1, D3).
  */
 export function googleMessage(outcome: GoogleOutcome, guest: boolean) {
+  // Either page: the save may have gone through, so "nothing changed"
+  // would be wrong.
+  if (outcome === 'unfinished')
+    return 'Saving your demo with Google may have worked, but we couldn’t finish signing you in. Sign in with Google to continue: if the save went through, your demo is in that account.'
   if (!guest) {
     return outcome === 'failed'
       ? 'Google sign-in didn’t finish. Nothing changed.'

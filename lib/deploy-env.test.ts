@@ -14,6 +14,7 @@ const {
   credentialNames,
   supabaseAdminConfig,
   hasAdminConfig,
+  authFlowSecretOf,
   deployEnvProblems,
   health,
   publicCredentialNames,
@@ -506,6 +507,59 @@ describe('deployEnvProblems', () => {
 
   it('does not apply outside Vercel', () => {
     expect(deployEnvProblems({})).toEqual([])
+  })
+
+  // #18 part B: the Google flow record is signed with AUTH_FLOW_SECRET.
+  describe('AUTH_FLOW_SECRET', () => {
+    const prod = {
+      VERCEL_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: SITE_KEY,
+    }
+    const on = { googleSignInLive: true }
+    const off = { googleSignInLive: false }
+    const SECRET = 'a'.repeat(32)
+    const PROBLEM = 'AUTH_FLOW_SECRET missing or shorter than 32 bytes'
+
+    it('is required in production only once Google is live', () => {
+      expect(deployEnvProblems(prod, off)).toEqual([])
+      expect(deployEnvProblems(prod, on)).toEqual([PROBLEM])
+      expect(
+        deployEnvProblems({ ...prod, AUTH_FLOW_SECRET: SECRET }, on),
+      ).toEqual([])
+    })
+
+    it('must be at least 32 bytes, and the problem never echoes it', () => {
+      const short = 'b'.repeat(31)
+      const problems = deployEnvProblems(
+        { ...prod, AUTH_FLOW_SECRET: short },
+        on,
+      )
+      expect(problems).toEqual([PROBLEM])
+      expect(problems.join()).not.toContain(short)
+      expect(authFlowSecretOf({ AUTH_FLOW_SECRET: short })).toBeNull()
+      expect(authFlowSecretOf({ AUTH_FLOW_SECRET: SECRET })).toBe(SECRET)
+      expect(authFlowSecretOf({})).toBeNull()
+    })
+
+    it('stays a credential a preview may not hold', () => {
+      expect(
+        deployEnvProblems(
+          {
+            VERCEL_ENV: 'preview',
+            NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+            AUTH_FLOW_SECRET: SECRET,
+          },
+          on,
+        ),
+      ).toEqual(['Credentials in a preview: AUTH_FLOW_SECRET'])
+    })
+
+    it('the default reads the shipped flag (off), so merging needs no secret', () => {
+      expect(deployEnvProblems(prod)).toEqual([])
+    })
   })
 
   it('fails on Vercel when VERCEL_ENV is missing or unknown', () => {

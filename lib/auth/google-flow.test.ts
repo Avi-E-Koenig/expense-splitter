@@ -1,10 +1,14 @@
 // @vitest-environment node
+import { createHmac } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
 import {
+  GOOGLE_FLOW_MAX_AGE,
   type GoogleFlow,
   googleErrorOutcome,
   googleMessage,
   googleOutcomeOf,
   isGoogleStartUrl,
+  legacyVerifierName,
   openGoogleFlow,
   sealGoogleFlow,
 } from './google-flow'
@@ -12,6 +16,9 @@ import {
 const GUEST = '5b0b6b9e-8f1c-4a57-9d3e-2f4a1c0e7b11'
 const FLOW = '0123456789abcdef0123456789abcdef'
 const VERIFIER = 'base64-dmVyaWZpZXItb25l'
+// A throwaway test value, not a real secret.
+const SECRET = 'test-auth-flow-secret-0123456789abcdef'
+const NOW = Date.UTC(2026, 11, 16, 12)
 const jar = (flow = FLOW, value = VERIFIER) => [
   { name: `sb-127-auth-token-flow-${flow}-code-verifier`, value },
   { name: 'sb-127-auth-token', value: 'session' },
@@ -22,60 +29,102 @@ const SIGN_IN: GoogleFlow = {
   flow: FLOW,
 }
 const LINK: GoogleFlow = { mode: 'link', guest: GUEST, next: '/', flow: FLOW }
+const seal = (flow: GoogleFlow, verifier = VERIFIER, secret = SECRET) =>
+  sealGoogleFlow(flow, verifier, secret, NOW)
+const open = (
+  raw: string | undefined,
+  cookies = jar(),
+  secret: string | null = SECRET,
+) => openGoogleFlow(raw, cookies, secret, NOW)
 /** A sealed record with some fields edited after sealing. */
 const tampered = (flow: GoogleFlow, edit: Record<string, unknown>) =>
-  JSON.stringify({ ...JSON.parse(sealGoogleFlow(flow, VERIFIER)), ...edit })
+  JSON.stringify({ ...JSON.parse(seal(flow)), ...edit })
 
 describe('sealGoogleFlow / openGoogleFlow', () => {
-  it('round-trips a sign-in and a link under the flow’s verifier', () => {
-    for (const flow of [SIGN_IN, LINK])
-      expect(openGoogleFlow(sealGoogleFlow(flow, VERIFIER), jar())).toEqual(
-        flow,
+  it('round-trips a sign-in and a link under the server secret', () => {
+    for (const flow of [SIGN_IN, LINK]) expect(open(seal(flow))).toEqual(flow)
+  })
+
+  it('refuses a record signed with another secret, or with none', () => {
+    expect(
+      open(seal(LINK, VERIFIER, 'another-secret-0123456789abcdef!!')),
+    ).toBeNull()
+    expect(open(seal(LINK), jar(), null)).toBeNull()
+    expect(open(seal(LINK), jar(), '')).toBeNull()
+  })
+
+  it('refuses a substituted verifier, even with a MAC recomputed in the browser', () => {
+    // Both cookies are readable and writable in the browser: an attacker
+    // swaps in their own verifier and recomputes a MAC with what they
+    // hold (the old scheme keyed it by the verifier). Without the server
+    // secret, neither opens.
+    const theirs = 'base64-YXR0YWNrZXI'
+    expect(open(seal(LINK), jar(FLOW, theirs))).toBeNull()
+    const record = JSON.parse(seal(LINK))
+    const forged = createHmac('sha256', theirs)
+      .update(
+        JSON.stringify([
+          'es-google-flow/v1',
+          'sign-in',
+          '',
+          '/',
+          FLOW,
+          record.exp,
+        ]),
       )
+      .digest('hex')
+    expect(
+      open(
+        JSON.stringify({
+          mode: 'sign-in',
+          next: '/',
+          flow: FLOW,
+          exp: record.exp,
+          mac: forged,
+        }),
+        jar(FLOW, theirs),
+      ),
+    ).toBeNull()
   })
 
   it('refuses a record edited in the browser', () => {
     // A link turned into a sign-in would skip the guest checks.
     expect(
-      openGoogleFlow(
-        tampered(LINK, { mode: 'sign-in', guest: undefined }),
-        jar(),
-      ),
+      open(tampered(LINK, { mode: 'sign-in', guest: undefined })),
     ).toBeNull()
     expect(
-      openGoogleFlow(
-        tampered(LINK, { guest: '0f0e0d0c-0b0a-4908-8706-050403020100' }),
-        jar(),
-      ),
+      open(tampered(LINK, { guest: '0f0e0d0c-0b0a-4908-8706-050403020100' })),
     ).toBeNull()
-    expect(
-      openGoogleFlow(tampered(SIGN_IN, { next: '/elsewhere' }), jar()),
-    ).toBeNull()
-    expect(
-      openGoogleFlow(tampered(SIGN_IN, { mac: '0'.repeat(64) }), jar()),
-    ).toBeNull()
+    expect(open(tampered(SIGN_IN, { next: '/elsewhere' }))).toBeNull()
+    expect(open(tampered(SIGN_IN, { mac: '0'.repeat(64) }))).toBeNull()
+  })
+
+  it('expires, and refuses an expiry pushed out', () => {
+    const sealed = seal(LINK)
+    const later = (s: number) =>
+      openGoogleFlow(sealed, jar(), SECRET, NOW + s * 1000)
+    expect(later(GOOGLE_FLOW_MAX_AGE)).toEqual(LINK)
+    expect(later(GOOGLE_FLOW_MAX_AGE + 1)).toBeNull()
+    const exp = JSON.parse(sealed).exp
+    expect(open(tampered(LINK, { exp: exp + 3600 }))).toBeNull()
+    expect(open(tampered(LINK, { exp: String(exp) }))).toBeNull()
   })
 
   it('is bound to the PKCE flow: another flow’s or a missing verifier fails', () => {
-    const sealed = sealGoogleFlow(LINK, VERIFIER)
-    expect(openGoogleFlow(sealed, jar(FLOW, 'base64-b3RoZXI'))).toBeNull()
-    expect(
-      openGoogleFlow(sealed, jar('ffffffffffffffffffffffffffffffff')),
-    ).toBeNull()
-    expect(openGoogleFlow(sealed, [])).toBeNull()
-    expect(openGoogleFlow(sealed, jar(FLOW, ''))).toBeNull()
-    // Re-pointing the record at another flow breaks the MAC too.
+    const sealed = seal(LINK)
+    expect(open(sealed, jar('ffffffffffffffffffffffffffffffff'))).toBeNull()
+    expect(open(sealed, [])).toBeNull()
+    expect(open(sealed, jar(FLOW, ''))).toBeNull()
     const other = 'ffffffffffffffffffffffffffffffff'
-    expect(
-      openGoogleFlow(tampered(LINK, { flow: other }), jar(other)),
-    ).toBeNull()
+    expect(open(tampered(LINK, { flow: other }), jar(other))).toBeNull()
   })
 
   it('makes next safe again, after normalization', () => {
     for (const next of ['//evil.example', 'https://evil.example', '/a/..//e'])
-      expect(
-        openGoogleFlow(sealGoogleFlow({ ...SIGN_IN, next }, VERIFIER), jar()),
-      ).toEqual({ ...SIGN_IN, next: '/' })
+      expect(open(seal({ ...SIGN_IN, next }))).toEqual({
+        ...SIGN_IN,
+        next: '/',
+      })
   })
 
   it.each([
@@ -87,17 +136,21 @@ describe('sealGoogleFlow / openGoogleFlow', () => {
     ['an unknown mode', tampered(SIGN_IN, { mode: 'merge' })],
     ['no next', tampered(SIGN_IN, { next: undefined })],
     ['no mac', tampered(SIGN_IN, { mac: undefined })],
+    ['no expiry', tampered(SIGN_IN, { exp: undefined })],
     ['extra keys', tampered(SIGN_IN, { extra: 1 })],
     ['a bad flow id', tampered(SIGN_IN, { flow: '../x' })],
     ['a guest that is not a user id', tampered(LINK, { guest: 'me' })],
     ['an uppercase guest id', tampered(LINK, { guest: GUEST.toUpperCase() })],
-    [
-      'too long',
-      sealGoogleFlow({ ...SIGN_IN, next: `/${'a'.repeat(3000)}` }, VERIFIER),
-    ],
+    ['too long', seal({ ...SIGN_IN, next: `/${'a'.repeat(3000)}` })],
   ])('refuses %s', (_name, raw) => {
-    expect(openGoogleFlow(raw, jar())).toBeNull()
+    expect(open(raw)).toBeNull()
   })
+})
+
+it('legacyVerifierName is the fixed key of the slot’s storage key', () => {
+  expect(
+    legacyVerifierName(`sb-127-auth-token-flow-${FLOW}-code-verifier`, FLOW),
+  ).toBe('sb-127-auth-token-code-verifier')
 })
 
 describe('googleErrorOutcome', () => {
@@ -181,6 +234,14 @@ describe('googleMessage', () => {
       expect(googleMessage(outcome, true)).toMatch(
         /Nothing changed: you’re still a guest/,
       )
+  })
+
+  it('unfinished never says nothing changed: the save may have worked', () => {
+    for (const guest of [true, false]) {
+      expect(googleMessage('unfinished', guest)).toMatch(/may have worked/)
+      expect(googleMessage('unfinished', guest)).not.toMatch(/Nothing changed/)
+    }
+    expect(googleOutcomeOf('unfinished')).toBe('unfinished')
   })
 
   it('a sign-in that didn’t finish changed nothing', () => {
