@@ -63,13 +63,22 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+/** Advance fake time in small steps until p settles. */
+async function settle<T>(p: Promise<T>): Promise<T> {
+  let done = false
+  void p.finally(() => (done = true))
+  while (!done) await vi.advanceTimersByTimeAsync(10)
+  return p
+}
+
 const bounded = (base: typeof fetch) => boundedAuthFetch(() => base)
 
 describe('boundedAuthFetch', () => {
   it('passes an upkeep answer through untouched', async () => {
-    const ok = Response.json({ access_token: 'x' })
-    const f = bounded(vi.fn(async () => ok))
-    expect(await f(REFRESH, post)).toBe(ok)
+    const f = bounded(vi.fn(async () => Response.json({ access_token: 'x' })))
+    const res = await f(REFRESH, post)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ access_token: 'x' })
   })
 
   it('a hung attempt is abandoned at 3 s as a network error (auth-js retries)', async () => {
@@ -118,6 +127,51 @@ describe('boundedAuthFetch', () => {
     expect(base).toHaveBeenCalledTimes(2)
   })
 
+  it('headers then a stalled body: abandoned in time, not counted as an answer', async () => {
+    const base = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('{"access_'))
+          init?.signal?.addEventListener('abort', () =>
+            c.error(new DOMException('aborted', 'AbortError')),
+          )
+        },
+      })
+      return new Response(body, { status: 200 })
+    })
+    const f = bounded(base)
+    const t0 = Date.now()
+    // auth-js's loop: retry after its backoff until a final answer.
+    let res: Response | null = null
+    for (let n = 1; !res; n++) {
+      res = await settle(f(REFRESH, post).catch(() => null))
+      if (!res) await vi.advanceTimersByTimeAsync(200 * 2 ** (n - 1))
+    }
+    expect(res.status).toBe(408)
+    expect(Date.now() - t0).toBeLessThanOrEqual(AUTH_REFRESH_BUDGET_MS)
+    expect(base).toHaveBeenCalledTimes(2)
+  })
+
+  it('immediate network failures: 408 within the budget, sleeps included', async () => {
+    const starts: number[] = []
+    const t0 = Date.now()
+    const f = bounded(
+      vi.fn(async () => {
+        starts.push(Date.now() - t0)
+        throw new TypeError('fetch failed')
+      }),
+    )
+    let res: Response | null = null
+    for (let n = 1; !res; n++) {
+      res = await f(REFRESH, post).catch(() => null)
+      if (!res) await vi.advanceTimersByTimeAsync(200 * 2 ** (n - 1))
+    }
+    expect(res.status).toBe(408)
+    // auth-js alone: 0/200/600/1400/3000, then 6200 before giving up.
+    expect(starts).toEqual([0, 200, 600, 1400, 3000])
+    expect(Date.now() - t0).toBe(3000)
+  })
+
   it("the caller's own abort still aborts, as an error", async () => {
     const f = bounded(hang)
     const c = new AbortController()
@@ -127,18 +181,17 @@ describe('boundedAuthFetch', () => {
     await settled
   })
 
-  it('a real network error is passed on unchanged', async () => {
+  it('a real network error with room left is passed on unchanged', async () => {
     const boom = new TypeError('fetch failed')
     const f = bounded(vi.fn(async () => Promise.reject(boom)))
     await expect(f(REFRESH, post)).rejects.toBe(boom)
   })
 
   it('calls a person starts are neither timed nor counted', async () => {
-    const ok = Response.json({})
     const base = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes('password')
         ? hang(input, init)
-        : Promise.resolve(ok),
+        : Promise.resolve(Response.json({ ok: 1 })),
     )
     const f = bounded(base as typeof fetch)
     let done = false
@@ -146,6 +199,6 @@ describe('boundedAuthFetch', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(done).toBe(false)
     // A minute of sign-in didn't spend the upkeep budget.
-    expect(await f(REFRESH, post)).toBe(ok)
+    expect(await (await f(REFRESH, post)).json()).toEqual({ ok: 1 })
   })
 })
