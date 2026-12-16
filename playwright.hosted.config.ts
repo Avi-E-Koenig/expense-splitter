@@ -13,6 +13,10 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: process.env.BASE_URL ?? 'http://localhost:3100',
+    // Off, and never uploaded: they would hold token hashes and passwords.
+    trace: 'off',
+    screenshot: 'off',
+    video: 'off',
     ...devices['Desktop Chrome'],
   },
 })
