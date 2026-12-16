@@ -25,12 +25,14 @@
 # scripts/configure-prod-auth.sh C.
 set -euo pipefail
 
+# Exactly no argument, or exactly one --settings-only: anything else could
+# fall through to the probes.
 settings_only=false
-case "${1-}" in
-  "") ;;
-  --settings-only) settings_only=true ;;
-  *) echo "usage: scripts/check-prod-auth.sh [--settings-only]" >&2; exit 1 ;;
-esac
+if (($# == 1)) && [[ "$1" == --settings-only ]]; then
+  settings_only=true
+elif (($# != 0)); then
+  echo "usage: scripts/check-prod-auth.sh [--settings-only]" >&2; exit 1
+fi
 for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY; do
   [[ -n "${!name-}" ]] || { echo "prod auth: FAIL: $name is not set" >&2; exit 1; }
 done
@@ -43,9 +45,11 @@ prod_ref="$(node -p 'require("./supabase/targets.json").production')"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# Every curl starts with -q, so no ~/.curlrc can add a request or change
+# the method.
 api() { # <method> <path> [json body]: prints "<http status> <error_code>"
   local status
-  status="$(curl -s --max-redirs 0 --max-time 30 -X "$1" \
+  status="$(curl -q -s --max-redirs 0 --max-time 30 -X "$1" \
     -H "apikey: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}" -H 'Content-Type: application/json' \
     ${3:+--data "$3"} -o "$tmp/body" -w '%{http_code}' "${NEXT_PUBLIC_SUPABASE_URL}$2")"
   # Only the error code leaves the body: a success would hold a session.
@@ -59,7 +63,7 @@ api() { # <method> <path> [json body]: prints "<http status> <error_code>"
 }
 
 errors=()
-settings="$(curl -sf --max-redirs 0 --max-time 30 \
+settings="$(curl -q -sf --max-redirs 0 --max-time 30 \
   -H "apikey: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}" \
   "${NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings")" ||
   { echo "prod auth: FAIL: settings endpoint unreachable" >&2; exit 1; }
