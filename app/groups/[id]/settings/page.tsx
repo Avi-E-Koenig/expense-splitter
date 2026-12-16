@@ -7,12 +7,15 @@ import {
   currentUserId,
   isGroupOwner,
   loadDashboard,
+  loadGroupCategories,
   loadGroupList,
 } from '@/lib/dashboard/queries'
 import { money } from '@/lib/dashboard/present'
+import { expensesByCategory } from '@/lib/groups/categories'
 import { SUPPORTED_CURRENCIES } from '@/lib/money/currencies'
 import { isUuid } from '@/lib/uuid'
 import { Avatar } from '../../_components/money'
+import { CategoriesManager } from '../../_components/manage/categories-manager'
 import { DeleteGroup } from '../../_components/manage/delete-group'
 import { GroupDetailsForm } from '../../_components/manage/group-details-form'
 import {
@@ -48,7 +51,8 @@ export default function SettingsPage({
 
 /**
  * Group settings (#16). The owner manages the group here; any other
- * member sees the same details and members, read-only. Ownership is
+ * member sees the same details and members, read-only. Categories (#14)
+ * are every member's to manage, as their RPCs allow. Ownership is
  * decided on the server (isGroupOwner, from the verified user id); every
  * write RPC checks it again.
  */
@@ -58,11 +62,12 @@ async function Settings({
   await connection()
   const id = (await params).id.toLowerCase()
   if (!isUuid(id)) notFound()
-  const [dashboard, userId, owner, groups] = await Promise.all([
+  const [dashboard, userId, owner, groups, categories] = await Promise.all([
     loadDashboard(id),
     currentUserId(),
     isGroupOwner(id),
     loadGroupList(),
+    loadGroupCategories(id),
   ])
   // Like the group page: anyone who isn't a member gets a 404.
   if (!dashboard || !userId) notFound()
@@ -86,6 +91,21 @@ async function Settings({
   const settled =
     balances !== null && members.every((m) => balances.get(m.id)?.net === 0n)
   const next = groups.find((g) => g.id !== id)
+  // The delete confirm's counts: from the snapshot's full activity, at
+  // the revision the delete will name (expensesByCategory).
+  const byName = expensesByCategory(activity)
+  const counts = Object.fromEntries(
+    categories.filter((c) => c.own).map((c) => [c.id, byName.get(c.name) ?? 0]),
+  )
+  const categoriesManager = (
+    <CategoriesManager
+      userId={userId}
+      groupId={id}
+      ledgerRevision={dashboard.ledgerRevision}
+      categories={categories}
+      counts={counts}
+    />
+  )
 
   return (
     <div className="space-y-6">
@@ -109,6 +129,7 @@ async function Settings({
             currencyLocked={activity.length > 0}
           />
           <MembersManager userId={userId} groupId={id} members={managed} />
+          {categoriesManager}
           <DeleteGroup
             userId={userId}
             group={group}
@@ -120,7 +141,10 @@ async function Settings({
           />
         </>
       ) : (
-        <ReadOnly group={group} members={managed} />
+        <>
+          <ReadOnly group={group} members={managed} />
+          {categoriesManager}
+        </>
       )}
     </div>
   )
@@ -137,7 +161,8 @@ function ReadOnly({
   return (
     <>
       <p className="rounded-md bg-bg-secondary p-3 text-sm">
-        Only the group’s owner can change these settings.
+        Only the group’s owner can change its details and members, or delete it.
+        Anyone in the group can add and delete categories.
       </p>
       <section
         aria-labelledby="details"

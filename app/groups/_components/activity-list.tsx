@@ -27,7 +27,7 @@ import { Avatar, Money } from './money'
 // A Map, not an object: a name like "constructor" must not find an
 // inherited property. Anything else (custom categories, #13) gets
 // Ellipsis until they get a picker.
-const CATEGORY_ICONS = new Map<string, LucideIcon>([
+export const CATEGORY_ICONS = new Map<string, LucideIcon>([
   ['utensils', Utensils],
   ['car', Car],
   ['bed', Bed],
