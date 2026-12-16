@@ -71,7 +71,10 @@ begin
     if p_type = 'exact' and v collate "C" ~ '^(0|[1-9][0-9]{0,14})$' then
       w := w || v::bigint;
     elsif p_type = 'percentage'
-          and v collate "C" ~ '^(0|[1-9][0-9]{0,2})(\.[0-9]{1,2})?$' then
+          and v collate "C" ~ '^(0|[1-9][0-9]{0,2})(\.[0-9]{1,2})?$'
+          -- One member over 100% is its own bad value, not a bad total.
+          and (split_part(v, '.', 1)
+               || rpad(split_part(v, '.', 2), 2, '0'))::bigint <= 10000 then
       m := split_part(v, '.', 2);
       w := w || (split_part(v, '.', 1) || rpad(m, 2, '0'))::bigint;
     elsif p_type = 'shares' and v collate "C" ~ '^(0|[1-9][0-9]{0,3})$'
