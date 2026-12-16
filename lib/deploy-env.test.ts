@@ -86,6 +86,7 @@ describe('credentialNames', () => {
 
   it('allows only the listed Vercel system tokens, not any VERCEL_ name (#38)', () => {
     expect(credentialNames({ VERCEL_OIDC_TOKEN: 'x' })).toEqual([])
+    expect(credentialNames({ VERCEL_ARTIFACTS_TOKEN: 'x' })).toEqual([])
     expect(credentialNames({ VERCEL_SOME_NEW_TOKEN: 'x' })).toEqual([
       'VERCEL_SOME_NEW_TOKEN',
     ])

@@ -98,7 +98,13 @@ export function supabaseRefOf(env: Env): string | null {
  * that Vercel itself injects into every deployment, previews included (#38).
  * By exact name: a new VERCEL_*_TOKEN is not trusted until it's listed.
  */
-const VERCEL_SYSTEM_TOKENS = new Set(['VERCEL_OIDC_TOKEN'])
+const VERCEL_SYSTEM_TOKENS = new Set([
+  // Runtime: the deployment's OIDC identity token.
+  'VERCEL_OIDC_TOKEN',
+  // Build: Vercel's remote-cache token. Found by this rule in the preview
+  // build of #98 (dpl_EjBQ4EBKWJppaFocuCiqJsJtVVVk).
+  'VERCEL_ARTIFACTS_TOKEN',
+])
 
 /** Names (never values) of set variables that look like credentials. */
 export function credentialNames(env: Env): string[] {
