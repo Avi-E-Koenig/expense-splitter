@@ -26,12 +26,20 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
   await page.addInitScript(() => {
     const w = window as unknown as {
       __cls: number
+      __total: number
       __lcp: number
       __shifts: string[]
     }
+    // CLS as Chrome defines it: the largest session window. A window
+    // takes shifts less than 1 s apart, for at most 5 s; the total of
+    // every shift is reported apart.
     w.__cls = 0
+    w.__total = 0
     w.__lcp = 0
     w.__shifts = []
+    let windowValue = 0
+    let windowStart = -Infinity
+    let windowLast = -Infinity
     const describe = (n: Node | null) => {
       if (!(n instanceof Element)) return String(n?.nodeName)
       const label =
@@ -48,7 +56,18 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
         sources: { node: Node | null }[]
       })[]) {
         if (e.hadRecentInput) continue
-        w.__cls += e.value
+        w.__total += e.value
+        if (
+          e.startTime - windowLast < 1000 &&
+          e.startTime - windowStart < 5000
+        ) {
+          windowValue += e.value
+        } else {
+          windowValue = e.value
+          windowStart = e.startTime
+        }
+        windowLast = e.startTime
+        w.__cls = Math.max(w.__cls, windowValue)
         // Which elements moved: for docs/perf.md and diagnosis.
         w.__shifts.push(
           `${e.value.toFixed(4)} at ${Math.round(e.startTime)} ms: ${e.sources.map((s) => describe(s.node)).join(' | ')}`,
@@ -86,9 +105,10 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
   )
   // Let any late shift land before reading.
   await page.waitForTimeout(500)
-  const { cls, lcp, ttfb, shifts } = await page.evaluate(() => {
+  const { cls, total, lcp, ttfb, shifts } = await page.evaluate(() => {
     const w = window as unknown as {
       __cls: number
+      __total: number
       __lcp: number
       __shifts: string[]
     }
@@ -97,6 +117,7 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
     )[0] as PerformanceNavigationTiming
     return {
       cls: w.__cls,
+      total: w.__total,
       lcp: w.__lcp,
       ttfb: nav.responseStart,
       shifts: w.__shifts,
@@ -104,7 +125,7 @@ test('the group page: no layout shift over load, streaming and a row opened; LCP
   })
   // Printed for docs/perf.md.
   console.log(
-    `group page perf: CLS ${cls.toFixed(4)} (${loadCls.toFixed(4)} before the row opened), LCP ${Math.round(lcp)} ms, TTFB ${Math.round(ttfb)} ms`,
+    `group page perf: CLS ${cls.toFixed(4)} (largest session window; ${loadCls.toFixed(4)} before the row opened), total shift ${total.toFixed(4)}, LCP ${Math.round(lcp)} ms, TTFB ${Math.round(ttfb)} ms`,
   )
   console.log(`group page shifts:\n${shifts.join('\n')}`)
   expect(cls, 'cumulative layout shift').toBeLessThanOrEqual(CLS_BUDGET)
