@@ -35,6 +35,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByLabel('Your name in this group').fill('Sam')
       await page.getByRole('button', { name: 'Create group' }).click()
       await expect(page).toHaveURL(GROUP_URL)
+      // The client navigation streams the new page's title in.
+      await expect(page).toHaveTitle('Axe check · Expense Splitter')
       await expectNoAxeViolations(page, 'group: welcome')
 
       await page.goto(`${page.url()}/settings`)

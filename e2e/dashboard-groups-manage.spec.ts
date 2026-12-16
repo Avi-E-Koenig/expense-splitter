@@ -70,7 +70,9 @@ test('create → add members → first expense', async ({ page, baseURL }) => {
   await expect(welcome).toContainText('(done)')
   // The sidebar lists it.
   await expect(
-    page.getByRole('navigation', { name: 'Groups' }).getByText(name),
+    page
+      .getByRole('navigation', { name: 'Groups' })
+      .getByRole('link', { name: new RegExp(`^${name} `) }),
   ).toBeVisible()
 
   await page.locator('#add-expense-button').click()
@@ -133,7 +135,9 @@ test('rename, remove at zero, re-add restores, currency, delete', async ({
   await expect(page).toHaveURL(GROUP_URL)
   expect(page.url()).not.toBe(url)
   await expect(
-    page.getByRole('navigation', { name: 'Groups' }).getByText(name),
+    page
+      .getByRole('navigation', { name: 'Groups' })
+      .getByRole('link', { name: new RegExp(`^${name} `) }),
   ).toHaveCount(0)
   await page.goto(url)
   await expect(page.getByText(/could not be found|404/i).first()).toBeVisible()
