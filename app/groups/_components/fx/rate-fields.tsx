@@ -194,8 +194,8 @@ export function RatePreview({
         </label>
         <p id={`${rateId}-hint`} className="text-text-secondary">
           {required
-            ? `No market rate available. Enter how many ${currencyName(to)} 1 ${currencyName(from)} was worth.`
-            : `How many ${currencyName(to)} 1 ${currencyName(from)} was worth.`}
+            ? `No market rate available. Enter what 1 ${from} (${currencyName(from)}) was worth in ${to} (${currencyName(to)}).`
+            : `What 1 ${from} (${currencyName(from)}) was worth in ${to} (${currencyName(to)}).`}
         </p>
         <div className="flex items-center gap-2">
           <span aria-hidden="true" className="shrink-0 font-mono">
