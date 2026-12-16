@@ -419,6 +419,12 @@ describe('a payment in another currency (#12)', () => {
     )
   })
 
+  it('refuses a typed rate with spaces rather than trimming it (§3)', () => {
+    const d = pay('10', ' 1.1 ')
+    expect(validateSettleDraft(d, ctx, view(d)).rate).toMatch(/like 0\.0067/)
+    expect(() => toSettleRequest(d, ctx, id(50))).toThrow()
+  })
+
   it('round-trips a stored request', () => {
     const args = toSettleRequest(pay('10', '1.1'), ctx, id(50))
     expect(settleDraftFromRequest(args, ctx)).toMatchObject({

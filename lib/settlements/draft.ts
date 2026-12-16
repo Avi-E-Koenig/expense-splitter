@@ -334,9 +334,10 @@ export function toSettleRequest(
   }
   const note = draft.note.trim()
   const currency = settleCurrency(draft, ctx)
-  // A typed rate (#12), canonical ("0.50" → "0.5"), for a foreign
-  // currency only (the RPC refuses one for the group's).
-  const manual = (draft.manualRate ?? '').trim()
+  // A typed rate (#12), validated as typed (no trimming: " 0.5 " is
+  // refused, §3), then canonical ("0.50" → "0.5"), for a foreign currency
+  // only (the RPC refuses one for the group's).
+  const manual = draft.manualRate ?? ''
   return {
     p_group_id: ctx.groupId,
     p_request_id: requestId,

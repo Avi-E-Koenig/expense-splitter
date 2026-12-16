@@ -204,9 +204,10 @@ export function toRequest(
   const participants = participantsInOrder(draft, ctx)
   const notes = draft.notes.trim()
   const currency = draftCurrency(draft, ctx)
-  // A typed rate (#12), canonical so "0.50" and "0.5" are the same save:
+  // A typed rate (#12), validated as typed (no trimming: " 0.5 " is
+  // refused, §3), then canonical so "0.50" and "0.5" are the same save:
   // only for a foreign currency (the RPC refuses one for the group's).
-  const manual = (draft.manualRate ?? '').trim()
+  const manual = draft.manualRate ?? ''
   const rate =
     currency !== ctx.currency && manual !== ''
       ? { p_manual_rate: canonicalManualRate(manual) }

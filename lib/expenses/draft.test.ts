@@ -297,8 +297,12 @@ describe('a foreign currency (#12)', () => {
     })
     expect(toRequest(jpy, ctx, id(7))).not.toHaveProperty('p_manual_rate')
     expect(
-      toRequest({ ...jpy, manualRate: ' 0.00700 ' }, ctx, id(7)).p_manual_rate,
+      toRequest({ ...jpy, manualRate: '0.00700' }, ctx, id(7)).p_manual_rate,
     ).toBe('0.007')
+    // Validated as typed, never trimmed (§3): spaces are no rate.
+    expect(() =>
+      toRequest({ ...jpy, manualRate: ' 0.007 ' }, ctx, id(7)),
+    ).toThrow()
     // The group's own currency never sends one (FX_RATE_NOT_ALLOWED).
     expect(
       toRequest(draft({ manualRate: '1.1' }), ctx, id(7)),

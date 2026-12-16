@@ -157,6 +157,14 @@ describe('rateView', () => {
     })
   })
 
+  it('refuses a rate with spaces, as the RPC does (§3), not trimmed', () => {
+    for (const text of [' 0.5 ', ' 0.007', '0.007 ', '\t0.007']) {
+      const v = view({ manualText: text })
+      expect(v).toMatchObject({ rate: null, converted: null })
+      expect(rateError(v)).toMatch(/like 0\.0067/)
+    }
+  })
+
   const far = (manualText: string, market = '0.0067') => {
     const v = view({
       manualText,

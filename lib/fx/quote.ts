@@ -146,7 +146,9 @@ export function rateView(input: {
       : quote.kind === 'missing'
         ? 'missing'
         : 'unknown'
-  const text = input.manualText.trim()
+  // Validated as typed: " 0.5 " is refused here as by the RPC (§3); only
+  // an empty field means "no manual rate".
+  const text = input.manualText
   let manual: Extract<RateView, { kind: 'foreign' }>['manual'] = null
   if (text !== '') {
     try {
