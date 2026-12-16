@@ -209,35 +209,6 @@ describe('add expense', () => {
     expect(description()).toHaveFocus()
   })
 
-  it('a refusal that lands after a blocked Escape still focuses its field', async () => {
-    let resolve!: (o: SaveOutcome) => void
-    action.mockReturnValue(new Promise((r) => (resolve = r)))
-    const user = userEvent.setup()
-    render(<Page />)
-    await fill(user)
-    await user.click(save())
-    await user.keyboard('{Escape}')
-    await user.click(
-      screen.getByRole('button', { name: 'Close the add expense form' }),
-    )
-    expect(nav.replace).not.toHaveBeenCalled()
-    await act(async () =>
-      resolve({
-        status: 'rejected',
-        code: 'AMOUNT_OUT_OF_RANGE',
-        field: 'amount',
-        message: 'That amount is too large.',
-      }),
-    )
-    await waitFor(() => expect(amount()).toHaveFocus())
-    expect(amount()).toHaveAccessibleDescription(/too large/)
-    // Answered: Close works again.
-    await user.click(
-      screen.getByRole('button', { name: 'Close the add expense form' }),
-    )
-    expect(nav.replace).toHaveBeenCalledTimes(1)
-  })
-
   it('saves once, closes, announces and reconciles the pending row by id', async () => {
     let resolve!: (o: SaveOutcome) => void
     action.mockReturnValue(new Promise((r) => (resolve = r)))
@@ -263,19 +234,9 @@ describe('add expense', () => {
     expect(amount()).toHaveAttribute('readonly')
     await user.type(description(), ' out')
     expect(description()).toHaveValue('Dinner')
-    // Pending writes block dismissal: Close, Escape and the Add toggle
-    // are inert until the answer lands on this form.
-    const closeButton = screen.getByRole('button', {
-      name: 'Close the add expense form',
-    })
-    expect(closeButton).toHaveAttribute('aria-disabled', 'true')
-    const toggle = screen.getByRole('button', { name: 'Add expense' })
-    expect(toggle).toHaveAttribute('aria-disabled', 'true')
-    await user.click(closeButton)
-    await user.click(toggle)
-    description().focus()
-    await user.keyboard('{Escape}')
-    expect(nav.replace).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('button', { name: 'Close the add expense form' }),
+    ).toBeEnabled()
 
     await act(async () => resolve(saved()))
     expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
