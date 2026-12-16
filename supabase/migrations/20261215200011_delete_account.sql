@@ -8,8 +8,13 @@
 --
 -- account_deletion_preview() says what would happen; delete_account_data()
 -- does it and returns the same shape; a re-run finds nothing and returns
--- [] with no writes. Both are no-argument SECURITY DEFINERs on auth.uid():
--- there is no target to forge.
+-- [] with no deletions. Both are SECURITY DEFINERs on auth.uid(): there is
+-- no target to forge. delete_account_data(p_plan) also enforces (GPT on
+-- #114) a sign-in under 10 minutes old, read from the JWT's amr
+-- (REAUTH_REQUIRED), so calling it straight through PostgREST can't skip
+-- the app's rule; and the plan the user confirmed: the preview's `plan`
+-- hash must match the plan recomputed under the locks (PLAN_CHANGED), so a
+-- promised transfer can't silently become a deletion.
 
 alter table public.members add column account_deleted_at timestamptz;
 -- members has column grants (every column but email): a new column needs
@@ -101,6 +106,60 @@ $$;
 revoke all on function public.account_deletion_caller(uuid)
   from public, anon, authenticated, service_role;
 
+-- Deletion started (#19's claim, W18): set by delete_account_data in the
+-- same transaction as the anonymisation, gone by cascade with the Auth
+-- user. While it exists, email linking must not link the dying account.
+-- Internal: RLS on, no policy, no grant (like guest_seeds).
+create table public.account_deletions (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  started_at timestamptz not null default now()
+);
+alter table public.account_deletions enable row level security;
+revoke all on public.account_deletions
+  from public, anon, authenticated, service_role;
+
+-- True when the caller's latest sign-in (the newest amr timestamp in the
+-- JWT; Supabase keeps it through refreshes) is under 600 s old, with 60 s
+-- of clock skew. Anything missing or malformed is false: fail closed.
+create function public.account_deletion_fresh()
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce((
+    select max((e ->> 'timestamp')::numeric)
+      from jsonb_array_elements(
+             case when jsonb_typeof(auth.jwt() -> 'amr') = 'array'
+                  then auth.jwt() -> 'amr' else '[]'::jsonb end) e
+     where jsonb_typeof(e) = 'object'
+       and jsonb_typeof(e -> 'timestamp') = 'number'
+  ) between extract(epoch from now()) - 600
+        and extract(epoch from now()) + 60, false)
+$$;
+revoke all on function public.account_deletion_fresh()
+  from public, anon, authenticated, service_role;
+
+-- The plan as the user confirms it: per owned group, in id order, the
+-- successor's user id, or "delete" plus whether it's unsettled (consent
+-- to deleting a settled group isn't consent to deleting debts). Names and
+-- a transfer's balances are left out: they change without changing what
+-- happens. sha256 hex.
+create function public.account_deletion_plan_hash(who uuid)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select encode(pg_catalog.sha256(convert_to(coalesce(string_agg(
+           p.group_id::text || '>' || coalesce(p.successor_user::text,
+             'delete:' || p.unsettled::text),
+           ',' order by p.group_id), ''), 'UTF8')), 'hex')
+    from public.account_deletion_plan(who) p
+$$;
+revoke all on function public.account_deletion_plan_hash(uuid)
+  from public, anon, authenticated, service_role;
+
 create function public.account_deletion_preview()
 returns jsonb
 language plpgsql
@@ -112,22 +171,25 @@ declare
   uid uuid := auth.uid();
 begin
   if not public.account_deletion_caller(uid) then
-    return '[]'::jsonb;
+    return jsonb_build_object('plan', null, 'groups', '[]'::jsonb);
   end if;
-  return coalesce((
-    select jsonb_agg(jsonb_build_object(
-             'group_id', p.group_id,
-             'name', p.name,
-             'outcome', case when p.successor_user is null
-                             then 'delete' else 'transfer' end,
-             'successor_display_name', p.successor_display_name,
-             'unsettled', p.unsettled)
-           order by p.name, p.group_id)
-      from public.account_deletion_plan(uid) p), '[]'::jsonb);
+  -- `plan` goes back to delete_account_data with the user's confirmation.
+  return jsonb_build_object(
+    'plan', public.account_deletion_plan_hash(uid),
+    'groups', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'group_id', p.group_id,
+               'name', p.name,
+               'outcome', case when p.successor_user is null
+                               then 'delete' else 'transfer' end,
+               'successor_display_name', p.successor_display_name,
+               'unsettled', p.unsettled)
+             order by p.name, p.group_id)
+        from public.account_deletion_plan(uid) p), '[]'::jsonb));
 end
 $$;
 
-create function public.delete_account_data()
+create function public.delete_account_data(p_plan text)
 returns jsonb
 language plpgsql
 volatile
@@ -144,6 +206,9 @@ begin
   if not public.account_deletion_caller(uid) then
     return '[]'::jsonb;
   end if;
+  if not public.account_deletion_fresh() then
+    raise exception 'REAUTH_REQUIRED' using errcode = '42501';
+  end if;
 
   -- Locks: the owned-groups lock first (as create_group and seed_guest
   -- take it), then every affected group's ledger lock, owned and
@@ -157,6 +222,19 @@ begin
   foreach gid in array coalesce(affected, '{}') loop
     perform public.lock_group_ledger(gid);
   end loop;
+
+  -- Deletion has started (#19's claim checks this under the same lock).
+  -- Also on a re-run, so a retry keeps linking blocked.
+  insert into public.account_deletions (user_id) values (uid)
+  on conflict (user_id) do update set started_at = now();
+
+  -- The confirmed plan, checked under the locks. Skipped when nothing is
+  -- left to do (a retry after the data step already ran): there's no
+  -- plan to change, and the retry must not need a new confirmation.
+  if affected is not null
+     and p_plan is distinct from public.account_deletion_plan_hash(uid) then
+    raise exception 'PLAN_CHANGED' using errcode = '22023';
+  end if;
 
   -- The plan, read after the locks, is also the answer.
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -203,10 +281,10 @@ end
 $$;
 
 revoke all on function public.account_deletion_preview(),
-  public.delete_account_data()
+  public.delete_account_data(text)
   from public, anon, authenticated, service_role;
 grant execute on function public.account_deletion_preview(),
-  public.delete_account_data()
+  public.delete_account_data(text)
   to authenticated;
 
 -- The snapshot: members[].account_deleted, for "(deleted account)".
