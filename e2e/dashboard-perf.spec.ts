@@ -27,6 +27,8 @@ function observeVitals() {
     __cls: number
     __total: number
     __lcp: number
+    __lcpElement: string
+    __lcpNode: Element | null
     __shifts: string[]
   }
   // CLS as Chrome defines it: the largest session window. A window
@@ -35,6 +37,8 @@ function observeVitals() {
   w.__cls = 0
   w.__total = 0
   w.__lcp = 0
+  w.__lcpElement = 'none'
+  w.__lcpNode = null
   w.__shifts = []
   let windowValue = 0
   let windowStart = -Infinity
@@ -71,7 +75,15 @@ function observeVitals() {
     }
   }).observe({ type: 'layout-shift', buffered: true })
   new PerformanceObserver((list) => {
-    for (const e of list.getEntries()) w.__lcp = e.startTime
+    for (const e of list.getEntries() as (PerformanceEntry & {
+      element: Element | null
+    })[]) {
+      w.__lcp = e.startTime
+      // The entry's element as it was when it painted, and the node, to
+      // tell later whether it is still in the page.
+      w.__lcpElement = describe(e.element)
+      w.__lcpNode = e.element
+    }
   }).observe({ type: 'largest-contentful-paint', buffered: true })
 }
 
@@ -160,19 +172,24 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
   // A throttled load is slow by design.
   test.setTimeout(120_000)
   await page.addInitScript(observeVitals)
-  // LCP can be the skeleton, which the dashboard then replaces (run 1:
-  // LCP = FCP, its element gone). So also time the dashboard itself: the
-  // frame after its Member balances heading enters the DOM.
+  // LCP can land on the skeleton, which the dashboard then replaces, so
+  // also time the dashboard itself: the Member balances heading rendered
+  // and visible (not just inserted, which streaming does inside a hidden
+  // Suspense boundary). Checked every frame; recorded after that frame's
+  // paint (a task queued from rAF runs once the frame is presented).
   await page.addInitScript(() => {
     const w = window as unknown as { __content: number }
     w.__content = 0
-    const seen = () => {
-      if (w.__content || !document.getElementById('member-balances')) return
-      requestAnimationFrame(() => (w.__content = performance.now()))
-      observer.disconnect()
+    const check = () => {
+      const h = document.getElementById('member-balances')
+      const box = h?.getBoundingClientRect()
+      if (h && box && box.width > 0 && box.height > 0 && h.checkVisibility()) {
+        setTimeout(() => (w.__content = performance.now()), 0)
+        return
+      }
+      requestAnimationFrame(check)
     }
-    const observer = new MutationObserver(seen)
-    observer.observe(document, { childList: true, subtree: true })
+    requestAnimationFrame(check)
   })
   const { owner } = dashboardGuests()
   await signInAs(page.context(), baseURL, owner)
@@ -208,25 +225,21 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
       const w = window as unknown as {
         __cls: number
         __lcp: number
+        __lcpElement: string
+        __lcpNode: Element | null
         __content: number
       }
       const nav = performance.getEntriesByType(
         'navigation',
       )[0] as PerformanceNavigationTiming
       const paint = performance.getEntriesByName('first-contentful-paint')[0]
-      const last = performance
-        .getEntriesByType('largest-contentful-paint')
-        .at(-1) as (PerformanceEntry & { element?: Element | null }) | undefined
-      const el = last?.element
       return {
         lcp: w.__lcp,
         fcp: paint?.startTime ?? 0,
         ttfb: nav.responseStart,
         cls: w.__cls,
         content: w.__content,
-        lcpElement: el
-          ? `${el.tagName}.${(el.getAttribute('class') ?? '').slice(0, 50)} "${(el.textContent ?? '').slice(0, 40)}"`
-          : 'none',
+        lcpElement: `${w.__lcpElement}${w.__lcpNode && !w.__lcpNode.isConnected ? ' (since removed)' : ''}`,
       }
     },
   )
