@@ -48,7 +48,7 @@ Our email templates (`supabase/templates/`, used by the local stack and set in p
 
 `/auth/callback` is the only redirect URL on the production allow-list. It accepts:
 
-- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can.
+- `?code=…`: OAuth and PKCE email links opened in the same browser. Exchanged at once: only the browser holding the code verifier can. A Google round trip is told apart by its flow cookie (below).
 - `?token_hash=…&type=…`: email links that work on any device. **Not used on GET** (a mail scanner or a forged link would sign someone in): forwarded to `/auth/confirm`, which signs in only when its button POSTs, and first says what continuing replaces if someone (an account or a guest) is signed in. The button sends who was signed in at render; if that changed by the press, nothing is verified and the page asks again.
 - A failed code exchange clears only the spent PKCE verifier cookie, never an existing session.
 - Anything else (a Supabase `?error=`, a repeated parameter, both a code and a token, a type other than `signup`, `recovery` or `email_change`): `/sign-in?error=link`, never echoing Supabase's message.
@@ -80,6 +80,19 @@ The plan and decisions are in [guest-upgrade.md](guest-upgrade.md). The same use
 - **Abandoned:** with the session still in the browser, every page leads back to the password page. Without it, password sign-in fails; its message points to "Forgot your password?", whose link finishes the save.
 - The header shows a guest "Save your demo" and no "Sign out": signing a guest out loses the demo.
 - The `email_change` template has a branch for a guest, who has no old address. Production gets it from batch D: re-run it after a template change.
+
+## Google sign-in (#18 part B)
+
+Behind `GOOGLE_SIGN_IN_LIVE` in `lib/features.ts`, a code constant, off until Avi's manual real-Google check on production. While it's off, no Google button renders, the actions refuse before calling Auth, and the privacy page says the button isn't in the app yet. The provider itself is on in production (batch B).
+
+- **Signed out:** "Continue with Google" on `/sign-in` and `/sign-up` posts `continueWithGoogle` (`app/(account)/google-actions.ts`): `signInWithOAuth` with PKCE, `redirectTo` exactly the callback. The action leaves only for our project's `/auth/v1/authorize`.
+- **A guest:** "Save with Google" on `/sign-up` posts `saveGuestWithGoogle`. It checks the guest the page showed with `getUser()`, then calls `linkIdentity`, which adds Google to the same user. It leaves only for `https://accounts.google.com`.
+- **The flow cookie:** before leaving, the action sets `es-google-flow` (httpOnly, SameSite Lax, Path `/auth/callback`, 10 minutes). It holds the mode, `next`, and for a link the guest's id. `redirect_to` carries no query, so the allow-list never has to match one. The callback reads the cookie once, clears it on every response, and makes `next` safe again.
+- **`/auth/callback` with the cookie** (`lib/auth/google-flow.ts`):
+  - `?error=…`: back to `/sign-in` or `/sign-up` with `?google=taken|email|failed`; no session is touched. Auth sends `error_code` in the query (`identity_already_exists` → taken, `email_exists` → email, D3). Anything else, a cancel at Google included, reads "Nothing changed". Only a single `error_code` is read, and the description is never shown.
+  - `?code=…`: exchanged. A sign-in keeps the session. A link keeps it only if the user is the guest from the cookie and `is_anonymous` is `false`. Otherwise the new session is revoked (`admin.signOut`), its cookies are never written, and the guest's own session stays. A link also clears `password_pending` (D6) and refreshes the JWT: Google is a way back in.
+  - An email link (`token_hash`) under a stale cookie is handled as before.
+- **Testing (D4):** the local stack has no Google provider, so the actions and the callback are unit-tested with a mocked Auth client. `e2e/auth-google.spec.ts` checks that nothing Google renders with the flag off, and that the callback's refusal paths leave a real guest as it was. The real round trip is Avi's one manual check on production.
 
 ## Hosted acceptance (#17)
 
