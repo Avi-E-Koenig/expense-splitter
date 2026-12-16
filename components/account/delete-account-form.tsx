@@ -7,10 +7,8 @@ import {
 } from '@/app/settings/delete-account/actions'
 import { Field } from '@/components/auth/field'
 import { CONFIRM_WORD } from '@/lib/account/deletion'
+import { DANGER } from './danger'
 import { STALE_SIGN_IN, SignInAgain } from './sign-in-again'
-
-const DANGER =
-  'min-h-11 rounded-md bg-error px-5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 dark:text-bg-primary'
 
 /**
  * The typed confirmation and the button. `user` is the account the page
