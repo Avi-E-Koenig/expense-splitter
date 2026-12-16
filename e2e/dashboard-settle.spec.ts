@@ -94,7 +94,9 @@ for (const [width, index] of [
       page.locator('p:not(.sr-only)').getByText(first, { exact: false }),
     ).toBeVisible()
     // The live region says it too, with what's left.
-    await expect(page.locator('p[aria-live="polite"]').last()).toContainText(
+    await expect(
+      page.locator('p[aria-live="polite"]', { hasText: 'Settlement recorded' }),
+    ).toContainText(
       `${first} Up to ${usd(cap - 1000)} more can be settled between you and ${debtor}.`,
     )
     await expect(card(page)).toContainText('+$206.46')
@@ -117,9 +119,9 @@ for (const [width, index] of [
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
     await expect(sheet(page)).toBeHidden()
-    await expect(page.locator('p[aria-live="polite"]').last()).toContainText(
-      /(is settled up|You're settled up)\.$/,
-    )
+    await expect(
+      page.locator('p[aria-live="polite"]', { hasText: 'Settlement recorded' }),
+    ).toContainText(/(is settled up|You're settled up)\.$/)
     // Your net after both: what you were owed less what they paid.
     const left = 21646 - cap
     await expect(card(page)).toContainText(
@@ -152,7 +154,9 @@ test('records a payment between two other members from the general button', asyn
     .click()
   await expect(sheet(page)).toBeHidden()
   const name = (o: string) => o.replace(/:.*$/, '')
-  await expect(page.locator('p[aria-live="polite"]').last()).toContainText(
+  await expect(
+    page.locator('p[aria-live="polite"]', { hasText: 'Settlement recorded' }),
+  ).toContainText(
     `Settlement recorded: ${name(debtor!)} paid ${name(creditor!)} $0.01.`,
   )
   // Focus back on the button that opened it.

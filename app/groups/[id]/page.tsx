@@ -233,23 +233,19 @@ async function Dashboard({
       )}
     </>
   )
-  const withExpenses = ctx ? (
-    <GroupExpenseEntry
-      ctx={ctx}
-      knownExpenseIds={activity
-        .filter((item) => item.kind === 'expense')
+  // The settle form sits INSIDE the edit provider: it reads the same
+  // overlaid balances as the suggestions (GroupSettleEntry), so a pending
+  // edit or delete never shows one cap in the form and another beside it.
+  const withSettle = settleCtx ? (
+    <GroupSettleEntry
+      ctx={settleCtx}
+      knownSettlementIds={activity
+        .filter((item) => item.kind === 'settlement')
         .map((item) => item.id)}
       ledgerRevision={dashboard.ledgerRevision}
     >
-      <LedgerEditProvider
-        enabled={dashboard.ledgerEdit}
-        activity={activity}
-        balances={balances}
-        ledgerRevision={dashboard.ledgerRevision}
-      >
-        {page}
-      </LedgerEditProvider>
-    </GroupExpenseEntry>
+      {page}
+    </GroupSettleEntry>
   ) : (
     page
   )
@@ -257,18 +253,25 @@ async function Dashboard({
   // locale the server rendered with.
   return (
     <NumberLocaleProvider locale={locale}>
-      {settleCtx ? (
-        <GroupSettleEntry
-          ctx={settleCtx}
-          knownSettlementIds={activity
-            .filter((item) => item.kind === 'settlement')
+      {ctx ? (
+        <GroupExpenseEntry
+          ctx={ctx}
+          knownExpenseIds={activity
+            .filter((item) => item.kind === 'expense')
             .map((item) => item.id)}
           ledgerRevision={dashboard.ledgerRevision}
         >
-          {withExpenses}
-        </GroupSettleEntry>
+          <LedgerEditProvider
+            enabled={dashboard.ledgerEdit}
+            activity={activity}
+            balances={balances}
+            ledgerRevision={dashboard.ledgerRevision}
+          >
+            {withSettle}
+          </LedgerEditProvider>
+        </GroupExpenseEntry>
       ) : (
-        withExpenses
+        withSettle
       )}
     </NumberLocaleProvider>
   )
