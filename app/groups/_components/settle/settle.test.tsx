@@ -219,40 +219,45 @@ describe('settle up', () => {
     expect(localStorage.length).toBe(0)
   })
 
-  it('a pending payment blocks dismissal; its refusal still focuses the amount', async () => {
+  it('closing mid-record keeps the row; a refusal then offers "Fix it" back to the field', async () => {
     nav.search = pair(ME, ALEX)
     let resolve!: (o: SettleOutcome) => void
     action.mockReturnValue(new Promise((r) => (resolve = r)))
     const user = userEvent.setup()
-    render(<Page />)
+    const { rerender } = render(<Page />)
     await user.clear(amount())
     await user.type(amount(), '10')
     await user.click(submit())
-    const closeButton = screen.getByRole('button', {
-      name: 'Close the record payment form',
-    })
-    const toggle = screen.getByRole('button', { name: 'Record a payment' })
-    const row = screen.getByRole('button', { name: 'Pay Sam' })
-    for (const b of [closeButton, toggle, row]) {
-      expect(b).toHaveAttribute('aria-disabled', 'true')
-      await user.click(b)
-    }
-    amount().focus()
+    // #8's design: the sheet may close while the payment is recorded.
     await user.keyboard('{Escape}')
-    expect(nav.replace).not.toHaveBeenCalled()
-    expect(nav.push).not.toHaveBeenCalled()
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    nav.search = ''
+    rerender(<Page />)
+    expect(screen.queryByLabelText('Amount')).toBeNull()
+    expect(
+      screen.getByRole('list', { name: 'Payments being recorded' }),
+    ).toHaveTextContent('Recording…')
+
     await act(async () =>
       resolve({
         status: 'rejected',
-        code: 'AMOUNT_EXCEEDS_BALANCE',
-        field: 'amount',
-        message: 'At most $5.00 can be settled now.',
+        code: 'RECIPIENT_NOT_OWED',
+        field: 'toId',
+        message: "They're no longer owed anything.",
       }),
     )
-    await waitFor(() => expect(amount()).toHaveFocus())
-    expect(amount()).toHaveAccessibleDescription(/At most \$5\.00/)
-    await user.click(closeButton)
-    expect(nav.replace).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText(/^Not recorded: They're no longer owed anything\./),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Fix it' }))
+    expect(nav.push).toHaveBeenLastCalledWith('/groups/g1?add=settlement', {
+      scroll: false,
+    })
+    nav.search = 'add=settlement'
+    rerender(<Page />)
+    const to = await screen.findByLabelText(/^To/)
+    await waitFor(() => expect(to).toHaveFocus())
+    expect(to).toHaveAccessibleDescription(/no longer owed anything/)
   })
 
   it('retries an unanswered payment unchanged, under the same request id', async () => {

@@ -3,6 +3,7 @@
 import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
 import {
+  firstSettleError,
   paymentCap,
   settleAmountMinor,
   settleCap,
@@ -29,9 +30,17 @@ export function SettleSheet() {
   const titleId = useId()
   const ref = useRef<HTMLElement>(null)
 
+  // Opening focuses the amount, or the field a refusal named when the
+  // form reopens on one ("Fix it" after it was closed mid-record): this
+  // runs after the form's own focus request, so it must not undo it.
+  const firstError = firstSettleError(s.errors)
   useEffect(() => {
     if (!s.isOpen) return
-    ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
+    ref.current
+      ?.querySelector<HTMLElement>(`[data-field="${firstError ?? 'amount'}"]`)
+      ?.focus()
+    // Only on opening: later errors are focused by their own request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.isOpen])
 
   useSheetRoom(ref, s.isOpen)
@@ -56,9 +65,7 @@ export function SettleSheet() {
         <button
           type="button"
           onClick={s.close}
-          // Stays focusable while saving (as Record does); close() ignores it.
-          aria-disabled={s.saving || undefined}
-          className="min-h-11 min-w-11 rounded-md px-3 font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          className="min-h-11 min-w-11 rounded-md px-3 font-semibold"
           aria-label="Close the record payment form"
         >
           Close
@@ -373,9 +380,8 @@ export function RecordPaymentButton() {
       id={RECORD_BUTTON_ID}
       type="button"
       aria-expanded={s.isOpen}
-      aria-disabled={(s.isOpen && s.saving) || undefined}
       onClick={(ev) => (s.isOpen ? s.close() : s.open(null, ev.currentTarget))}
-      className="min-h-11 rounded-md px-3 text-sm font-semibold text-accent underline-offset-4 hover:underline aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+      className="min-h-11 rounded-md px-3 text-sm font-semibold text-accent underline-offset-4 hover:underline"
     >
       Record a payment
     </button>
@@ -411,8 +417,7 @@ export function SettleRowButton({ memberId }: { memberId: string }) {
           ev.currentTarget,
         )
       }
-      aria-disabled={s.saving || undefined}
-      className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-bg-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+      className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-bg-secondary"
     >
       {shortcut.label}
     </button>
