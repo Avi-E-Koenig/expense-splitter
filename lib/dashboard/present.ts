@@ -26,13 +26,6 @@ export function money(
 
 export type Tone = 'owed' | 'owe' | 'settled'
 
-/** Each tone's text colour (a plain module: server and client import it). */
-export const TONE_TEXT: Record<Tone, string> = {
-  owed: 'text-owed',
-  owe: 'text-owe',
-  settled: 'text-text-secondary',
-}
-
 export interface Position {
   tone: Tone
   /** '+', U+2212 '−' (a real minus, read as "minus"), or '' for zero. */
