@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
 import { sharing } from '@/lib/seo'
 
 const TITLE = 'Privacy · Expense Splitter'
@@ -146,6 +147,8 @@ export default function Privacy() {
           stays, under the same account. From then on, your email is stored as
           for any account (see Accounts). An email that already has an account
           can&apos;t be used: the two are never merged.
+          {GOOGLE_SIGN_IN_LIVE &&
+            ' You can also save it with Google instead (see Google sign-in).'}
         </p>
       </Section>
 
@@ -187,24 +190,47 @@ export default function Privacy() {
         <p>We set no advertising or analytics cookies.</p>
       </Section>
 
-      {/* Provider on in prod (docs/m0-checklist.md batch B, check 3).
-          TODO-verify(#17): the button ships and the scopes stay email +
-          profile (Supabase's defaults). */}
+      {/* Provider on in prod (docs/m0-checklist.md batch B, check 3). The
+          button and guest linking ship behind GOOGLE_SIGN_IN_LIVE (#18 part
+          B); the scopes stay email + profile (Supabase's defaults). */}
       <Section id="google" title="Google sign-in">
-        <p>
-          Google sign-in is switched on with our sign-in provider, Supabase. The{' '}
-          <strong>Sign in with Google</strong> button isn&apos;t in the app yet.
-          If you sign in with Google, we ask Google only for your email address
-          and basic profile. Google then shares a stable account identifier,
-          your email address and whether it&apos;s verified, your name and a
-          link to your profile picture, and Supabase stores them with your
-          account. We don&apos;t get your Google password or access to anything
-          else in your Google account.
-        </p>
-        <p>
-          Linking Google to an existing guest account isn&apos;t available
-          through the app yet.
-        </p>
+        {GOOGLE_SIGN_IN_LIVE ? (
+          <p>
+            You can sign in with Google, using our sign-in provider, Supabase.
+            We ask Google only for your email address and basic profile. Google
+            then shares a stable account identifier, your email address and
+            whether it&apos;s verified, your name and a link to your profile
+            picture, and Supabase stores them with your account. We don&apos;t
+            get your Google password or access to anything else in your Google
+            account.
+          </p>
+        ) : (
+          <p>
+            Google sign-in is switched on with our sign-in provider, Supabase.
+            The <strong>Sign in with Google</strong> button isn&apos;t in the
+            app yet. If you sign in with Google, we ask Google only for your
+            email address and basic profile. Google then shares a stable account
+            identifier, your email address and whether it&apos;s verified, your
+            name and a link to your profile picture, and Supabase stores them
+            with your account. We don&apos;t get your Google password or access
+            to anything else in your Google account.
+          </p>
+        )}
+        {GOOGLE_SIGN_IN_LIVE ? (
+          <p>
+            As a guest, <strong>Save with Google</strong> adds your Google
+            account to the guest account: everything in the demo stays, under
+            the same account, and the same Google details are stored. A Google
+            account that already has an account here, or whose email address
+            does, can&apos;t save a demo: the two are never merged, and the
+            guest stays as it was.
+          </p>
+        ) : (
+          <p>
+            Linking Google to an existing guest account isn&apos;t available
+            through the app yet.
+          </p>
+        )}
       </Section>
 
       <Section id="turnstile" title="Bot protection (Cloudflare Turnstile)">

@@ -1,5 +1,18 @@
 import { render, screen, within } from '@testing-library/react'
+import { afterEach, vi } from 'vitest'
 import Privacy from './page'
+
+// GOOGLE_SIGN_IN_LIVE (#18 part B): the page reads it at render.
+let googleLive = false
+vi.mock('@/lib/features', async (original) => ({
+  ...(await original<typeof import('@/lib/features')>()),
+  get GOOGLE_SIGN_IN_LIVE() {
+    return googleLive
+  },
+}))
+afterEach(() => {
+  googleLive = false
+})
 
 import { LAST_GROUP_MAX_AGE } from '@/lib/auth/last-group'
 
@@ -237,6 +250,22 @@ it('says how a guest keeps the demo (#18), and that Google linking is not in the
   expect(guest).toHaveTextContent(/never merged/i)
   expect(guest).not.toHaveTextContent(/through the app yet/i)
   expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
+})
+
+// #18 part B: once the flag is on, the section says what the button and
+// a guest's link do, and that a taken Google account is never merged.
+it('with Google live, describes sign-in and saving a demo with Google', () => {
+  googleLive = true
+  render(<Privacy />)
+  const google = section(/google sign-in/i)
+  expect(google).not.toHaveTextContent(/isn.t in the app yet/i)
+  expect(google).not.toHaveTextContent(/through the app yet/i)
+  expect(google).toHaveTextContent(/sign in with google/i)
+  expect(google).toHaveTextContent(/email address and basic profile/i)
+  expect(google).toHaveTextContent(/Save with Google/)
+  expect(google).toHaveTextContent(/under the same account/i)
+  expect(google).toHaveTextContent(/never merged/i)
+  expect(section(/guest mode/i)).toHaveTextContent(/save it with google/i)
 })
 
 it('keeps guest records until deleted after a verified request', () => {
