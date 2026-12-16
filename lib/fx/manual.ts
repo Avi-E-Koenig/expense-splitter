@@ -1,7 +1,8 @@
 /**
  * A rate a member types instead of the market rate ("Manual rate").
  *
- * CONTRACT for the DB part of #12 (not enforced here, there is no DB yet):
+ * CONTRACT with the write RPCs (#12; money.parse_manual_rate applies the
+ * same grammar in SQL, pinned by test/db/fx-writes.test.ts's differential):
  * - A manual rate is stored ONLY on the expense or settlement row it was
  *   typed for (fx_source = 'manual'). It is never written to the market
  *   rate cache (fx_rates): that table is written only by the trusted
