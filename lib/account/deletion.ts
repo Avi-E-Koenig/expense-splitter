@@ -14,15 +14,36 @@ const CLOCK_SKEW_SECONDS = 60
 export const CONFIRM_WORD = 'DELETE'
 
 /**
+ * The `amr` methods that count as signing in (GPT round 2 on #115/#114).
+ * The SQL check (account_deletion_fresh) has the same list; post-migrate
+ * pins it. Checked live on the local stack: password sign-in → password;
+ * signup confirmation, magic and recovery links → otp; Google → oauth.
+ * `recovery` is accepted on purpose (the same proof of the email address
+ * as otp, if Auth labels a reset that way). Excluded: `anonymous` (a
+ * converted guest keeps its guest-start entry), and anything unknown.
+ */
+export const SIGN_IN_METHODS: ReadonlySet<string> = new Set([
+  'password',
+  'otp',
+  'oauth',
+  'recovery',
+])
+
+/**
  * When the session last signed in, in Unix seconds: the latest `amr`
- * timestamp in the JWT claims. Supabase keeps it through token refreshes,
- * so unlike `iat` it dates the sign-in itself. Null without one.
+ * timestamp of a SIGN_IN_METHODS entry in the JWT claims. Supabase keeps
+ * it through token refreshes, so unlike `iat` it dates the sign-in itself.
+ * Null without one.
  */
 export function signedInAt(claims: { amr?: unknown }): number | null {
   if (!Array.isArray(claims.amr)) return null
   let latest: number | null = null
   for (const entry of claims.amr) {
-    const t = (entry as { timestamp?: unknown } | null)?.timestamp
+    const e = entry as { method?: unknown; timestamp?: unknown } | null
+    if (typeof e?.method !== 'string' || !SIGN_IN_METHODS.has(e.method)) {
+      continue
+    }
+    const t = e.timestamp
     if (typeof t === 'number' && Number.isFinite(t)) {
       latest = latest === null ? t : Math.max(latest, t)
     }

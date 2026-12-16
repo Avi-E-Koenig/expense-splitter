@@ -1,5 +1,6 @@
 import {
   CONFIRM_WORD,
+  SIGN_IN_METHODS,
   RECENT_SIGN_IN_SECONDS,
   isConfirmed,
   isRecentSignIn,
@@ -33,6 +34,37 @@ describe('signedInAt', () => {
     expect(
       signedInAt({ amr: [{ method: 'password', timestamp: Number.NaN }] }),
     ).toBeNull()
+  })
+})
+
+describe('signedInAt: sign-in methods only (GPT round 2, #1)', () => {
+  it('lists exactly the methods the SQL check accepts', () => {
+    expect([...SIGN_IN_METHODS].sort()).toEqual([
+      'oauth',
+      'otp',
+      'password',
+      'recovery',
+    ])
+  })
+
+  it('ignores anonymous (a converted guest keeps it), unknown and method-less entries', () => {
+    expect(
+      signedInAt({ amr: [{ method: 'anonymous', timestamp: NOW }] }),
+    ).toBeNull()
+    expect(signedInAt({ amr: [{ method: 'totp', timestamp: NOW }] })).toBeNull()
+    expect(signedInAt({ amr: [{ timestamp: NOW }] })).toBeNull()
+    expect(signedInAt({ amr: [{ method: 1, timestamp: NOW }] })).toBeNull()
+  })
+
+  it('a stale sign-in next to a recent non-sign-in entry is stale', () => {
+    const claims = {
+      amr: [
+        { method: 'password', timestamp: NOW - 3600 },
+        { method: 'anonymous', timestamp: NOW - 5 },
+      ],
+    }
+    expect(signedInAt(claims)).toBe(NOW - 3600)
+    expect(isRecentSignIn(claims, NOW)).toBe(false)
   })
 })
 
