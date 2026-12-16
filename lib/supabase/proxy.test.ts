@@ -143,4 +143,67 @@ describe('updateSession', () => {
     )
     expect(res.status).toBe(200)
   })
+  describe('an account that must still set a password (#18, D6)', () => {
+    const claims = (over: object) => ({
+      sub: 'u1',
+      is_anonymous: false,
+      user_metadata: { password_pending: true },
+      ...over,
+    })
+    const signedIn = (path: string, method = 'GET') =>
+      new NextRequest(`https://split.example${path}`, {
+        method,
+        headers: { cookie: 'sb-x-auth-token=valid' },
+      })
+
+    it('sends any page to the password page, keeping refreshed cookies', async () => {
+      getClaims.mockImplementation(async () => {
+        setAll!([{ name: 'sb-x-auth-token', value: 'new', options: {} }], {
+          'Cache-Control': 'private, no-store',
+        })
+        return { data: { claims: claims({}) }, error: null }
+      })
+      for (const path of ['/', '/groups/a']) {
+        const res = await updateSession(signedIn(path), PROTECTED)
+        expect(res.status).toBe(307)
+        const to = new URL(res.headers.get('location')!)
+        expect(to.pathname + to.search).toBe('/update-password?welcome=1')
+        expect(res.cookies.get('sb-x-auth-token')?.value).toBe('new')
+        expect(res.headers.get('cache-control')).toBe('private, no-store')
+      }
+    })
+
+    it.each(['/update-password?welcome=1', '/auth/confirm', '/privacy'])(
+      'lets %s through',
+      async (path) => {
+        getClaims.mockResolvedValue({
+          data: { claims: claims({}) },
+          error: null,
+        })
+        const res = await updateSession(signedIn(path), PROTECTED)
+        expect(res.status).toBe(200)
+      },
+    )
+
+    it('lets a Server Action POST through (sign-out)', async () => {
+      getClaims.mockResolvedValue({ data: { claims: claims({}) }, error: null })
+      const res = await updateSession(signedIn('/groups/a', 'POST'), PROTECTED)
+      expect(res.status).toBe(200)
+    })
+
+    it.each([
+      ['a guest', { is_anonymous: true }],
+      [
+        'an account whose flag is cleared',
+        { user_metadata: { password_pending: null } },
+      ],
+    ])('never gates %s', async (_, over) => {
+      getClaims.mockResolvedValue({
+        data: { claims: claims(over) },
+        error: null,
+      })
+      const res = await updateSession(signedIn('/groups/a'), PROTECTED)
+      expect(res.status).toBe(200)
+    })
+  })
 })

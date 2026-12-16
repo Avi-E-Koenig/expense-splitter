@@ -6,6 +6,11 @@ import {
   siteOrigin,
 } from '@/lib/auth/redirect'
 import { isRetryable } from '@/lib/auth/forms'
+import {
+  PASSWORD_PENDING_URL,
+  gatesPath,
+  passwordPending,
+} from '@/lib/auth/password-pending'
 import { sessionCookies } from './cookies'
 import { createSessionClient } from './session-client'
 
@@ -64,6 +69,17 @@ export async function updateSession(
     // session: neither let the page run nor send the visitor to sign in.
     if (error && isRetryable(error)) return cookies.apply(tryAgain())
     return cookies.apply(toSignIn())
+  }
+  // A converted guest sets a password before anything else (#18, D6).
+  // UX enforcement only: see password-pending.ts.
+  if (
+    passwordPending(data?.claims) &&
+    gatesPath(request.method, request.nextUrl.pathname)
+  ) {
+    const origin = siteOrigin(request.nextUrl, process.env)
+    return cookies.apply(
+      NextResponse.redirect(new URL(PASSWORD_PENDING_URL, origin)),
+    )
   }
   // Built after getClaims(), so the page sees the refreshed cookies.
   return cookies.apply(NextResponse.next({ request }))
