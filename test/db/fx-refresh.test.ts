@@ -33,6 +33,7 @@ async function dbNow(): Promise<number> {
 
 async function reset() {
   await pool.query('delete from public.fx_snapshot_rates')
+  await pool.query('delete from public.fx_snapshot_quarantine')
   await pool.query('delete from public.fx_snapshots')
   await pool.query(
     `update public.fx_refresh_state
@@ -128,30 +129,39 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  */
 async function queuedBehindLock(sql: string, params: unknown[]) {
   const holder = await pool.connect()
-  const waiter = await pool.connect()
-  await holder.query('begin')
-  await holder.query('select 1 from public.fx_refresh_state for update')
-  const pid = (
-    await waiter.query<{ pid: number }>('select pg_backend_pid() as pid')
-  ).rows[0]!.pid
-  await waiter.query('begin')
-  await waiter.query('set local role service_role')
-  const outcome = waiter.query<{ r: unknown }>(sql, params).then(
-    (res) => ({ value: res.rows[0]!.r, error: null }),
-    (error: { message?: string }) => ({ value: null, error }),
-  )
-  // Postgres says the waiter is blocked on the holder's row lock.
-  expect(await waitsOnLock(pid, 'transactionid')).toBe(true)
-  return {
-    outcome,
-    holder,
-    finish: async () => {
-      await holder.query('rollback').catch(() => {})
-      await waiter.query('commit').catch(() => {})
-      holder.release()
-      waiter.release()
-    },
+  let waiter: Awaited<ReturnType<typeof pool.connect>> | undefined
+  let outcome:
+    Promise<{ value: unknown; error: { message?: string } | null }> | undefined
+  // Ends both transactions and releases both connections, whatever state
+  // they reached: the holder first (rolled back), so a queued waiter can
+  // finish before its own end (rolled back unless the test commits it).
+  const finish = async (waiterEnd: 'commit' | 'rollback' = 'rollback') => {
+    await holder.query('rollback').catch(() => {})
+    await outcome
+    await waiter?.query(waiterEnd).catch(() => {})
+    holder.release()
+    waiter?.release()
   }
+  try {
+    waiter = await pool.connect()
+    await holder.query('begin')
+    await holder.query('select 1 from public.fx_refresh_state for update')
+    const pid = (
+      await waiter.query<{ pid: number }>('select pg_backend_pid() as pid')
+    ).rows[0]!.pid
+    await waiter.query('begin')
+    await waiter.query('set local role service_role')
+    outcome = waiter.query<{ r: unknown }>(sql, params).then(
+      (res) => ({ value: res.rows[0]!.r, error: null }),
+      (error: { message?: string }) => ({ value: null, error }),
+    )
+    // Postgres says the waiter is blocked on the holder's row lock.
+    expect(await waitsOnLock(pid, 'transactionid')).toBe(true)
+  } catch (error) {
+    await finish()
+    throw error
+  }
+  return { outcome: outcome!, holder, finish }
 }
 
 let user: User
@@ -276,7 +286,7 @@ describe('fx_claim_refresh', () => {
       expect(error).toBeNull()
       expect(value).not.toBeNull()
     } finally {
-      await q.finish()
+      await q.finish('commit')
     }
     const s = await state()
     // From when it ran, not its transaction's start 1.5 s earlier (its
@@ -409,6 +419,91 @@ describe('fx_claim_refresh', () => {
     await setState(`last_attempt_at = now() - interval '1 hour'`)
     expect(await claim()).toBeNull()
     expect((await state()).attempts_month).toBe(1)
+  })
+
+  it('a recovery quarantines the future row for good: once the clock catches up it is never served, due or ordering', async () => {
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (now() + interval '1 day', now() + interval '2 days')
+       returning id::text`,
+    )
+    const bad = rows[0]!.id
+    await pool.query(
+      `insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+       values ($1, 'EUR', 0.5)`,
+      [bad],
+    )
+    const now = await dbNow()
+    const res = await apply(
+      await claim(),
+      iso(now - HOUR),
+      iso(now + 23 * HOUR),
+      { EUR: '0.92' },
+    )
+    expect(res.status).toBe(200)
+    const recovered = (res.body as { snapshot_id: string }).snapshot_id
+    const { rows: q } = await pool.query(
+      'select snapshot_id::text, superseded_by::text from public.fx_snapshot_quarantine',
+    )
+    expect(q).toEqual([{ snapshot_id: bad, superseded_by: recovered }])
+
+    // The clock catches up (moved as the owner): the bad row is now dated
+    // 30 minutes ago, newer than the recovery, with a next update 20 h out;
+    // the recovery's own next update has passed.
+    await pool.query(
+      `update public.fx_snapshots
+          set provider_updated_at = now() - interval '30 minutes',
+              next_update_at = now() + interval '20 hours'
+        where id = $1`,
+      [bad],
+    )
+    await pool.query(
+      `update public.fx_snapshots
+          set next_update_at = provider_updated_at + interval '1 minute'
+        where id = $1`,
+      [recovered],
+    )
+    // Never served: the recovery still is.
+    expect(
+      (await rpc(user, 'fx_pair', { p_from: 'USD', p_to: 'EUR' })).body,
+    ).toMatchObject({ rate: '0.92', snapshot_id: recovered })
+    // Never "due" (its next update is 20 h out): the recovery decides, so
+    // a refresh is due now.
+    await setState(`last_attempt_at = now() - interval '1 hour'`)
+    const token = await claim()
+    expect(token).not.toBeNull()
+    // Never ordering: an answer older than the bad row's (moved) time but
+    // newer than the recovery is accepted, and then served.
+    const next = await apply(token, iso(now - 45 * 60_000), iso(now + HOUR), {
+      EUR: '0.95',
+    })
+    expect(next.status).toBe(200)
+    expect(
+      (await rpc(user, 'fx_pair', { p_from: 'USD', p_to: 'EUR' })).body,
+    ).toMatchObject({
+      rate: '0.95',
+      snapshot_id: (next.body as { snapshot_id: string }).snapshot_id,
+    })
+    // History stays whole: the bad row and its rate are still there.
+    expect((await snapshotRows()).map((r) => r.id)).toContain(bad)
+  })
+
+  it('queuedBehindLock cleans up when its lock assertion fails', async () => {
+    // A statement that never queues: the helper's lock assertion fails.
+    await expect(queuedBehindLock('select 1 as r', [])).rejects.toThrow()
+    // Both transactions ended: the row is free, and the pool has no
+    // checked-out connection left behind.
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        'select 1 from public.fx_refresh_state for update nowait',
+      )
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+    expect(pool.totalCount - pool.idleCount).toBe(0)
   })
 
   it('ordering still holds among trusted snapshots', async () => {

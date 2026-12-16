@@ -22,6 +22,7 @@ const SCALE = 10n ** 12n
 
 async function clearCache() {
   await pool.query('delete from public.fx_snapshot_rates')
+  await pool.query('delete from public.fx_snapshot_quarantine')
   await pool.query('delete from public.fx_snapshots')
 }
 

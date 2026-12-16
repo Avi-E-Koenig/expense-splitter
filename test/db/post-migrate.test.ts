@@ -27,6 +27,7 @@ function definition(name: string): string {
 }
 const CLAIM = definition('fx_claim_refresh')
 const FAIL = definition('fx_record_failure')
+const APPLY = definition('fx_apply_snapshot')
 
 const file = readFileSync(
   fileURLToPath(
@@ -854,6 +855,7 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$
          -- keeps the refresher block's pin, so the smoke is what fails:
          -- and s.provider_updated_at <= now() + interval '5 minutes'
+         -- not exists (select 1 from public.fx_snapshot_quarantine q
          select null::jsonb $$`,
       /fx_pair\(USD, USD\) is not the identity/,
     ],
@@ -944,6 +946,50 @@ describe('post-migrate checks', () => {
        returns jsonb language sql stable security definer
        set search_path = '' as $$ select '{"rate": "1", "snapshot_id": null, "next_update_at": null, "provider_updated_at": null}'::jsonb $$`,
       /lock-then-clock order or the untrusted-snapshot skip changed/,
+    ],
+    [
+      'RLS off on fx_snapshot_quarantine',
+      'alter table public.fx_snapshot_quarantine disable row level security',
+      /RLS off: fx_snapshot_quarantine/,
+    ],
+    [
+      'fx_snapshot_quarantine readable by authenticated',
+      'grant select on public.fx_snapshot_quarantine to authenticated',
+      /authenticated can read fx_snapshot_quarantine/,
+    ],
+    [
+      'a service_role write grant on fx_snapshot_quarantine',
+      'grant insert on public.fx_snapshot_quarantine to service_role',
+      /service_role has INSERT on fx_snapshot_quarantine/,
+    ],
+    [
+      'a policy on fx_snapshot_quarantine',
+      `create policy q_read on public.fx_snapshot_quarantine
+         for select to authenticated using (true)`,
+      /unexpected policies/,
+    ],
+    [
+      'a quarantine without its FK',
+      'alter table public.fx_snapshot_quarantine drop constraint fx_snapshot_quarantine_superseded_by_fkey',
+      /fx refresher: constraints differ/,
+    ],
+    [
+      'a claim ignoring the quarantine',
+      CLAIM.replace(
+        `
+     and not exists (select 1 from public.fx_snapshot_quarantine q
+                      where q.snapshot_id = s.id)`,
+        '',
+      ),
+      /the snapshot quarantine changed/,
+    ],
+    [
+      'an apply that quarantines nothing',
+      APPLY.replace(
+        'insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)',
+        'insert into public.fx_snapshot_quarantine (superseded_by, snapshot_id)',
+      ),
+      /the snapshot quarantine changed/,
     ],
     [
       'a breaker code dropped',

@@ -14,6 +14,7 @@ const auth = { authorization: `Bearer ${SECRET}`, check: false }
 
 async function reset() {
   await pool.query('delete from public.fx_snapshot_rates')
+  await pool.query('delete from public.fx_snapshot_quarantine')
   await pool.query('delete from public.fx_snapshots')
   await pool.query(
     `update public.fx_refresh_state

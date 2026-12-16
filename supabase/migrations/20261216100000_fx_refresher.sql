@@ -46,6 +46,25 @@ alter table public.fx_refresh_state enable row level security;
 revoke all on public.fx_refresh_state
   from public, anon, authenticated, service_role;
 
+-- Untrusted snapshots a recovery superseded, for good (GPT review of
+-- #134). A snapshot dated more than 5 minutes ahead of the clock is
+-- skipped while it is in the future; once a real answer is applied past
+-- it, it is listed here, so it stays out when the clock catches up: never
+-- served (fx_pair), never "due" (claim), never ordering an apply. The
+-- snapshot history itself stays append-only; this only records the
+-- verdict and which snapshot superseded it. Written only by
+-- fx_apply_snapshot; RLS on, no policy, no grant.
+create table public.fx_snapshot_quarantine (
+  snapshot_id bigint primary key references public.fx_snapshots (id),
+  superseded_by bigint not null references public.fx_snapshots (id),
+  quarantined_at timestamptz not null default now()
+    check (isfinite(quarantined_at)),
+  check (superseded_by <> snapshot_id)
+);
+alter table public.fx_snapshot_quarantine enable row level security;
+revoke all on public.fx_snapshot_quarantine
+  from public, anon, authenticated, service_role;
+
 -- Claim the next refresh. Returns a fresh token (the lease, for
 -- p_lease_seconds) or NULL when any rule says not now:
 -- - a live lease (another run holds it);
@@ -105,6 +124,8 @@ begin
   select s.provider_updated_at, s.next_update_at into newest
     from public.fx_snapshots s
    where s.provider_updated_at <= v_now + interval '5 minutes'
+     and not exists (select 1 from public.fx_snapshot_quarantine q
+                      where q.snapshot_id = s.id)
    order by s.provider_updated_at desc
    limit 1;
   if found then
@@ -223,7 +244,9 @@ begin
   end if;
   if exists (select 1 from public.fx_snapshots s
               where s.provider_updated_at >= p_provider_updated_at
-                and s.provider_updated_at <= v_now + interval '5 minutes') then
+                and s.provider_updated_at <= v_now + interval '5 minutes'
+                and not exists (select 1 from public.fx_snapshot_quarantine q
+                                 where q.snapshot_id = s.id)) then
     raise exception 'SNAPSHOT_NOT_NEWER' using errcode = '22023';
   end if;
   if jsonb_typeof(p_rates) is distinct from 'object' then
@@ -262,6 +285,12 @@ begin
   returning id into sid;
   insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
   select sid, q, x from unnest(quotes, rates) as u(q, x);
+  -- This answer supersedes every untrusted (future-dated) snapshot: they
+  -- stay out for good, even once the clock passes their date.
+  insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)
+  select s.id, sid from public.fx_snapshots s
+   where s.provider_updated_at > v_now + interval '5 minutes'
+  on conflict (snapshot_id) do nothing;
 
   update public.fx_refresh_state s
      set last_success_at = v_now,
@@ -369,9 +398,11 @@ begin
      -- Trusted only (#12 step 2): a snapshot dated more than 5 minutes
      -- ahead of now is skipped, as fx_claim_refresh and fx_apply_snapshot
      -- skip it, so the snapshot the refresher recovers with is the one
-     -- served. Once the clock passes its date it counts again, by its
-     -- provider time like any other.
+     -- served. A recovery quarantines it for good (fx_snapshot_quarantine),
+     -- so it stays out once the clock passes its date.
      and s.provider_updated_at <= now() + interval '5 minutes'
+     and not exists (select 1 from public.fx_snapshot_quarantine q
+                      where q.snapshot_id = s.id)
    order by s.provider_updated_at desc
    limit 1;
   if not found then
