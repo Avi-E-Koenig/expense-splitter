@@ -99,8 +99,10 @@ class InvalidAnswer extends Error {
   }
 }
 
-const isSuccess = (status: number) =>
-  status >= 200 && status < 300 && status !== 204
+// Every upkeep endpoint (refresh, GET /user, JWKS) answers JSON, and
+// auth-js parses a 2xx from them: an empty 2xx (204 included) is no answer.
+// Calls that may answer 204 (sign-out) aren't upkeep and never get here.
+const isSuccess = (status: number) => status >= 200 && status < 300
 
 function isJson(body: ArrayBuffer) {
   try {
@@ -144,16 +146,17 @@ export function boundedAuthFetch(
       // Headers aren't an answer: the body must arrive in time too, or a
       // stalled body would hang auth-js's JSON parse.
       const body = await response.arrayBuffer()
-      const buffered = new Response(response.status === 204 ? null : body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      })
       // A 2xx auth-js can't parse is no answer either: it would retry
       // that as a network error, outside the budget.
       if (isSuccess(response.status) && !isJson(body)) {
         throw new InvalidAnswer()
       }
+      const empty = [101, 204, 205, 304].includes(response.status)
+      const buffered = new Response(empty ? null : body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      })
       if (!unansweredStatus(response.status)) {
         run = null // Auth answered: the run is over.
         return buffered

@@ -51,7 +51,9 @@ const request = (path: string) =>
 
 // How the fake answers: never (Auth container gone behind a proxy that
 // holds the connection), or a 503 after Kong's ~2.5 s.
-let mode: 'hang' | 'slow503' | 'stalledBody' | 'refused' | 'badJson' = 'hang'
+let mode:
+  'hang' | 'slow503' | 'stalledBody' | 'refused' | 'badJson' | 'noContent' =
+  'hang'
 let hits = 0
 let server: Server
 let origin = ''
@@ -63,6 +65,10 @@ beforeAll(async () => {
         res.writeHead(503, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ message: 'name resolution failed' }))
       }, 2500)
+    if (mode === 'noContent') {
+      res.writeHead(204)
+      res.end()
+    }
     if (mode === 'badJson') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{"access_token":') // complete, but not JSON
@@ -114,6 +120,7 @@ describe.each([
   'stalledBody',
   'refused',
   'badJson',
+  'noContent',
 ] as const)('Auth %s', (m) => {
   it('route client: getClaims answers within the budget, cookies kept', async () => {
     mode = m

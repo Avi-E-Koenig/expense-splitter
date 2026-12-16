@@ -186,6 +186,33 @@ describe('boundedAuthFetch', () => {
     expect(base).toHaveBeenCalledTimes(5)
   })
 
+  it.each([`${A}/token?grant_type=refresh_token`, `${A}/user`])(
+    'repeated 204s from %s are no answer: the run goes on to a 408',
+    async (url) => {
+      const base = vi.fn(async () => new Response(null, { status: 204 }))
+      const f = bounded(base)
+      const init = url.includes('token') ? post : undefined
+      let res: Response | null = null
+      for (let n = 1; !res; n++) {
+        res = await f(url, init).catch(() => null)
+        if (!res) await vi.advanceTimersByTimeAsync(200 * 2 ** (n - 1))
+      }
+      expect(res.status).toBe(408)
+      expect(base).toHaveBeenCalledTimes(5)
+    },
+  )
+
+  it('control: sign-out answers 204 untouched (not upkeep)', async () => {
+    const base = vi.fn(async () => new Response(null, { status: 204 }))
+    const f = bounded(base)
+    for (let i = 0; i < 3; i++) {
+      const res = await f(`${A}/logout?scope=local`, post)
+      expect(res.status).toBe(204)
+      await vi.advanceTimersByTimeAsync(AUTH_REFRESH_BUDGET_MS)
+    }
+    expect(base).toHaveBeenCalledTimes(3)
+  })
+
   it('a cancelled caller hears its cancellation even after the budget is spent', async () => {
     const f = bounded(vi.fn(async () => new Response('down', { status: 503 })))
     await f(REFRESH, post)
