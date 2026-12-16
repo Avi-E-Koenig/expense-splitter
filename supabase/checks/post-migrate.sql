@@ -583,13 +583,21 @@ begin
          and p.proname in ('account_deletion_preview', 'delete_account_data',
                            'account_deletion_plan', 'account_deletion_caller',
                            'account_deletion_fresh',
-                           'account_deletion_plan_hash')) <> 6
+                           'account_deletion_plan_hash',
+                           'account_deletion_plan_rows',
+                           'account_deletion_outcomes')) <> 8
      or exists (select 1 from pg_catalog.pg_proc p
                  where p.pronamespace = 'public'::regnamespace
                    and p.proname in ('account_deletion_preview', 'delete_account_data')
                    and (p.pronargs <> (p.proname = 'delete_account_data')::int
                         or not p.prosecdef)) then
     raise exception 'delete account: an overload, an argument or the security mode changed';
+  end if;
+  -- Only sign-in amr methods date a sign-in; the app's SIGN_IN_METHODS
+  -- (lib/account/deletion.ts) is the same list.
+  if pg_catalog.pg_get_functiondef('public.account_deletion_fresh()'::regprocedure)
+     not like '%e ->> ''method'' in (''password'', ''otp'', ''oauth'', ''recovery'')%' then
+    raise exception 'delete account: the sign-in methods changed';
   end if;
   if not has_column_privilege('authenticated', 'public.members',
                               'account_deleted_at', 'SELECT')

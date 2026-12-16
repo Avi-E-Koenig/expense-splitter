@@ -121,6 +121,11 @@ revoke all on public.account_deletions
 -- True when the caller's latest sign-in (the newest amr timestamp in the
 -- JWT; Supabase keeps it through refreshes) is under 600 s old, with 60 s
 -- of clock skew. Anything missing or malformed is false: fail closed.
+-- Only sign-in methods count (GPT round 2): password, otp (signup
+-- confirmation, magic and recovery links, checked live), oauth (Google),
+-- and recovery on purpose (the same proof as otp). Not `anonymous`: a
+-- converted guest keeps its guest-start entry. The app's SIGN_IN_METHODS
+-- (lib/account/deletion.ts, #115) is the same list.
 create function public.account_deletion_fresh()
 returns boolean
 language sql
@@ -134,30 +139,79 @@ as $$
                   then auth.jwt() -> 'amr' else '[]'::jsonb end) e
      where jsonb_typeof(e) = 'object'
        and jsonb_typeof(e -> 'timestamp') = 'number'
+       and e ->> 'method' in ('password', 'otp', 'oauth', 'recovery')
   ) between extract(epoch from now()) - 600
         and extract(epoch from now()) + 60, false)
 $$;
 revoke all on function public.account_deletion_fresh()
   from public, anon, authenticated, service_role;
 
+-- The plan, read ONCE per call (GPT round 2): the preview and
+-- delete_account_data each take this snapshot and derive the hash, the
+-- answer and (delete) the writes from it, so a successor that changes
+-- mid-call (a guest converting through Auth isn't held by our locks) can't
+-- make the executed plan differ from the checked one. plpgsql, so it is
+-- never inlined and its calls are countable (the test does).
+create function public.account_deletion_plan_rows(who uuid)
+returns jsonb
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'group_id', p.group_id,
+             'name', p.name,
+             'successor_user', p.successor_user,
+             'successor_display_name', p.successor_display_name,
+             'unsettled', p.unsettled)
+           order by p.name, p.group_id)
+      from public.account_deletion_plan(who) p), '[]'::jsonb);
+end
+$$;
+revoke all on function public.account_deletion_plan_rows(uuid)
+  from public, anon, authenticated, service_role;
+
 -- The plan as the user confirms it: per owned group, in id order, the
 -- successor's user id, or "delete" plus whether it's unsettled (consent
 -- to deleting a settled group isn't consent to deleting debts). Names and
 -- a transfer's balances are left out: they change without changing what
--- happens. sha256 hex.
-create function public.account_deletion_plan_hash(who uuid)
+-- happens. sha256 hex, of a plan_rows snapshot.
+create function public.account_deletion_plan_hash(plan jsonb)
 returns text
 language sql
-stable
+immutable
 set search_path = ''
 as $$
   select encode(pg_catalog.sha256(convert_to(coalesce(string_agg(
-           p.group_id::text || '>' || coalesce(p.successor_user::text,
-             'delete:' || p.unsettled::text),
-           ',' order by p.group_id), ''), 'UTF8')), 'hex')
-    from public.account_deletion_plan(who) p
+           (r ->> 'group_id') || '>' || coalesce(r ->> 'successor_user',
+             'delete:' || (r ->> 'unsettled')),
+           ',' order by r ->> 'group_id'), ''), 'UTF8')), 'hex')
+    from jsonb_array_elements(plan) r
 $$;
-revoke all on function public.account_deletion_plan_hash(uuid)
+revoke all on function public.account_deletion_plan_hash(jsonb)
+  from public, anon, authenticated, service_role;
+
+-- What the user sees (and gets back): a plan_rows snapshot without the
+-- successor's user id.
+create function public.account_deletion_outcomes(plan jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'group_id', r -> 'group_id',
+           'name', r -> 'name',
+           'outcome', case when jsonb_typeof(r -> 'successor_user') = 'null'
+                           then 'delete' else 'transfer' end,
+           'successor_display_name', r -> 'successor_display_name',
+           'unsettled', r -> 'unsettled')
+         order by n), '[]'::jsonb)
+    from jsonb_array_elements(plan) with ordinality t(r, n)
+$$;
+revoke all on function public.account_deletion_outcomes(jsonb)
   from public, anon, authenticated, service_role;
 
 create function public.account_deletion_preview()
@@ -169,23 +223,17 @@ set search_path = ''
 as $$
 declare
   uid uuid := auth.uid();
+  rows jsonb;
 begin
   if not public.account_deletion_caller(uid) then
     return jsonb_build_object('plan', null, 'groups', '[]'::jsonb);
   end if;
-  -- `plan` goes back to delete_account_data with the user's confirmation.
+  -- One snapshot: `plan` (sent back with the user's confirmation) and
+  -- `groups` describe the same plan.
+  rows := public.account_deletion_plan_rows(uid);
   return jsonb_build_object(
-    'plan', public.account_deletion_plan_hash(uid),
-    'groups', coalesce((
-      select jsonb_agg(jsonb_build_object(
-               'group_id', p.group_id,
-               'name', p.name,
-               'outcome', case when p.successor_user is null
-                               then 'delete' else 'transfer' end,
-               'successor_display_name', p.successor_display_name,
-               'unsettled', p.unsettled)
-             order by p.name, p.group_id)
-        from public.account_deletion_plan(uid) p), '[]'::jsonb));
+    'plan', public.account_deletion_plan_hash(rows),
+    'groups', public.account_deletion_outcomes(rows));
 end
 $$;
 
@@ -200,8 +248,8 @@ declare
   uid uuid := auth.uid();
   affected uuid[];
   gid uuid;
+  rows jsonb;
   plan record;
-  result jsonb;
 begin
   if not public.account_deletion_caller(uid) then
     return '[]'::jsonb;
@@ -228,27 +276,18 @@ begin
   insert into public.account_deletions (user_id) values (uid)
   on conflict (user_id) do update set started_at = now();
 
-  -- The confirmed plan, checked under the locks. Skipped when nothing is
-  -- left to do (a retry after the data step already ran): there's no
-  -- plan to change, and the retry must not need a new confirmation.
+  -- The plan, read once after the locks: checked against the confirmed
+  -- hash, executed, and returned, all from this one snapshot. The check
+  -- is skipped when nothing is left to do (a retry after the data step
+  -- already ran): no plan to change, and no new confirmation needed.
+  rows := public.account_deletion_plan_rows(uid);
   if affected is not null
-     and p_plan is distinct from public.account_deletion_plan_hash(uid) then
+     and p_plan is distinct from public.account_deletion_plan_hash(rows) then
     raise exception 'PLAN_CHANGED' using errcode = '22023';
   end if;
 
-  -- The plan, read after the locks, is also the answer.
-  select coalesce(jsonb_agg(jsonb_build_object(
-           'group_id', p.group_id,
-           'name', p.name,
-           'outcome', case when p.successor_user is null
-                           then 'delete' else 'transfer' end,
-           'successor_display_name', p.successor_display_name,
-           'unsettled', p.unsettled)
-         order by p.name, p.group_id), '[]'::jsonb)
-    into result
-    from public.account_deletion_plan(uid) p;
-
-  for plan in select * from public.account_deletion_plan(uid) loop
+  for plan in select * from jsonb_to_recordset(rows)
+                as r(group_id uuid, successor_user uuid) loop
     if plan.successor_user is null then
       -- As delete_group: children first (a bare cascade can check the
       -- member foreign keys before the splits' own cascade has run).
@@ -276,7 +315,7 @@ begin
               where g.id = any (affected) order by g.id loop
     perform public.bump_revision(gid);
   end loop;
-  return result;
+  return public.account_deletion_outcomes(rows);
 end
 $$;
 
