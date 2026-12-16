@@ -116,21 +116,25 @@ describe('with the flag off', () => {
   })
 })
 
-describe('without AUTH_FLOW_SECRET (or one under 32 bytes)', () => {
-  it.each(['', 'short-secret'])(
-    'neither action calls Auth or sets a cookie (%j)',
-    async (value) => {
-      vi.stubEnv('AUTH_FLOW_SECRET', value)
-      expect(await continueWithGoogle({}, form({}))).toEqual({
-        message: expect.stringMatching(/went wrong/),
-      })
-      expect(await saveGuestWithGoogle({}, form({ user: GUEST }))).toEqual({
-        message: expect.stringMatching(/went wrong/),
-      })
-      for (const fn of Object.values(auth)) expect(fn).not.toHaveBeenCalled()
-      expect(set).toEqual([])
-    },
-  )
+// Google is available only with the flag, the secret and the right
+// environment (googleSignInAvailable): anything else starts nothing.
+describe('where Google is unavailable', () => {
+  it.each([
+    ['no AUTH_FLOW_SECRET', { AUTH_FLOW_SECRET: '' }],
+    ['a secret under 32 bytes', { AUTH_FLOW_SECRET: 'short-secret' }],
+    ['a preview, flag on', { VERCEL: '1', VERCEL_ENV: 'preview' }],
+    ['Vercel development', { VERCEL: '1', VERCEL_ENV: 'development' }],
+  ])('%s: neither action calls Auth or sets a cookie', async (_n, env) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    expect(await continueWithGoogle({}, form({}))).toEqual({
+      message: expect.stringMatching(/isn’t available/),
+    })
+    expect(await saveGuestWithGoogle({}, form({ user: GUEST }))).toEqual({
+      message: expect.stringMatching(/isn’t available/),
+    })
+    for (const fn of Object.values(auth)) expect(fn).not.toHaveBeenCalled()
+    expect(set).toEqual([])
+  })
 })
 
 // The callback's generic ?code= path exchanges with the fixed verifier and
@@ -170,6 +174,50 @@ describe('the fixed verifier key', () => {
       maxAge: 0,
     })
   })
+
+  // supabase-js writes the verifier before asking Auth for the start URL
+  // (GoTrueClient linkIdentity / signInWithOAuth), then can still fail.
+  const failsAfterWrite = (result: unknown) => async () => {
+    await writesVerifier(GOOGLE)()
+    if (result instanceof Error) throw result
+    return result
+  }
+  it.each([
+    ['an Auth error', { data: { url: null }, error: new Error('500') }],
+    ['a throw', new Error('network')],
+    [
+      'an unknown start URL',
+      { data: { url: 'https://evil.example', flowId: FLOW }, error: null },
+    ],
+    ['no flow id', { data: { url: GOOGLE }, error: null }],
+  ])(
+    'a failed start after the verifier write (%s) restores it too',
+    async (_n, result) => {
+      for (const [action, run] of [
+        [auth.signInWithOAuth, () => continueWithGoogle({}, form({}))],
+        [
+          auth.linkIdentity,
+          () => saveGuestWithGoogle({}, form({ user: GUEST })),
+        ],
+      ] as const) {
+        jar.clear()
+        set.length = 0
+        jar.set(LEGACY, 'base64-ZW1haWw')
+        action.mockImplementationOnce(failsAfterWrite(result))
+        expect(await run()).toEqual({
+          message: expect.stringMatching(/went wrong/),
+        })
+        expect(jar.get(LEGACY)).toBe('base64-ZW1haWw')
+        expect(set.some((c) => c.name === GOOGLE_FLOW_COOKIE)).toBe(false)
+
+        jar.clear()
+        set.length = 0
+        action.mockImplementationOnce(failsAfterWrite(result))
+        await run()
+        expect(jar.has(LEGACY)).toBe(false)
+      }
+    },
+  )
 })
 
 describe('continueWithGoogle', () => {

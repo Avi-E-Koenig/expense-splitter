@@ -5,19 +5,22 @@ import { redirect } from 'next/navigation'
 import { callbackUrl } from '@/lib/auth/callback-url'
 import { GENERIC_ERROR } from '@/lib/auth/forms'
 import {
+  FIXED_VERIFIER,
   GOOGLE_FLOW_COOKIE,
   GOOGLE_FLOW_MAX_AGE,
   GOOGLE_FLOW_PATH,
   type GoogleFlow,
   isFlowId,
   isGoogleStartUrl,
-  legacyVerifierName,
   sealGoogleFlow,
   verifierCookieOf,
 } from '@/lib/auth/google-flow'
 import { landingPath, safeNext } from '@/lib/auth/redirect'
-import { authFlowSecretOf, supabasePublicConfig } from '@/lib/deploy-env'
-import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
+import {
+  authFlowSecretOf,
+  googleSignInAvailable,
+  supabasePublicConfig,
+} from '@/lib/deploy-env'
 import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { createActionClient } from '@/lib/supabase/server'
 
@@ -41,16 +44,57 @@ type Jar = { name: string; value: string }[]
 const VERIFIER_MAX_AGE = 400 * 24 * 60 * 60
 
 /**
+ * supabase-js mirrors every new flow's verifier into the fixed
+ * <key>-code-verifier cookie, which an exchange without a flow id reads.
+ * The callback's generic ?code= path is such an exchange, and it runs no
+ * guest checks, so a Google verifier must never stay there. Every exit
+ * after Auth was called puts the fixed cookie (and its chunks) back to
+ * what it was before (`before`): supabase-js writes the verifier before
+ * asking for the start URL, so a failed start has written it too.
+ */
+async function restoreFixedVerifier(before: Jar) {
+  const store = await cookies()
+  const was = new Map(
+    before
+      .filter((c) => FIXED_VERIFIER.test(c.name))
+      .map((c) => [c.name, c.value]),
+  )
+  const now = new Map(
+    store
+      .getAll()
+      .filter((c) => FIXED_VERIFIER.test(c.name))
+      .map((c) => [c.name, c.value]),
+  )
+  const base = serverCookieOptions(process.env)
+  for (const name of new Set([...was.keys(), ...now.keys()])) {
+    const prior = was.get(name)
+    if (prior === now.get(name)) continue
+    if (prior === undefined) store.set(name, '', { path: '/', maxAge: 0 })
+    else
+      store.set(name, prior, {
+        path: base.path,
+        sameSite: base.sameSite,
+        secure: base.secure,
+        maxAge: VERIFIER_MAX_AGE,
+      })
+  }
+}
+
+/** A start that didn't leave: the fixed verifier back, then the message. */
+async function stay(state: GoogleState, before: Jar): Promise<GoogleState> {
+  try {
+    await restoreFixedVerifier(before)
+  } catch {
+    return { message: GENERIC_ERROR }
+  }
+  return state
+}
+
+/**
  * Records the round trip for /auth/callback, signed with AUTH_FLOW_SECRET
  * and covering the flow's verifier (google-flow.ts), then leaves for
  * Google. Only after Auth gave a start URL we recognise and the verifier
  * was written: otherwise no cookie and a message.
- *
- * supabase-js also mirrors the new verifier into the fixed
- * <key>-code-verifier cookie, which an exchange without a flow id reads.
- * The callback's generic ?code= path is such an exchange, and it runs no
- * guest checks, so the Google verifier must never be there: the fixed
- * cookie goes back to what it was before this action (`before`).
  */
 async function leaveFor(
   url: string,
@@ -58,27 +102,16 @@ async function leaveFor(
   secret: string,
   before: Jar,
 ): Promise<GoogleState> {
+  const restored = await stay({}, before)
+  if (restored.message) return restored
   const store = await cookies()
   // The verifier supabase-js just wrote through this store.
   const verifier = verifierCookieOf(store.getAll(), flow.flow)
   if (!verifier) return { message: GENERIC_ERROR }
-  const legacy = legacyVerifierName(verifier.name, flow.flow)
-  const prior = before.find((c) => c.name === legacy)
-  const base = serverCookieOptions(process.env)
-  if (prior) {
-    store.set(legacy, prior.value, {
-      path: base.path,
-      sameSite: base.sameSite,
-      secure: base.secure,
-      maxAge: VERIFIER_MAX_AGE,
-    })
-  } else {
-    store.set(legacy, '', { path: '/', maxAge: 0 })
-  }
   store.set(GOOGLE_FLOW_COOKIE, sealGoogleFlow(flow, verifier.value, secret), {
     httpOnly: true,
     sameSite: 'lax',
-    secure: base.secure,
+    secure: serverCookieOptions(process.env).secure,
     path: GOOGLE_FLOW_PATH,
     maxAge: GOOGLE_FLOW_MAX_AGE,
   })
@@ -99,10 +132,10 @@ export async function continueWithGoogle(
   _: GoogleState,
   data: FormData,
 ): Promise<GoogleState> {
-  if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
-  // No secret, no way to sign the record: nothing is started.
+  // Flag, secret and environment (deploy-env): never on a preview.
   const secret = authFlowSecretOf(process.env)
-  if (!secret) return { message: GENERIC_ERROR }
+  if (!googleSignInAvailable(process.env) || !secret)
+    return { message: NOT_LIVE }
   const rawNext = text(data, 'next')
   const before = await snapshot()
   let start: { url: string; flow: string } | null = null
@@ -122,7 +155,7 @@ export async function continueWithGoogle(
   } catch {
     // A broken config or cookie write: the same generic message.
   }
-  if (!start) return { message: GENERIC_ERROR }
+  if (!start) return stay({ message: GENERIC_ERROR }, before)
   // Without a next, "/": landingPath() can't see the account's groups
   // before it's signed in. redirect() throws, so this is outside the try.
   return leaveFor(
@@ -144,9 +177,10 @@ export async function saveGuestWithGoogle(
   _: GoogleState,
   data: FormData,
 ): Promise<GoogleState> {
-  if (!GOOGLE_SIGN_IN_LIVE) return { message: NOT_LIVE }
+  // Flag, secret and environment (deploy-env): never on a preview.
   const secret = authFlowSecretOf(process.env)
-  if (!secret) return { message: GENERIC_ERROR }
+  if (!googleSignInAvailable(process.env) || !secret)
+    return { message: NOT_LIVE }
   const before = await snapshot()
   let start: { url: string; guest: string; flow: string } | GoogleState = {
     message: GENERIC_ERROR,
@@ -177,7 +211,7 @@ export async function saveGuestWithGoogle(
   } catch {
     start = { message: GENERIC_ERROR }
   }
-  if (!('url' in start)) return start
+  if (!('url' in start)) return stay(start, before)
   return leaveFor(
     start.url,
     {
