@@ -6,7 +6,7 @@ A group owner can attach an email to a member. When someone signs in with that e
 - **D2, no email is sent:** everything happens in the app. None of Auth's email budget is used, and nothing reveals which addresses have accounts.
 - **D3, the owner never sees the raw email again:** the UI shows "Invite pending" and a "Change email" action.
 
-This page is the contract. A desktop worker implements the migration, after the #12 DB migration and #114 (`members.account_deleted_at` and the `account_deletions` marker). `lib/groups/member-email.ts` holds the matching TypeScript types and the client-side email check.
+This page is the contract. `supabase/migrations/20261215200012_members_email.sql` implements it, on top of #114 (`members.account_deleted_at` and the `account_deletions` marker). It also normalizes any address already stored, before adding the CHECK; an invalid one becomes null. Nothing wrote `members.email` before #19, so this is only a safety net. `lib/groups/member-email.ts` holds the matching TypeScript types and the client-side email check.
 
 ## Rules
 
@@ -15,7 +15,7 @@ This page is the contract. A desktop worker implements the migration, after the 
    - The one `auth.users` read in those writes is the **caller's own** anonymity (rule 4). It goes through a helper that takes no arguments, so the input email can't reach it.
    - The owner learns about the link only after the invitee has signed in and the member shows as linked. The spec accepts that.
 3. **Never reassign.** Only a row that is unlinked (`user_id is null`), active (`removed_at is null`) and not deleted (`account_deleted_at is null`) can link. No RPC takes a target user id, so there is no way to link a member to someone else.
-4. **Anonymous users can't use emails.** The internal helper `public.caller_is_anonymous()` takes no arguments; it is SECURITY DEFINER, with `search_path ''`, and no EXECUTE for the API roles. It returns true (anonymous) when **either** of these says so:
+4. **Anonymous users can't use emails.** The internal helper `public.caller_is_anonymous()` takes no arguments. It is SECURITY INVOKER, with `search_path ''` and no EXECUTE for the API roles: only the definers below call it, and they run as the owner, so it doesn't need its own definer rights. It returns true (anonymous) when **either** of these says so:
    - `auth.users.is_anonymous` for `auth.uid()`;
    - `auth.jwt()->>'is_anonymous'`. The JWT only ever **adds** a refusal, so a stale or forged claim can't unlock anything: it fails closed.
    - A missing user row counts as anonymous.
@@ -184,10 +184,10 @@ Every one of them settles its request, so the app may drop the request id. In th
   - a claim against an email change and an email confirmation on `auth.users`: the Auth update waits for the claim's FOR SHARE. A claim after the change matches only the new address.
   - a claim against `remove_member` and against `set_member_email`;
   - two concurrent claims by the same user: each row links once.
-- **Mutation checks:** each of these must be caught:
+- **Mutation checks:** each of these must be caught. All were run against the migration (2026-12-16); each was caught except the one marked:
   - drop the `email_confirmed_at` check;
-  - drop the `account_deleted_at` filter;
-  - drop the re-check under the locks;
+  - drop the `account_deleted_at` filter (from both the candidate query and the update: either one alone still guards);
+  - drop the re-check under the locks. **Equivalent, so not catchable:** `remove_member` and #28 both clear the email, so a row removed or deleted while the claim waits no longer matches `email = addr`. The status filters in the update are a second guard;
   - drop `lock_owned_groups` from the claim;
   - drop the deletion-marker check;
   - allow an email on a removed row;
