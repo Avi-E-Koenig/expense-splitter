@@ -177,6 +177,132 @@ describe('MembersManager', () => {
     expect(second).toBe(first)
     expect(await screen.findByText('Robin added.')).toBeVisible()
   })
+
+  it('reopening Rename starts from the current name', async () => {
+    const { rerender } = renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename Alex' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // The page refreshed with the new name (a rename saved meanwhile).
+    rerender(
+      <MembersManager
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) => (m.id === 'm1' ? { ...m, name: 'Al' } : m))}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Rename Al' }))
+    expect(screen.getByLabelText('New name for Al')).toHaveValue('Al')
+  })
+
+  it('freezes the add form while it saves', async () => {
+    let answer: (v: unknown) => void = () => {}
+    action.addMemberAction.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    renderIt()
+    const field = screen.getByLabelText('Name')
+    await userEvent.type(field, 'Robin{Enter}')
+    expect(field).toHaveAttribute('readonly')
+    await userEvent.type(field, 'xyz')
+    expect(field).toHaveValue('Robin')
+    expect(screen.getByRole('radio', { name: 'Teal' })).toBeDisabled()
+    answer(saved({ member_id: 'm9', restored: false }))
+    expect(await screen.findByText('Robin added.')).toBeVisible()
+    expect(field).toHaveValue('')
+    expect(field).not.toHaveAttribute('readonly')
+  })
+
+  it('editing the name withdraws a restore offer made for the old one', async () => {
+    action.addMemberAction.mockResolvedValue({
+      status: 'rejected',
+      code: 'RESTORE_REQUIRES_ID',
+      field: 'name',
+      memberId: 'm3',
+      message: 'A removed member who has an account has that name.',
+    })
+    renderIt()
+    await userEvent.type(screen.getByLabelText('Name'), 'Jo{Enter}')
+    expect(
+      screen.getByRole('button', { name: 'Restore Jo instead' }),
+    ).toBeVisible()
+    await userEvent.type(screen.getByLabelText('Name'), 'hn')
+    expect(
+      screen.queryByRole('button', { name: 'Restore Jo instead' }),
+    ).toBeNull()
+  })
+
+  it('after a remove, focus follows the member to Removed, and it is said', async () => {
+    action.removeMemberAction.mockResolvedValue(saved({ member_id: 'm1' }))
+    const { rerender } = renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Alex' }))
+    // The refresh moves Alex to the removed list.
+    rerender(
+      <MembersManager
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) =>
+          m.id === 'm1' ? { ...m, removed: true } : m,
+        )}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Restore Alex' }),
+      ).toHaveFocus(),
+    )
+    expect(
+      screen.getByText(
+        'Alex removed. Their name stays on past expenses and payments.',
+      ),
+    ).toBeVisible()
+  })
+
+  it('after a restore, focus follows the member back, and it is said', async () => {
+    action.restoreMemberAction.mockResolvedValue(saved({ member_id: 'm3' }))
+    const { rerender } = renderIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Restore Jo' }))
+    rerender(
+      <MembersManager
+        userId={USER}
+        groupId={GROUP}
+        members={members.map((m) =>
+          m.id === 'm3' ? { ...m, removed: false } : m,
+        )}
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Rename Jo' })).toHaveFocus(),
+    )
+    expect(screen.getByText('Jo restored, with their history.')).toBeVisible()
+  })
+
+  it('keeps the unconfirmed request id through a refusal that never reached the RPC', async () => {
+    action.addMemberAction
+      .mockResolvedValueOnce({ status: 'unknown' })
+      .mockResolvedValueOnce({
+        status: 'rejected',
+        code: 'NOT_AUTHENTICATED',
+        message: 'Your session ended. Sign in again.',
+      })
+      .mockResolvedValueOnce(saved({ member_id: 'm9', restored: false }))
+      .mockResolvedValueOnce(saved({ member_id: 'm10', restored: false }))
+    renderIt()
+    const field = screen.getByLabelText('Name')
+    await userEvent.type(field, 'Robin{Enter}')
+    await screen.findByText(/We couldn't confirm that change/)
+    await userEvent.click(screen.getByRole('button', { name: 'Add member' }))
+    await screen.findByText('Your session ended. Sign in again.')
+    await userEvent.click(screen.getByRole('button', { name: 'Add member' }))
+    await screen.findByText('Robin added.')
+    await userEvent.type(field, 'Kim{Enter}')
+    await screen.findByText('Kim added.')
+    const ids = action.addMemberAction.mock.calls.map((c) => c[1].p_request_id)
+    // The three attempts at Robin share one id; Kim, after the save, is new.
+    expect(new Set(ids.slice(0, 3)).size).toBe(1)
+    expect(ids[3]).not.toBe(ids[0])
+  })
 })
 
 describe('GroupDetailsForm', () => {
@@ -279,7 +405,7 @@ describe('DeleteGroup', () => {
     expect(replace).toHaveBeenCalledWith('/groups/other')
   })
 
-  it('on a stale revision, explains and refreshes', async () => {
+  it('on a stale revision, closes the confirm and asks for a new one', async () => {
     action.deleteGroupAction.mockResolvedValue({
       status: 'rejected',
       code: 'STALE_REVISION',
@@ -288,11 +414,42 @@ describe('DeleteGroup', () => {
     render(<DeleteGroup {...props} settled />)
     await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
     await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
-    expect(
-      await screen.findByText('The group changed since you opened this.'),
-    ).toBeVisible()
     expect(refresh).toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(
+      screen.getByText(/^The group changed since you opened the confirmation/),
+    ).toHaveFocus()
+  })
+
+  it('a change while open closes it; the next confirm sends the new revision', async () => {
+    action.deleteGroupAction.mockResolvedValue(saved({ deleted: true }))
+    const { rerender } = render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    rerender(
+      <DeleteGroup {...props} settled ledgerRevision="18" expenses={14} />,
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(action.deleteGroupAction).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
+      /removes 14 expenses/,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    expect(action.deleteGroupAction).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({ p_expected_revision: '18' }),
+    )
+  })
+
+  it('no longer settled while open: the confirm closes, nothing is sent', async () => {
+    const { rerender } = render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    rerender(<DeleteGroup {...props} settled={false} />)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Delete group' })).toBeNull()
+    expect(action.deleteGroupAction).not.toHaveBeenCalled()
   })
 })
 

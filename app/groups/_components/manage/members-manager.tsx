@@ -52,18 +52,44 @@ export function MembersManager({
   const id = useId()
   const active = members.filter((m) => !m.removed)
   const removed = members.filter((m) => m.removed)
+  // A removed or restored member's row moves to the other list (and its
+  // button with it): focus follows them there, and the change is said.
+  const [moved, setMoved] = useState<{ id: string; removed: boolean } | null>(
+    null,
+  )
+  const [announcement, setAnnouncement] = useState('')
+  const onMoved = (member: ManagedMember, nowRemoved: boolean) => {
+    setMoved({ id: member.id, removed: nowRemoved })
+    setAnnouncement(
+      nowRemoved
+        ? `${member.name} removed. Their name stays on past expenses and payments.`
+        : `${member.name} restored, with their history.`,
+    )
+  }
+  const row = (m: ManagedMember) => (
+    <MemberRow
+      key={m.id}
+      userId={userId}
+      groupId={groupId}
+      member={m}
+      onMoved={onMoved}
+      focusOnMount={moved?.id === m.id && moved.removed === m.removed}
+      onFocused={() => setMoved(null)}
+    />
+  )
   return (
     <section aria-labelledby={`${id}-title`} className={card}>
       <h2 id={`${id}-title`} className="text-xl font-semibold">
         Members
       </h2>
+      <div role="status" className="text-sm empty:hidden">
+        {announcement}
+      </div>
       <ul
         aria-label="Members in the group"
         className="divide-y divide-border-subtle"
       >
-        {active.map((m) => (
-          <MemberRow key={m.id} userId={userId} groupId={groupId} member={m} />
-        ))}
+        {active.map(row)}
       </ul>
       {removed.length > 0 && (
         <>
@@ -75,14 +101,7 @@ export function MembersManager({
             aria-label="Removed members"
             className="divide-y divide-border-subtle"
           >
-            {removed.map((m) => (
-              <MemberRow
-                key={m.id}
-                userId={userId}
-                groupId={groupId}
-                member={m}
-              />
-            ))}
+            {removed.map(row)}
           </ul>
         </>
       )}
@@ -91,6 +110,7 @@ export function MembersManager({
         groupId={groupId}
         usedColors={active.map((m) => m.color)}
         removed={removed}
+        onChange={() => setAnnouncement('')}
       />
     </section>
   )
@@ -100,10 +120,18 @@ function MemberRow({
   userId,
   groupId,
   member: m,
+  onMoved,
+  focusOnMount,
+  onFocused,
 }: {
   userId: string
   groupId: string
   member: ManagedMember
+  /** Removed or restored: the row is about to move to the other list. */
+  onMoved: (member: ManagedMember, nowRemoved: boolean) => void
+  /** This row is where a removed or restored member just landed. */
+  focusOnMount: boolean
+  onFocused: () => void
 }) {
   const id = useId()
   const router = useRouter()
@@ -111,6 +139,15 @@ function MemberRow({
   const [name, setName] = useState(m.name)
   const [nameError, setNameError] = useState<string>()
   const renameButton = useRef<HTMLButtonElement>(null)
+  const restoreButton = useRef<HTMLButtonElement>(null)
+
+  // The member moved here (removed, or restored): their row's own button
+  // takes focus, as the one used went with the old row.
+  useEffect(() => {
+    if (!focusOnMount) return
+    ;(m.removed ? restoreButton : renameButton).current?.focus()
+    onFocused()
+  }, [focusOnMount, m.removed, onFocused])
   const rename = useWrite(renameMemberAction, userId)
   const remove = useWrite(removeMemberAction, userId)
   const restore = useWrite(restoreMemberAction, userId)
@@ -127,9 +164,6 @@ function MemberRow({
   function closeRename() {
     returnFocus.current = true
     setRenaming(false)
-    setName(m.name)
-    setNameError(undefined)
-    rename.reset()
   }
 
   async function onRename(event: FormEvent<HTMLFormElement>) {
@@ -222,6 +256,7 @@ function MemberRow({
             unconfirmed={restore.unconfirmed}
           />
           <button
+            ref={restoreButton}
             type="button"
             disabled={restore.pending}
             aria-label={`Restore ${m.name}`}
@@ -230,7 +265,10 @@ function MemberRow({
                 p_group_id: groupId,
                 p_member_id: m.id,
               })
-              if (outcome.status === 'saved') router.refresh()
+              if (outcome.status === 'saved') {
+                onMoved(m, false)
+                router.refresh()
+              }
             }}
             className={`${secondary} self-start`}
           >
@@ -244,7 +282,13 @@ function MemberRow({
               ref={renameButton}
               type="button"
               aria-label={`Rename ${m.name}`}
-              onClick={() => setRenaming(true)}
+              onClick={() => {
+                // From the current name: a rename since may have changed it.
+                setName(m.name)
+                setNameError(undefined)
+                rename.reset()
+                setRenaming(true)
+              }}
               className={secondary}
             >
               Rename
@@ -259,7 +303,10 @@ function MemberRow({
                     p_group_id: groupId,
                     p_member_id: m.id,
                   })
-                  if (outcome.status === 'saved') router.refresh()
+                  if (outcome.status === 'saved') {
+                    onMoved(m, true)
+                    router.refresh()
+                  }
                 }}
                 className={secondary}
               >
@@ -285,11 +332,14 @@ function AddMember({
   groupId,
   usedColors,
   removed,
+  onChange,
 }: {
   userId: string
   groupId: string
   usedColors: string[]
   removed: ManagedMember[]
+  /** Something here changed: an earlier announcement is out of date. */
+  onChange: () => void
 }) {
   const id = useId()
   const fid = (f: string) => `${id}-${f}`
@@ -301,10 +351,15 @@ function AddMember({
   const add = useWrite(addMemberAction, userId)
   const restore = useWrite(restoreMemberAction, userId)
   const nameField = useRef<HTMLInputElement>(null)
+  // While a write is out, the form is frozen: its answer must apply to
+  // what was sent, not to what was typed since.
+  const busy = add.pending || restore.pending
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
+    if (busy) return
     setStatus('')
+    onChange()
     if (!name.trim()) {
       setNameError('Enter a name.')
       nameField.current?.focus()
@@ -360,7 +415,14 @@ function AddMember({
           value={name}
           maxLength={LIMITS.memberName}
           autoComplete="off"
-          onChange={(e) => setName(e.target.value)}
+          readOnly={busy}
+          onChange={(e) => {
+            setName(e.target.value)
+            // A refusal (and its restore offer) was for the name sent.
+            setNameError(undefined)
+            add.reset()
+            restore.reset()
+          }}
           className={input}
           {...invalid(fid('name'), error)}
         />
@@ -396,6 +458,7 @@ function AddMember({
         name="color"
         value={color}
         onChange={setColor}
+        disabled={busy}
         error={colorError}
         errorId={`${fid('color')}-error`}
       />

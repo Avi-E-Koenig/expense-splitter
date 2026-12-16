@@ -13,15 +13,18 @@ export function SwatchPicker({
   onChange,
   error,
   errorId,
+  disabled = false,
 }: {
   name: string
   value: string
   onChange: (hex: string) => void
+  disabled?: boolean
   error?: string
   errorId: string
 }) {
   return (
     <fieldset
+      disabled={disabled}
       aria-describedby={error ? errorId : undefined}
       aria-invalid={error ? true : undefined}
     >
