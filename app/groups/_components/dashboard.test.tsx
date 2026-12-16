@@ -105,6 +105,7 @@ describe('MemberBalances', () => {
   it('shows each member with their coloured initials (spec 47)', () => {
     const { container } = render(
       <MemberBalances
+        locale="en-US"
         group={group}
         members={members}
         balances={map(
@@ -290,6 +291,7 @@ describe('ActivityList', () => {
   it("a past settlement keeps a removed member's name, either way round (spec 43)", () => {
     render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={withGone}
         activity={[
@@ -354,6 +356,7 @@ describe('GroupHeader', () => {
     }
     render(
       <GroupHeader
+        locale="en-US"
         group={group}
         members={members}
         activity={[expense, settlement, second]}
@@ -367,7 +370,14 @@ describe('GroupHeader', () => {
   })
 
   it('one expense reads in the singular', () => {
-    render(<GroupHeader group={group} members={members} activity={[expense]} />)
+    render(
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={members}
+        activity={[expense]}
+      />,
+    )
     expect(screen.getByRole('banner')).toHaveTextContent('1 expense')
     expect(screen.getByRole('banner')).not.toHaveTextContent('1 expenses')
   })
@@ -388,7 +398,12 @@ describe('GroupHeader avatars (#94)', () => {
 
   it(`shows every face up to ${MAX_AVATARS}`, () => {
     const { container } = render(
-      <GroupHeader group={group} members={many(MAX_AVATARS)} activity={[]} />,
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={many(MAX_AVATARS)}
+        activity={[]}
+      />,
     )
     expect(faces(container).children).toHaveLength(MAX_AVATARS)
     expect(faces(container)).not.toHaveTextContent('+')
@@ -396,7 +411,12 @@ describe('GroupHeader avatars (#94)', () => {
 
   it('past that, the first few and a "+N" chip; every name is in the text', () => {
     const { container } = render(
-      <GroupHeader group={group} members={many(20)} activity={[]} />,
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={many(20)}
+        activity={[]}
+      />,
     )
     const shown = faces(container).children
     expect(shown).toHaveLength(MAX_AVATARS)
@@ -416,6 +436,7 @@ describe('GroupHeader avatars (#94)', () => {
   it('removed members are neither faces nor names', () => {
     const { container } = render(
       <GroupHeader
+        locale="en-US"
         group={group}
         members={[...many(2), member('gone', 'Gone Person', { removed: true })]}
         activity={[]}
@@ -430,6 +451,7 @@ describe('recurring badge (spec 85)', () => {
   it('marks a recurring expense, and only that one', () => {
     render(
       <ActivityList
+        locale="en-US"
         group={group}
         members={members}
         activity={[
