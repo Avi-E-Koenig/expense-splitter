@@ -75,6 +75,9 @@ test('a deleted group falls back to "/"', async ({
 }) => {
   const { email, password, client, groupId } = await accountWithGroup('gone')
   await signInViaForm(page, email, password)
+  // Signed in only once the redirect lands: before that the group page
+  // would send us to /sign-in.
+  await expect(page).toHaveURL(`${baseURL}/`)
   await page.goto(`/groups/${groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
@@ -99,6 +102,7 @@ test('someone who isn\'t a member falls back to "/", on the same device', async 
 }) => {
   const owner = await accountWithGroup('owner')
   await signInViaForm(page, owner.email, owner.password)
+  await expect(page).toHaveURL(`${baseURL}/`)
   await page.goto(`/groups/${owner.groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
@@ -117,6 +121,9 @@ test('a next parameter still wins over the last group', async ({
 }) => {
   const { email, password, groupId } = await accountWithGroup('next')
   await signInViaForm(page, email, password)
+  // Signed in only once the redirect lands: before that the group page
+  // would send us to /sign-in.
+  await expect(page).toHaveURL(`${baseURL}/`)
   await page.goto(`/groups/${groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
