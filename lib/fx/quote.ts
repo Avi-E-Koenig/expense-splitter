@@ -14,7 +14,7 @@ import { convertMinor, type Rational } from '../money/convert'
 import { parseDecimal } from '../money/decimal'
 import { MoneyInputError } from '../money/errors'
 import type { CurrencyCode } from '../money/currencies'
-import { validateManualRate } from './manual'
+import { isFarFrom, validateManualRate } from './manual'
 import { rateStatus } from './policy'
 import { isStoredRate } from './write-contract'
 
@@ -155,7 +155,8 @@ export function rateView(input: {
         text,
         canonical: valid.text,
         error: null,
-        farFromMarket: farFrom(text, market),
+        farFromMarket:
+          market !== null && isFarFrom(valid.rate, storedRate(market)),
       }
     } catch (error) {
       if (!(error instanceof MoneyInputError)) throw error
@@ -176,21 +177,6 @@ export function rateView(input: {
     rate,
     converted:
       rate !== null && minor !== null ? convertAt(minor, rate, from, to) : null,
-  }
-}
-
-/**
- * The 0.01×–100× check against the market rate. A market rate of exactly
- * 1e9 (stored domain, beyond the entry rule validateManualRate parses it
- * with) can't be compared: no warning, the bound being advice only.
- */
-function farFrom(text: string, market: string | null): boolean {
-  if (market === null) return false
-  try {
-    return validateManualRate(text, market).farFromMarket
-  } catch (error) {
-    if (error instanceof MoneyInputError) return false
-    throw error
   }
 }
 

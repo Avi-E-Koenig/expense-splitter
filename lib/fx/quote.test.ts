@@ -149,7 +149,7 @@ describe('rateView', () => {
   })
 
   it('uses a valid manual rate, canonical, over the market', () => {
-    const v = view({ manualText: ' 0.00700 ' })
+    const v = view({ manualText: '0.00700' })
     expect(v).toMatchObject({
       rate: '0.007',
       converted: 1680n,
@@ -157,12 +157,28 @@ describe('rateView', () => {
     })
   })
 
-  it('warns, without blocking, beyond 0.01×–100× of market', () => {
-    const far = view({ manualText: '0.68' })
-    expect(far.kind === 'foreign' && far.manual?.farFromMarket).toBe(true)
-    expect(rateError(far)).toBeNull()
-    const edge = view({ manualText: '0.67' }) // exactly 100×: no warning
-    expect(edge.kind === 'foreign' && edge.manual?.farFromMarket).toBe(false)
+  const far = (manualText: string, market = '0.0067') => {
+    const v = view({
+      manualText,
+      quote: ready('2026-12-16T03:00:00Z', market),
+    })
+    expect(rateError(v)).toBeNull() // advice only, never a block
+    return v.kind === 'foreign' && v.manual?.farFromMarket
+  }
+
+  it('warns, without blocking, beyond 0.01×–100× of market; the bounds don’t', () => {
+    expect(far('0.67')).toBe(false) // exactly 100×
+    expect(far('0.670000000001')).toBe(true)
+    expect(far('0.000067')).toBe(false) // exactly 0.01×
+    expect(far('0.000066999999')).toBe(true)
+  })
+
+  it('compares against a market rate at the inclusive 1e9 max', () => {
+    // 1e9 is a stored rate but not an enterable one: compared exactly.
+    expect(far('10000000', '1000000000')).toBe(false) // exactly 0.01×
+    expect(far('9999999.999999999999', '1000000000')).toBe(true)
+    expect(far('999999999', '1000000000')).toBe(false)
+    expect(far('0.5', '1000000000')).toBe(true)
   })
 
   it('refuses a malformed manual rate with its reason', () => {

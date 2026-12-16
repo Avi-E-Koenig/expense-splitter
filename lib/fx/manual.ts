@@ -47,8 +47,11 @@ export function validateManualRate(
   }
 }
 
-/** a/b < 1/100 or a/b > 100, in exact integers (all parts are > 0). */
-function isFarFrom(a: Rational, b: Rational): boolean {
+/**
+ * a/b < 1/100 or a/b > 100, in exact integers (all parts are > 0). `b` may
+ * be any stored rate, the inclusive 1e9 max included.
+ */
+export function isFarFrom(a: Rational, b: Rational): boolean {
   const left = a.num * b.den // a/b = left / right
   const right = b.num * a.den
   return (
