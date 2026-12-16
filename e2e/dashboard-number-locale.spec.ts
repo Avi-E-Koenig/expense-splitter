@@ -28,12 +28,15 @@ test('a German browser sees en-US amounts in the server page and the sheet', asy
 
   // Control: the browser's own default really is German, so the checks
   // below would fail if a formatter fell back to it.
+  // (Intl puts a no-break space before the symbol: compare as plain spaces.)
   expect(
     await page.evaluate(() =>
       new Intl.NumberFormat(undefined, {
         style: 'currency',
         currency: 'USD',
-      }).format(1000),
+      })
+        .format(1000)
+        .replace(/\s/g, ' '),
     ),
   ).toBe('1.000,00 $')
 
