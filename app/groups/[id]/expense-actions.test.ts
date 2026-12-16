@@ -91,6 +91,46 @@ describe('saveExpenseAction', () => {
     expect(rpc).not.toHaveBeenCalled()
   })
 
+  it('passes a manual rate through; refuses a non-string one (#12)', async () => {
+    rpc.mockResolvedValue({ data: saved, error: null, status: 200 })
+    const manual = { ...args, p_currency: 'EUR', p_manual_rate: '1.1' }
+    await saveExpenseAction(USER, manual)
+    expect(rpc).toHaveBeenCalledWith('save_expense', manual)
+    rpc.mockClear()
+    for (const bad of [
+      { ...args, p_manual_rate: 1.1 },
+      { ...args, p_manual_rate: null },
+      { ...manual, extra: 1 },
+    ]) {
+      expect(
+        await saveExpenseAction(USER, bad as unknown as SaveExpenseArgs),
+      ).toMatchObject({ status: 'rejected', code: 'BAD_REQUEST' })
+    }
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it("accepts the answer's FX fields, all or none; partial or malformed is unknown", async () => {
+    const fx = {
+      fx_rate: '1.1',
+      fx_source: 'manual',
+      fx_provider_ts: null,
+      fx_stale_at_save: false,
+    }
+    ok(fx)
+    expect(await saveExpenseAction(USER, args)).toMatchObject({
+      status: 'saved',
+      result: fx,
+    })
+    for (const patch of [
+      { ...fx, fx_rate: 1.1 },
+      { ...fx, fx_source: 'client' },
+      { fx_rate: '1.1' },
+    ]) {
+      ok(patch)
+      expect(await saveExpenseAction(USER, args)).toEqual({ status: 'unknown' })
+    }
+  })
+
   it('refuses when the session belongs to someone else now', async () => {
     getClaims.mockResolvedValue({ data: { claims: { sub: 'someone-else' } } })
     expect(await saveExpenseAction(USER, args)).toMatchObject({

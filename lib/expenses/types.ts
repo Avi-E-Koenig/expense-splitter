@@ -3,6 +3,7 @@
  * and the tests. Amounts are bigint in memory and decimal strings on any
  * wire (the RPC, the action, localStorage), never JS numbers.
  */
+import type { ManualRateArg, WriteFx } from '@/lib/fx/write-contract'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import type { SplitArgs, SplitType } from './split-contract'
 
@@ -62,9 +63,10 @@ export interface Draft {
 
 /**
  * save_expense's arguments (supabase/migrations/*_save_expense.sql). The
- * split arguments (#10) are sent only for a non-equal split.
+ * split arguments (#10) are sent only for a non-equal split, the manual
+ * rate (#12) only when one was typed.
  */
-export interface SaveExpenseArgs extends SplitArgs {
+export interface SaveExpenseArgs extends SplitArgs, ManualRateArg {
   p_group_id: string
   p_request_id: string
   p_amount_minor: string
@@ -77,8 +79,11 @@ export interface SaveExpenseArgs extends SplitArgs {
   p_notes: string | null
 }
 
-/** save_expense's result, as the RPC returns it (strings for amounts). */
-export interface SavedExpense {
+/**
+ * save_expense's result, as the RPC returns it (strings for amounts). The
+ * FX fields (#12) are absent only on a replay of an older receipt.
+ */
+export interface SavedExpense extends Partial<WriteFx> {
   expense_id: string
   replayed: boolean
   ledger_revision: string

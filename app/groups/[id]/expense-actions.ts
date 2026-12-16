@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { isSaveArgs } from '@/lib/expenses/args'
+import { hasValidFx } from '@/lib/fx/write-contract'
 import { outcomeOfError } from '@/lib/expenses/outcome'
 import type {
   SaveExpenseArgs,
@@ -77,6 +78,7 @@ function isSaved(v: unknown): v is SavedExpense {
     typeof r.currency === 'string' &&
     matches(COUNT, r.amount_minor) &&
     matches(COUNT, r.group_amount_minor) &&
+    hasValidFx(r) &&
     Array.isArray(r.shares) &&
     r.shares.length > 0 &&
     r.shares.every((s: unknown) => {

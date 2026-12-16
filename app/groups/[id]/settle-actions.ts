@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { outcomeOfError } from '@/lib/expenses/outcome'
+import { hasValidFx, manualRateArgShape } from '@/lib/fx/write-contract'
 import { settleOutcomeOfError } from '@/lib/settlements/outcome'
 import type {
   RecordedSettlement,
@@ -95,7 +96,7 @@ function isArgs(v: unknown): v is RecordSettlementArgs {
     str('p_currency') &&
     str('p_occurred_on') &&
     (a.p_note === null || str('p_note')) &&
-    Object.keys(a).length === 8
+    Object.keys(a).length === 8 + (manualRateArgShape(a) ?? NaN)
   )
 }
 
@@ -122,6 +123,7 @@ function isRecorded(v: unknown): v is RecordedSettlement {
     matches(UUID, r.to_member) &&
     matches(MINOR, r.from_net_minor) &&
     matches(MINOR, r.to_net_minor) &&
-    matches(NAT, r.remaining_minor)
+    matches(NAT, r.remaining_minor) &&
+    hasValidFx(r)
   )
 }

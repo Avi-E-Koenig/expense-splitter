@@ -128,7 +128,17 @@ describe('updateExpenseAction', () => {
     expect(rpc).toHaveBeenCalledWith('update_expense', exact)
   })
 
+  it('sends a manual rate as it came (#12)', async () => {
+    rpc.mockResolvedValue({ data: updated, error: null, status: 200 })
+    const manual = { ...update, p_currency: 'EUR', p_manual_rate: '0.9' }
+    expect(await updateExpenseAction(USER, manual)).toMatchObject({
+      status: 'saved',
+    })
+    expect(rpc).toHaveBeenCalledWith('update_expense', manual)
+  })
+
   it.each([
+    ['a non-string manual rate', { ...update, p_manual_rate: 0.9 }],
     ['an extra key', { ...update, p_extra: 1 }],
     ['no split type', { ...update, p_split_type: undefined }],
     ['split values for equal', { ...update, p_split_values: ['1'] }],
