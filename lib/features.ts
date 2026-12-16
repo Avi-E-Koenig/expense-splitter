@@ -16,3 +16,12 @@ export const SIGN_UP_LIVE = true
  * before calling Auth.
  */
 export const GOOGLE_SIGN_IN_LIVE = false
+
+/**
+ * /api/fx/refresh: the daily rate refresher (#12 step 2, docs/fx.md §4).
+ * While false, an authorised real run answers 503 `disabled` without
+ * claiming or calling the provider; `?check=1` still works, so the
+ * production secrets can be verified first. vercel.json's cron calls the
+ * route daily either way. Flipping it on is Avi's call.
+ */
+export const FX_REFRESHER_LIVE = false

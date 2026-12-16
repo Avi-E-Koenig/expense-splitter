@@ -134,3 +134,22 @@ export async function rows<T = Record<string, unknown>>(
   }
   return res.body as T[]
 }
+
+/**
+ * A PostgREST RPC as service_role (the local stack's demo service key), the
+ * way the FX refresher route calls its three RPCs (#12).
+ */
+export async function serviceRpc(
+  name: string,
+  body: Record<string, unknown>,
+): Promise<ApiResult> {
+  return call(`/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: {
+      apikey: SERVICE_KEY,
+      authorization: `Bearer ${SERVICE_KEY}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
+}

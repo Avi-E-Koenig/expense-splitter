@@ -18,6 +18,8 @@ it.each([
   '/favicon.ico',
   '/icon.svg',
   '/api/health',
+  '/api/fx/refresh',
+  '/api/fx/refresh?check=1',
 ])('skips %s', (path) => {
   expect(matches(path)).toBe(false)
 })
@@ -29,6 +31,8 @@ it.each([
   '/groups/abc',
   '/sign-in',
   '/auth/confirm',
+  // The exclusion is the api/fx/ folder only, not every path starting so.
+  '/api/fxx',
 ])('runs on %s', (path) => {
   expect(matches(path)).toBe(true)
 })

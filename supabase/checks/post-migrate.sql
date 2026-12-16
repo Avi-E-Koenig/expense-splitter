@@ -113,8 +113,10 @@ do $$
 declare
   tables constant text[] := array[
     'account_deletions', 'actor_receipts', 'categories', 'expense_splits',
-    'expenses', 'fx_snapshot_rates', 'fx_snapshots', 'groups', 'guest_seeds',
-    'ledger_receipts', 'members', 'profiles', 'settlements'
+    'expenses', 'fx_refresh_state', 'fx_snapshot_quarantine',
+    'fx_snapshot_rates', 'fx_snapshots',
+    'groups', 'guest_seeds', 'ledger_receipts', 'members', 'profiles',
+    'settlements'
   ];
   readable constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'fx_snapshot_rates',
@@ -233,6 +235,13 @@ begin
      or has_any_column_privilege('authenticated', 'public.account_deletions', 'SELECT') then
     raise exception 'ledger: guest_seeds/ledger_receipts/actor_receipts/account_deletions column grants are wrong';
   end if;
+  -- #12: the refresher's state is read through its definers only.
+  if has_any_column_privilege('authenticated', 'public.fx_refresh_state', 'SELECT') then
+    raise exception 'ledger: authenticated can read fx_refresh_state';
+  end if;
+  if has_any_column_privilege('authenticated', 'public.fx_snapshot_quarantine', 'SELECT') then
+    raise exception 'ledger: authenticated can read fx_snapshot_quarantine';
+  end if;
 
   -- The view runs as the caller, so the tables' RLS applies.
   if not exists (select 1 from pg_catalog.pg_class c
@@ -269,7 +278,9 @@ begin
   -- (the view calls it as the caller), get_group_snapshot and
   -- get_group_list (invokers):
   -- EXECUTE for authenticated only. Trigger, seed and lock internals
-  -- (lock_group_ledger, lock_owned_groups) and #16's helpers: nobody.
+  -- (lock_group_ledger, lock_owned_groups, #12's fx_hold_lease) and #16's
+  -- helpers: nobody. The one service_role carve-out (docs/fx.md §4): the
+  -- three refresher definers, EXECUTE for service_role only.
   select string_agg(p.oid::regprocedure::text, ', ') into bad
     from pg_catalog.pg_proc p
    where p.pronamespace in ('public'::regnamespace, 'seed'::regnamespace)
@@ -304,7 +315,10 @@ begin
             'public.set_preferences(text, text, text)'::regprocedure,
             'public.account_deletion_preview()'::regprocedure,
             'public.delete_account_data(text)'::regprocedure,
-            'public.fx_pair(text, text)'::regprocedure))
+            'public.fx_pair(text, text)'::regprocedure,
+            'public.fx_claim_refresh(integer)'::regprocedure,
+            'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure,
+            'public.fx_record_failure(uuid, text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -334,7 +348,11 @@ begin
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
           or has_function_privilege('public', p.oid, 'execute')
-          or has_function_privilege('service_role', p.oid, 'execute'));
+          or has_function_privilege('service_role', p.oid, 'execute')
+             is distinct from (p.oid in (
+               'public.fx_claim_refresh(integer)'::regprocedure,
+               'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure,
+               'public.fx_record_failure(uuid, text)'::regprocedure)));
   if bad is not null then
     raise exception 'ledger: function definer/EXECUTE wrong: %', bad;
   end if;
@@ -385,7 +403,7 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 13 tables, 9 policies, 10 triggers, view, seed locked down, smoke OK';
+  raise notice 'ledger: 15 tables, 9 policies, 10 triggers, view, seed locked down, smoke OK';
 end
 $$;
 
@@ -784,10 +802,10 @@ declare
     'fx_snapshot_rates|fx_snapshot_rates_snapshot_id_fkey|FOREIGN KEY (snapshot_id) REFERENCES public.fx_snapshots(id)',
     'fx_snapshots|fx_snapshots_check|CHECK (((next_update_at >= provider_updated_at) AND (next_update_at <= (provider_updated_at + ''25:00:00''::interval))))',
     'fx_snapshots|fx_snapshots_fetched_at_check|CHECK (isfinite(fetched_at))',
+    'fx_snapshots|fx_snapshots_id_quarantined_key|UNIQUE (id, quarantined)',
     'fx_snapshots|fx_snapshots_next_update_at_check|CHECK (isfinite(next_update_at))',
     'fx_snapshots|fx_snapshots_pkey|PRIMARY KEY (id)',
-    'fx_snapshots|fx_snapshots_provider_updated_at_check|CHECK (isfinite(provider_updated_at))',
-    'fx_snapshots|fx_snapshots_provider_updated_at_key|UNIQUE (provider_updated_at)'
+    'fx_snapshots|fx_snapshots_provider_updated_at_check|CHECK (isfinite(provider_updated_at))'
   ];
   found text[];
   n integer;
@@ -822,7 +840,8 @@ begin
        'fx_snapshots.fetched_at|t|-',
        'fx_snapshots.id|t|-',
        'fx_snapshots.next_update_at|t|-',
-       'fx_snapshots.provider_updated_at|t|-'] then
+       'fx_snapshots.provider_updated_at|t|-',
+       'fx_snapshots.quarantined|t|-'] then
     raise exception 'fx: columns, NOT NULL or collation differ: %', found;
   end if;
 
@@ -846,6 +865,131 @@ begin
     raise exception 'fx: cross_rate is not rounding once, half-even, to 12 decimals';
   end if;
   raise notice 'fx: 2 tables, constraints, fx_pair, cross_rate smoke OK';
+end
+$$;
+
+-- #12 step 2: the refresher (docs/fx.md §4). Table, RLS (no policy) and
+-- grants (none) are in the ledger block above, and so are the definer
+-- flags and the service_role-only EXECUTE. This pins the state table's
+-- constraints and its one row, one overload each, the row lock that
+-- serialises claims, the budget and cooldown, the breaker codes, and the
+-- lease check in both closing RPCs.
+do $$
+declare
+  want constant text[] := array[
+    'fx_refresh_state_attempts_month_check|CHECK (((attempts_month >= 0) AND (attempts_month <= 60)))',
+    'fx_refresh_state_check|CHECK (((lease_token IS NULL) = (lease_until IS NULL)))',
+    'fx_refresh_state_failures_check|CHECK ((failures >= 0))',
+    'fx_refresh_state_id_check|CHECK (id)',
+    'fx_refresh_state_last_error_code_check|CHECK ((last_error_code ~ ''^[A-Za-z0-9_-]{1,40}$''::text))',
+    'fx_refresh_state_month_key_check|CHECK ((month_key ~ ''^[0-9]{4}-[0-9]{2}$''::text))',
+    'fx_refresh_state_pkey|PRIMARY KEY (id)',
+    'fx_snapshot_quarantine_check|CHECK ((superseded_by <> snapshot_id))',
+    'fx_snapshot_quarantine_pkey|PRIMARY KEY (snapshot_id)',
+    'fx_snapshot_quarantine_quarantined_at_check|CHECK (isfinite(quarantined_at))',
+    'fx_snapshot_quarantine_quarantined_check|CHECK (quarantined)',
+    'fx_snapshot_quarantine_snapshot_id_quarantined_fkey|FOREIGN KEY (snapshot_id, quarantined) REFERENCES public.fx_snapshots(id, quarantined)',
+    'fx_snapshot_quarantine_superseded_by_fkey|FOREIGN KEY (superseded_by) REFERENCES public.fx_snapshots(id)'
+  ];
+  apply_src text := (select p.prosrc from pg_catalog.pg_proc p
+    where p.oid = 'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure);
+  found text[];
+  n integer;
+  claim text := (select p.prosrc from pg_catalog.pg_proc p
+                  where p.oid = 'public.fx_claim_refresh(integer)'::regprocedure);
+  fail text := (select p.prosrc from pg_catalog.pg_proc p
+                 where p.oid = 'public.fx_record_failure(uuid, text)'::regprocedure);
+begin
+  select array_agg(format('%s|%s', k.conname, pg_catalog.pg_get_constraintdef(k.oid))
+                   order by k.conname)
+    into found
+    from pg_catalog.pg_constraint k
+   where k.conrelid in ('public.fx_refresh_state'::regclass,
+                        'public.fx_snapshot_quarantine'::regclass);
+  if found is distinct from want then
+    raise exception 'fx refresher: constraints differ: %', found;
+  end if;
+  select count(*) into n from public.fx_refresh_state;
+  if n <> 1 then
+    raise exception 'fx refresher: % state rows, expected 1', n;
+  end if;
+
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('fx_claim_refresh', 'fx_apply_snapshot',
+                       'fx_record_failure', 'fx_hold_lease');
+  if n <> 4 then
+    raise exception 'fx refresher: % overloads, expected 4', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('fx_claim_refresh', 'fx_apply_snapshot',
+                                  'fx_record_failure', 'fx_hold_lease')
+                and p.provolatile <> 'v') then
+    raise exception 'fx refresher: an RPC is not volatile';
+  end if;
+
+  if claim not like '%from public.fx_refresh_state where id for update%'
+     or claim not like '%interval ''15 minutes''%'
+     or claim not like '%attempts_month >= 60%'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_hold_lease(uuid)'::regprocedure)
+        not like '%from public.fx_refresh_state where id for update%'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure)
+        not like '%v_now := public.fx_hold_lease(p_token)%'
+     or fail not like '%v_now := public.fx_hold_lease(p_token)%' then
+    raise exception 'fx refresher: the claim lock, cooldown, budget or lease check changed';
+  end if;
+  -- The clock is read after the row lock (clock_timestamp(), not the
+  -- transaction's now()), and every reader skips untrusted (future-dated)
+  -- snapshots, fx_pair included.
+  if claim not like '%for update;%v_now := clock_timestamp();%'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_hold_lease(uuid)'::regprocedure)
+        not like '%for update;%v_now := clock_timestamp();%'
+     or claim not like '%where s.provider_updated_at <= v_now + interval ''5 minutes''%'
+     or pg_catalog.pg_get_functiondef('public.fx_pair(text, text)'::regprocedure)
+        not like '%and s.provider_updated_at <= now() + interval ''5 minutes''%' then
+    raise exception 'fx refresher: the lock-then-clock order or the untrusted-snapshot skip changed';
+  end if;
+  -- A recovery quarantines the untrusted rows it supersedes, and all
+  -- three readers skip quarantined rows for good.
+  -- The flag (fx_snapshots.quarantined) is what they filter on; the apply
+  -- sets it and writes the quarantine row in one statement.
+  if claim not like '%and not s.quarantined%'
+     or apply_src not like '%and not s.quarantined) then%'
+     or apply_src not like '%set quarantined = true%insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)%'
+     or pg_catalog.pg_get_functiondef('public.fx_pair(text, text)'::regprocedure)
+        not like '%and not s.quarantined%' then
+    raise exception 'fx refresher: the snapshot quarantine changed';
+  end if;
+  -- Provider times are unique among live snapshots only (round 3): one
+  -- partial unique index, and no other unique index on the time alone, so
+  -- a real answer can reuse a quarantined row's time.
+  select array_agg(pg_catalog.pg_get_indexdef(i.indexrelid)::text
+                   order by pg_catalog.pg_get_indexdef(i.indexrelid)::text)
+    into found
+    from pg_catalog.pg_index i
+   where i.indrelid = 'public.fx_snapshots'::regclass and i.indisunique;
+  if found is distinct from array[
+       'CREATE UNIQUE INDEX fx_snapshots_id_quarantined_key ON public.fx_snapshots USING btree (id, quarantined)',
+       'CREATE UNIQUE INDEX fx_snapshots_pkey ON public.fx_snapshots USING btree (id)',
+       'CREATE UNIQUE INDEX fx_snapshots_provider_updated_at_live_key ON public.fx_snapshots USING btree (provider_updated_at) WHERE (NOT quarantined)'] then
+    raise exception 'fx refresher: fx_snapshots unique indexes differ: %', found;
+  end if;
+  -- The flag and the audit row agree (the FK covers row → flag).
+  select count(*) into n from public.fx_snapshots s
+   where s.quarantined
+     and not exists (select 1 from public.fx_snapshot_quarantine q
+                      where q.snapshot_id = s.id);
+  if n <> 0 then
+    raise exception 'fx refresher: % snapshots flagged quarantined without a quarantine row', n;
+  end if;
+  if fail not like '%when p_code in (''quota-reached'', ''invalid-key'', ''inactive-account'',%''MISSING_KEY'', ''INVALID_KEY_FORMAT'')%' then
+    raise exception 'fx refresher: the breaker codes changed';
+  end if;
+  raise notice 'fx refresher: state row, 3 service_role RPCs, lease, budget, breaker OK';
 end
 $$;
 
@@ -957,6 +1101,13 @@ begin
         raise exception 'ledger smoke: set_member_email said %, expected ANONYMOUS_USER', sqlerrm;
       end if;
     end;
+  end;
+  -- #12: the refresher is service_role only (step 2).
+  begin
+    perform public.fx_claim_refresh(60);
+    raise exception 'ledger smoke: a stranger claimed an FX refresh';
+  exception when insufficient_privilege then
+    null;
   end;
   -- #12: market rates are readable by any signed-in user.
   if public.fx_pair('USD', 'USD') is distinct from

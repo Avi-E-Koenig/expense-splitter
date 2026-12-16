@@ -8,8 +8,11 @@
  * - missing: no stored rate. The entry form must ask for a manual rate.
  *
  * The provider updates once a day, so a fresh rate is normally < 24 h old.
- * The grace hour covers the refresher's own delay after the provider's
- * update; it is not a tolerance for a failing provider.
+ * The grace (3 h) covers the refresher's own delay after the provider's
+ * update: the Vercel cron fires an hour after it, anywhere in that hour
+ * (Hobby crons have hourly precision), and a run that lands before the
+ * update retries 15 minutes later (docs/fx.md §4, Schedule). It is not a
+ * tolerance for a failing provider.
  *
  * Timestamps are not trusted blindly. A stored next-update is capped at
  * providerUpdatedAt + MAX_UPDATE_INTERVAL_MS (the daily plan, plus slack),
@@ -18,7 +21,7 @@
  * makes the snapshot stale and due for refresh at once: still usable,
  * never shown as fresh. Old snapshots stay usable as stale.
  */
-export const STALE_GRACE_MS = 60 * 60 * 1000
+export const STALE_GRACE_MS = 3 * 60 * 60 * 1000
 /** Never ask the provider more often than this, even after a failure. */
 export const MIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000
 /** Longest gap we accept between provider updates: daily plan + 1 h. */

@@ -55,7 +55,8 @@ describe('fetchLatestRates', () => {
     const fetch = reply(successText())
     await fetchLatestRates('USD', { apiKey: KEY, now: NOW, fetch })
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe(`${EXCHANGE_RATE_API_BASE}/${KEY}/latest/USD`)
+    expect(url).toBe(`${EXCHANGE_RATE_API_BASE}/latest/USD`)
+    expect(url).not.toContain(KEY)
     expect(init.redirect).toBe('error')
     expect(init.cache).toBe('no-store')
     expect(init.signal).toBeInstanceOf(AbortSignal)
@@ -65,7 +66,26 @@ describe('fetchLatestRates', () => {
     vi.stubEnv('CURRENCY_API_KEY', KEY)
     const fetch = reply(successText())
     await fetchLatestRates('USD', { fetch, now: NOW })
-    expect(String(fetch.mock.calls[0]?.[0 as never])).toContain(`/${KEY}/`)
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).not.toContain(KEY)
+    expect(init.headers).toEqual({
+      accept: 'application/json',
+      authorization: `Bearer ${KEY}`,
+    })
+  })
+
+  it('sends the key only as the Bearer header, never in the URL (docs/fx.md §1)', async () => {
+    const fetch = reply(successText())
+    await fetchLatestRates('USD', { apiKey: KEY, now: NOW, fetch })
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(new URL(url).pathname).toBe(
+      `${new URL(EXCHANGE_RATE_API_BASE).pathname}/latest/USD`,
+    )
+    expect(new URL(url).search).toBe('')
+    expect(new URL(url).username + new URL(url).password).toBe('')
+    const headers = new Headers(init.headers)
+    expect(headers.get('authorization')).toBe(`Bearer ${KEY}`)
+    expect([...headers.keys()].sort()).toEqual(['accept', 'authorization'])
   })
 
   it.each([
