@@ -39,6 +39,7 @@ import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
+import { SettleSuggestions } from '../_components/settle/suggestions'
 import {
   PendingSettlements,
   SettleNotice,
@@ -153,6 +154,14 @@ async function Dashboard({
                 members={members}
                 balances={balances}
               />
+              {settleCtx && (
+                <SettleSuggestions
+                  group={group}
+                  members={members}
+                  balances={balances}
+                  activity={activity}
+                />
+              )}
             </>
           ) : (
             <LedgerProblem />
