@@ -63,6 +63,16 @@ describe('savePreferencesAction', () => {
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it("a bad value is refused with its field's code, before any call", async () => {
+    const bad = { ...args, p_theme: 'neon' } as unknown as typeof args
+    expect(await savePreferencesAction('u1', bad)).toMatchObject({
+      status: 'rejected',
+      code: 'THEME_INVALID',
+    })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(supabase.auth.getClaims).not.toHaveBeenCalled()
+  })
+
   it('a throw is unknown, never an exception', async () => {
     supabase.auth.getClaims.mockRejectedValue(new Error('down'))
     expect(await savePreferencesAction('u1', args)).toEqual({

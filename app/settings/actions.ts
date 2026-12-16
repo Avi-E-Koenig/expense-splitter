@@ -4,12 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { isRetryable } from '@/lib/auth/forms'
 import type { SetPreferencesArgs } from '@/lib/preferences/contract'
 import { createActionClient } from '@/lib/supabase/server'
-import {
-  isSetPreferencesArgs,
-  rejected,
-  saveOutcome,
-  type SaveOutcome,
-} from './save'
+import { argsRefusal, rejected, saveOutcome, type SaveOutcome } from './save'
 
 /**
  * Saving preferences (#27): one call to set_preferences as the signed-in
@@ -22,9 +17,9 @@ export async function savePreferencesAction(
   expectedUserId: string,
   args: SetPreferencesArgs,
 ): Promise<SaveOutcome> {
-  if (typeof expectedUserId !== 'string' || !isSetPreferencesArgs(args)) {
-    return rejected('BAD_REQUEST')
-  }
+  if (typeof expectedUserId !== 'string') return rejected('BAD_REQUEST')
+  const refusal = argsRefusal(args)
+  if (refusal) return rejected(refusal)
   try {
     const supabase = await createActionClient()
     const { data: claims, error: claimsError } = await supabase.auth.getClaims()

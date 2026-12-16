@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { DEFAULT_PREFERENCES } from '@/lib/preferences/contract'
-import { isSetPreferencesArgs, saveOutcome } from './save'
+import { argsRefusal, saveOutcome } from './save'
 
 const args = (over: Record<string, unknown> = {}) => ({
   p_default_currency: null,
@@ -9,31 +9,53 @@ const args = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-describe('isSetPreferencesArgs', () => {
+describe('argsRefusal', () => {
   it('accepts a partial save, and the currency clear', () => {
-    expect(isSetPreferencesArgs(args())).toBe(true)
+    expect(argsRefusal(args())).toBeNull()
     expect(
-      isSetPreferencesArgs(args({ p_default_currency: '', p_theme: null })),
-    ).toBe(true)
+      argsRefusal(args({ p_default_currency: '', p_theme: null })),
+    ).toBeNull()
     expect(
-      isSetPreferencesArgs(
+      argsRefusal(
         args({ p_default_currency: 'EUR', p_number_format: "1'234.56" }),
       ),
-    ).toBe(true)
+    ).toBeNull()
   })
 
   it.each([
-    ['nothing to change', args({ p_theme: null })],
-    ['an unknown currency', args({ p_default_currency: 'XXX' })],
-    ["'' for the format", args({ p_number_format: '' })],
-    ["'' for the theme", args({ p_theme: '' })],
-    ['a locale, not a style', args({ p_number_format: 'de-DE' })],
-    ['an extra key', { ...args(), p_user_id: 'x' }],
-    ['a missing key', { p_theme: 'dark', p_number_format: null }],
-    ['not an object', 'dark'],
-    ['an array', [null, null, 'dark']],
-  ])('refuses %s', (_, v) => {
-    expect(isSetPreferencesArgs(v)).toBe(false)
+    [
+      'an unknown currency',
+      args({ p_default_currency: 'XXX' }),
+      'UNSUPPORTED_CURRENCY',
+    ],
+    [
+      'a lowercase currency',
+      args({ p_default_currency: 'eur' }),
+      'UNSUPPORTED_CURRENCY',
+    ],
+    [
+      "'' for the format",
+      args({ p_number_format: '' }),
+      'NUMBER_FORMAT_INVALID',
+    ],
+    [
+      'a locale, not a style',
+      args({ p_number_format: 'de-DE' }),
+      'NUMBER_FORMAT_INVALID',
+    ],
+    ["'' for the theme", args({ p_theme: '' }), 'THEME_INVALID'],
+    ['an unknown theme', args({ p_theme: 'neon' }), 'THEME_INVALID'],
+    ['nothing to change', args({ p_theme: null }), 'BAD_REQUEST'],
+    ['an extra key', { ...args(), p_user_id: 'x' }, 'BAD_REQUEST'],
+    [
+      'a missing key',
+      { p_theme: 'dark', p_number_format: null },
+      'BAD_REQUEST',
+    ],
+    ['not an object', 'dark', 'BAD_REQUEST'],
+    ['an array', [null, null, 'dark'], 'BAD_REQUEST'],
+  ])('refuses %s with its code', (_, v, code) => {
+    expect(argsRefusal(v)).toBe(code)
   })
 })
 

@@ -37,23 +37,35 @@ export function rejected(code: string): SaveOutcome {
   }
 }
 
-const oneOf = (list: readonly string[], v: unknown) =>
+const nullOr = (list: readonly string[], v: unknown) =>
   v === null || (typeof v === 'string' && list.includes(v))
 
-/** The arguments' shape, from the network: whatever the TS types say. */
-export function isSetPreferencesArgs(v: unknown): boolean {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+/**
+ * The arguments, from the network, whatever the TS types say: null when
+ * they can be sent, otherwise the refusal. A bad value gets its field's
+ * own code (the same set_preferences raises), so the form can point at
+ * that control; a malformed call is BAD_REQUEST.
+ */
+export function argsRefusal(v: unknown): string | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'BAD_REQUEST'
   const a = v as Record<string, unknown>
   const keys = Object.keys(a).sort().join()
-  if (keys !== 'p_default_currency,p_number_format,p_theme') return false
+  if (keys !== 'p_default_currency,p_number_format,p_theme') {
+    return 'BAD_REQUEST'
+  }
   const currency = a.p_default_currency
-  return (
-    (currency === null || currency === '' || isCurrencyCode(currency)) &&
-    oneOf(NUMBER_FORMATS, a.p_number_format) &&
-    oneOf(THEMES, a.p_theme) &&
-    // Nothing to change is a caller's mistake, not a save.
-    (currency !== null || a.p_number_format !== null || a.p_theme !== null)
-  )
+  if (!(currency === null || currency === '' || isCurrencyCode(currency))) {
+    return 'UNSUPPORTED_CURRENCY'
+  }
+  if (!nullOr(NUMBER_FORMATS, a.p_number_format)) {
+    return 'NUMBER_FORMAT_INVALID'
+  }
+  if (!nullOr(THEMES, a.p_theme)) return 'THEME_INVALID'
+  // Nothing to change is a caller's mistake, not a save.
+  if (currency === null && a.p_number_format === null && a.p_theme === null) {
+    return 'BAD_REQUEST'
+  }
+  return null
 }
 
 /** set_preferences' answer → an outcome. */
