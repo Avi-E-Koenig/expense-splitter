@@ -236,6 +236,18 @@ describe('split types', () => {
           () => ids[2]!,
         ],
         [
+          'one percentage over 100, before the total',
+          { p_split_type: 'percentage', p_split_values: ['0', '100.01', '0'] },
+          'SPLIT_VALUES_INVALID',
+          () => ids[1]!,
+        ],
+        [
+          'too many values',
+          { p_split_type: 'shares', p_split_values: ['1', '1', '1', '1'] },
+          'SPLIT_VALUES_INVALID',
+          'length',
+        ],
+        [
           'shares over 1000',
           { p_split_type: 'shares', p_split_values: ['1001', '1', '1'] },
           'SPLIT_VALUES_INVALID',
@@ -271,6 +283,18 @@ describe('split types', () => {
         expect(pgError(res)).toMatchObject({ code: '22023', message })
         const want = typeof detail === 'function' ? detail() : detail
         expect((res.body as { details: string | null }).details).toBe(want)
+      })
+
+      it('names the first bad value in input order, not sorted order', async () => {
+        const res = await save({
+          p_participant_ids: [ids[2], ids[0], ids[1]],
+          p_split_type: 'shares',
+          p_split_values: ['1', 'x', 'y'],
+        })
+        expect(res.body).toMatchObject({
+          message: 'SPLIT_VALUES_INVALID',
+          details: ids[0],
+        })
       })
 
       it('a split refusal wins over a replay of the same request id', async () => {
@@ -419,7 +443,7 @@ describe('split types', () => {
                       ? String(bp / 100)
                       : `${Math.floor(bp / 100)}.${String(bp % 100).padStart(2, '0')}`,
                   ),
-                fc.constantFrom('100.001', '1000', '.5'),
+                fc.constantFrom('100.001', '1000', '.5', '100.01', '999.99'),
               )
             : fc.oneof(
                 fc.integer({ min: 0, max: 1000 }).map(String),
