@@ -64,7 +64,7 @@ The flow:
    - Auth limits email changes per user (one per 60 s) and per project (`email_sent`, 30/h).
    - So one solved CAPTCHA buys at most one email a minute, from a project budget of 30 an hour. That budget is the real exposure: a few guests could use it up and block real sign-ups' emails.
    - **D2, decided:** accept that and watch; no server-side CAPTCHA for now. **Risk:** guests converting can spend the project's 30-an-hour email budget, delaying real sign-up and reset emails. If it shows up in Auth's logs (`over_email_send_rate_limit` on sign-up or reset), add a server-side Turnstile check on the convert action (needs `TURNSTILE_SECRET_KEY` in Vercel production).
-6. **Guest state in the header** (`components/auth/auth-nav.tsx`): a guest sees "Guest · Save your demo", linking to `/sign-up`, and "Sign out".
+6. **Guest state in the header** (`components/auth/auth-nav.tsx`): a guest sees "Guest · Save your demo", linking to `/sign-up`, and no "Sign out" (see Decisions).
    - This fixes the comment that a signed-in guest sees "Sign in". It's already the case today, through `getClaims()`.
 7. **Privacy page:**
    - The "Keeping a guest's data by creating an account isn't available yet" line becomes how to do it.
@@ -120,7 +120,8 @@ This PR touches `group-nav.tsx` and the save and settle success paths, which #77
 
 Avi, 2026-12-16.
 
-- **D1:** collisions are refused, never merged. The guest is unchanged.
+- **D1:** collisions are refused, never merged. The guest is unchanged. The refusal says plainly that the address has an account, unlike sign-up, which hides it. Accepted (2026-12-16): only a guest who passed the CAPTCHA can ask, Auth rate-limits it, and a silent "check your inbox" would be a dead end.
+- **Header:** a guest gets "Save your demo" and no "Sign out", since one click would lose the demo. Accepted, replacing the plan's "Sign out" in step 6.
 - **D2:** no server-side Turnstile on conversion for now. Accept Auth's per-user email limit and watch for the email-budget risk (above).
 - **D3:** a guest linking a Google account whose email already has an email/password account is refused, with a pointer to signing in.
 - **D4:** Google is tested by unit tests with a mocked Auth client, plus one manual real-Google check after #106.
