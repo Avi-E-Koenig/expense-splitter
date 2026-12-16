@@ -246,6 +246,10 @@ describe('canonicalSplit: GPT round 1 on #103', () => {
         }),
       )
     }
+    // Before the split: a duplicate wins over a length mismatch.
+    expect(() => canonicalSplit('shares', [A, A], ['1'])).toThrow(
+      expect.objectContaining({ code: 'PARTICIPANTS_INVALID' }),
+    )
     expect(() => canonicalSplit('equal', [A, A], ['', ''])).toThrow(
       expect.objectContaining({ code: 'PARTICIPANTS_INVALID' }),
     )
