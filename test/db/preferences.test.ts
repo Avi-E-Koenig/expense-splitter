@@ -109,12 +109,27 @@ describe('preferences', () => {
     expect((await readOwn(u)).body).toEqual([])
   })
 
-  it('NOT_AUTHENTICATED without a session (anon cannot even call it)', async () => {
+  it('anon cannot call it at all (no EXECUTE)', async () => {
     const res = await set(null, { p_theme: 'dark' })
-    expect(res.status).toBeGreaterThanOrEqual(400)
-    expect(
-      await pool.query(`select 1 from public.profiles where theme = 'never'`),
-    ).toMatchObject({ rowCount: 0 })
+    expect(res.status).toBe(401)
+    expect(res.body).toMatchObject({
+      code: '42501',
+      message: 'permission denied for function set_preferences',
+    })
+  })
+
+  it('NOT_AUTHENTICATED as the authenticated role without a uid', async () => {
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('set local role authenticated')
+      await expect(
+        client.query(`select public.set_preferences(null, null, 'dark')`),
+      ).rejects.toMatchObject({ code: '42501', message: 'NOT_AUTHENTICATED' })
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
   })
 
   it('updated_at advances on each save', async () => {
@@ -154,24 +169,47 @@ describe('preferences', () => {
       const mine = (await readOwn(alice)).body as { user_id: string }[]
       expect(mine.map((r) => r.user_id)).toEqual([alice.id])
       const anon = await readOwn(null)
-      expect(anon.status === 200 ? anon.body : []).toEqual([])
+      expect(anon.status).toBe(401)
+      expect(anon.body).toMatchObject({
+        code: '42501',
+        message: 'permission denied for table profiles',
+      })
     })
 
     it('authenticated cannot insert, update or delete profiles directly', async () => {
-      const insert = await rest(alice, 'profiles', {
-        method: 'POST',
-        body: { user_id: alice.id, theme: 'light' },
-      })
-      expect(insert.status).toBeGreaterThanOrEqual(400)
-      const update = await rest(alice, `profiles?user_id=eq.${alice.id}`, {
-        method: 'PATCH',
-        body: { theme: 'light' },
-      })
-      expect(update.status).toBeGreaterThanOrEqual(400)
-      const del = await rest(alice, `profiles?user_id=eq.${bob.id}`, {
-        method: 'DELETE',
-      })
-      expect(del.status).toBeGreaterThanOrEqual(400)
+      // A fresh user with no row: a refusal can't be a duplicate key.
+      const fresh = await permanentUser()
+      const denied = (res: { status: number; body: unknown }) => {
+        expect(res.status).toBe(403)
+        expect(res.body).toMatchObject({
+          code: '42501',
+          message: 'permission denied for table profiles',
+        })
+      }
+      denied(
+        await rest(fresh, 'profiles', {
+          method: 'POST',
+          body: { user_id: fresh.id, theme: 'light' },
+        }),
+      )
+      expect(
+        (
+          await pool.query(`select 1 from public.profiles where user_id = $1`, [
+            fresh.id,
+          ])
+        ).rowCount,
+      ).toBe(0)
+      denied(
+        await rest(alice, `profiles?user_id=eq.${alice.id}`, {
+          method: 'PATCH',
+          body: { theme: 'light' },
+        }),
+      )
+      denied(
+        await rest(alice, `profiles?user_id=eq.${bob.id}`, {
+          method: 'DELETE',
+        }),
+      )
       const { rows } = await pool.query<{ user_id: string; theme: string }>(
         `select user_id, theme from public.profiles where user_id = any ($1)`,
         [[alice.id, bob.id]],
