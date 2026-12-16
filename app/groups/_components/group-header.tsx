@@ -65,16 +65,16 @@ export function GroupHeader({
             {plural(active.length, 'member')}
           </dd>
         </div>
-        {/* Every member may look; the page decides who can change (#16). */}
-        <div>
-          <Link
-            href={`/groups/${group.id}/settings`}
-            className="inline-flex min-h-11 items-center font-semibold text-accent underline-offset-4 hover:underline"
-          >
-            Group settings
-          </Link>
-        </div>
       </dl>
+      {/* Every member may look; the page decides who can change (#16). */}
+      <p className="mt-2 text-sm">
+        <Link
+          href={`/groups/${group.id}/settings`}
+          className="inline-flex min-h-11 items-center font-semibold text-accent underline-offset-4 hover:underline"
+        >
+          Group settings
+        </Link>
+      </p>
     </header>
   )
 }
