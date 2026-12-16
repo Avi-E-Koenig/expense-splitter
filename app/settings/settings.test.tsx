@@ -6,6 +6,7 @@ import {
   type Preferences,
 } from '@/lib/preferences/contract'
 import { chooseTheme, THEME_STORAGE_KEY } from '@/lib/theme'
+import { reconcileWhenIdle } from '@/lib/theme-writes'
 import {
   AccountSettingsForm,
   changedFields,
@@ -408,6 +409,34 @@ describe('SettingsForm: no profiles row yet', () => {
 })
 
 describe('AccountSettingsForm', () => {
+  it("a late answer for account A never applies A's theme after B signs in", async () => {
+    let answer!: (v: unknown) => void
+    action.savePreferencesAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const props = {
+      initial: DEFAULT_PREFERENCES,
+      stored: true,
+      currencies: ['USD', 'EUR'] as const,
+      autoLocale: 'en-US',
+      disabled: false,
+    }
+    const { rerender } = render(<AccountSettingsForm userId="a" {...props} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    // B signs in while A's save is pending: a fresh form for B.
+    rerender(<AccountSettingsForm userId="b" {...props} />)
+    await act(async () => answer(saved({ theme: 'dark' })))
+    expect(document.documentElement).not.toHaveAttribute('data-theme')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+    // A's write settled: a read for A is no longer held back.
+    const run = vi.fn()
+    reconcileWhenIdle('a', run)
+    expect(run).toHaveBeenCalledOnce()
+  })
+
   it('another account after a refresh: a fresh form, A’s draft is never saved as B’s', async () => {
     const props = {
       currencies: ['USD', 'EUR'] as const,

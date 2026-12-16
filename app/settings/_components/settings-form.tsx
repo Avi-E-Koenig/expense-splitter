@@ -156,6 +156,19 @@ export function SettingsForm({
   /** Set before a save's await: focus the field at fault once it's enabled. */
   const refocus = useRef(false)
   const fieldRefs = useRef<Partial<Record<Field, HTMLElement | null>>>({})
+  /**
+   * Mounted: only then may an answer apply a theme to the whole page. An
+   * account switch remounts the form (AccountSettingsForm's key), so a
+   * late answer for account A never repaints B's page; its write still
+   * settles (endThemeWrite).
+   */
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   // The page refreshed with newer saved preferences: adopt them where the
   // form is untouched (adjusting state during render, not in an effect).
@@ -241,6 +254,7 @@ export function SettingsForm({
         setHasRow(true)
         wrote = true
         if (
+          mounted.current &&
           isLatestThemeWrite(userId, write) &&
           outcome.preferences.theme !== savedTheme()
         ) {
