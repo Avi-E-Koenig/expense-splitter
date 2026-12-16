@@ -65,7 +65,7 @@ test('a failed link leaves a signed-in account as it was', async ({
   expect((await identityOf(await context.cookies()))?.id).toBe(id)
 })
 
-test('a guest: "Sign in" in the header, a notice on sign-in, kept on a failed link', async ({
+test('a guest: "Save your demo" in the header (#18), a notice on sign-in, kept on a failed link', async ({
   page,
   context,
   baseURL,
@@ -76,8 +76,12 @@ test('a guest: "Sign in" in the header, a notice on sign-in, kept on a failed li
   )
   await page.goto('/')
   await expect(
-    header(page).getByRole('link', { name: 'Sign in' }),
-  ).toBeVisible()
+    header(page).getByRole('link', { name: 'Save your demo' }),
+  ).toHaveAttribute('href', '/sign-up')
+  // No sign-out for a guest: it would lose the demo for good.
+  await expect(
+    header(page).getByRole('button', { name: 'Sign out' }),
+  ).toHaveCount(0)
 
   await page.goto('/auth/callback?code=not-a-real-code')
   await expect(page).toHaveURL(/\/sign-in\?error=link$/)
