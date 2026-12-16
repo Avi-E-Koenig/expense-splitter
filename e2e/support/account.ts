@@ -30,7 +30,7 @@ export async function sql<T extends pg.QueryResultRow>(
 /** Whether L1's #28 migration is applied (the specs needing it skip until then). */
 export async function hasDeletionRpc() {
   const [row] = await sql<{ ok: boolean }>(
-    "select to_regprocedure('public.delete_account_data()') is not null as ok",
+    "select to_regprocedure('public.delete_account_data(text)') is not null as ok",
   )
   return row.ok
 }

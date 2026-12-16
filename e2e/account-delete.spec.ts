@@ -227,3 +227,50 @@ test('a refused submit keeps the page; the next one deletes', async ({
   await expect(page).toHaveURL(/\/account-deleted$/)
   expect(await passwordWorks(a.email, a.password)).toBe(false)
 })
+
+test('a plan that changed after the page opened is confirmed again', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await needsRpc()
+  const a = await signedInAccount('del-plan')
+  const b = await signedInAccount('del-plan-heir')
+  const asA = actingAs(a.cookies)
+  const asB = actingAs(b.cookies)
+  const g = await asA.createGroup('Boat club', 'Avery')
+  const heir = await asA.addMember(g.groupId, 'Blake')
+  await sql('update public.members set user_id = $2 where id = $1', [
+    heir,
+    asB.userId,
+  ])
+  await asA.addExpense(g.groupId, g.ownerMemberId, [g.ownerMemberId, heir])
+
+  await useCookies(context, baseURL!, a.cookies)
+  await page.goto(PAGE)
+  await expect(page.getByText('Ownership passes to Blake.')).toBeVisible()
+  // Blake leaves while the page is open: the transfer would become the
+  // deletion of an unsettled group.
+  await sql('update public.members set removed_at = now() where id = $1', [
+    heir,
+  ])
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await page.getByRole('button', { name: 'Delete my account' }).click()
+  await expect(page).toHaveURL(/\/settings\/delete-account\?changed=1$/)
+  await expect(
+    page.getByText(/changed since you opened this page/),
+  ).toBeVisible()
+  await expect(
+    page.getByText(/Deleted, with its unsettled balances/),
+  ).toBeVisible()
+  await expect(page.getByLabel('Type DELETE to confirm')).toHaveValue('')
+  expect(await passwordWorks(a.email, a.password)).toBe(true)
+  await expectAccessible(page, 'plan changed')
+
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await page.getByRole('button', { name: 'Delete my account' }).click()
+  await expect(page).toHaveURL(/\/account-deleted$/)
+  expect(
+    await sql('select 1 from public.groups where id = $1', [g.groupId]),
+  ).toEqual([])
+})
