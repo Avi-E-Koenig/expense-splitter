@@ -41,7 +41,7 @@ How it's used:
 
 - The writes raise `EMAIL_INVALID` when it returns null.
 - The claim applies the **same function** to the caller's `auth.users.email`. If that returns null (a non-ASCII address), nothing matches.
-- **Differential test (L1):** `test/db/members-email.test.ts` imports `normalizeMemberEmail` and runs a shared corpus through both it and `select public.normalize_member_email($1)`. The results must be equal. The corpus includes: case, every `trim_ws` character, NBSP and U+2028 inside the address, `İ`/`ı`/`ß`/`K` (U+212A), emoji (astral, two UTF-16 units), control characters, 320 and 321 characters, `@` counts, and empty input.
+- **Differential test:** `test/db/members-email.test.ts` imports `normalizeMemberEmail` and runs a shared corpus through both it and `select public.normalize_member_email($1)`. The results must be equal. The corpus includes: case, every `trim_ws` character, NBSP and U+2028 inside the address, `İ`/`ı`/`ß`/`K` (U+212A), emoji (astral, two UTF-16 units), control characters, 320 and 321 characters, `@` counts, and empty input.
 
 **A wrong address can link the wrong person.** A well-formed typo that belongs to someone else's verified account links that person on their next visit. That's inherent in D1, and the owner is responsible for what they type. They can see who linked (the member shows as linked) and remove the member at a zero balance. The invitee will be able to leave once #117 is done.
 

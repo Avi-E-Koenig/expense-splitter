@@ -1,6 +1,6 @@
 /**
  * Members by email (#19): the RPC contract's types and the client-side
- * email check. docs/members-email.md is the contract; the migration (L1)
+ * email check. docs/members-email.md is the contract; the migration
  * implements it. The DB's public.normalize_member_email is the authority;
  * a differential test keeps the two equal, so a form can answer before it
  * sends.
