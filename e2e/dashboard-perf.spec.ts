@@ -151,7 +151,7 @@ const MOBILE = {
   cpuSlowdown: 4,
 }
 
-test('the group page on a throttled mobile profile: LCP under 3 s', async ({
+test('the group page on a throttled mobile profile: LCP and the dashboard under 3 s', async ({
   page,
   baseURL,
   browserName,
@@ -160,6 +160,20 @@ test('the group page on a throttled mobile profile: LCP under 3 s', async ({
   // A throttled load is slow by design.
   test.setTimeout(120_000)
   await page.addInitScript(observeVitals)
+  // LCP can be the skeleton, which the dashboard then replaces (run 1:
+  // LCP = FCP, its element gone). So also time the dashboard itself: the
+  // frame after its Member balances heading enters the DOM.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __content: number }
+    w.__content = 0
+    const seen = () => {
+      if (w.__content || !document.getElementById('member-balances')) return
+      requestAnimationFrame(() => (w.__content = performance.now()))
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(seen)
+    observer.observe(document, { childList: true, subtree: true })
+  })
   const { owner } = dashboardGuests()
   await signInAs(page.context(), baseURL, owner)
   await page.setViewportSize({ width: 375, height: 800 })
@@ -189,31 +203,40 @@ test('the group page on a throttled mobile profile: LCP under 3 s', async ({
     })
   }
   await page.waitForLoadState('networkidle', { timeout: 60_000 })
-  const { lcp, fcp, ttfb, cls, lcpElement } = await page.evaluate(() => {
-    const w = window as unknown as { __cls: number; __lcp: number }
-    const nav = performance.getEntriesByType(
-      'navigation',
-    )[0] as PerformanceNavigationTiming
-    const paint = performance.getEntriesByName('first-contentful-paint')[0]
-    const last = performance
-      .getEntriesByType('largest-contentful-paint')
-      .at(-1) as (PerformanceEntry & { element?: Element | null }) | undefined
-    const el = last?.element
-    return {
-      lcp: w.__lcp,
-      fcp: paint?.startTime ?? 0,
-      ttfb: nav.responseStart,
-      cls: w.__cls,
-      lcpElement: el
-        ? `${el.tagName}.${(el.getAttribute('class') ?? '').slice(0, 50)} "${(el.textContent ?? '').slice(0, 40)}"`
-        : 'none',
-    }
-  })
+  const { lcp, fcp, ttfb, cls, lcpElement, content } = await page.evaluate(
+    () => {
+      const w = window as unknown as {
+        __cls: number
+        __lcp: number
+        __content: number
+      }
+      const nav = performance.getEntriesByType(
+        'navigation',
+      )[0] as PerformanceNavigationTiming
+      const paint = performance.getEntriesByName('first-contentful-paint')[0]
+      const last = performance
+        .getEntriesByType('largest-contentful-paint')
+        .at(-1) as (PerformanceEntry & { element?: Element | null }) | undefined
+      const el = last?.element
+      return {
+        lcp: w.__lcp,
+        fcp: paint?.startTime ?? 0,
+        ttfb: nav.responseStart,
+        cls: w.__cls,
+        content: w.__content,
+        lcpElement: el
+          ? `${el.tagName}.${(el.getAttribute('class') ?? '').slice(0, 50)} "${(el.textContent ?? '').slice(0, 40)}"`
+          : 'none',
+      }
+    },
+  )
   await cdp.detach()
   // Printed for docs/perf.md.
   console.log(
-    `group page throttled: LCP ${Math.round(lcp)} ms (${lcpElement}), FCP ${Math.round(fcp)} ms, TTFB ${Math.round(ttfb)} ms, CLS ${cls.toFixed(4)}`,
+    `group page throttled: LCP ${Math.round(lcp)} ms (${lcpElement}), dashboard ${Math.round(content)} ms, FCP ${Math.round(fcp)} ms, TTFB ${Math.round(ttfb)} ms, CLS ${cls.toFixed(4)}`,
   )
   expect(lcp, 'largest contentful paint (ms)').toBeGreaterThan(0)
   expect(lcp, 'largest contentful paint (ms), throttled').toBeLessThan(3_000)
+  expect(content, 'dashboard shown (ms), throttled').toBeGreaterThan(0)
+  expect(content, 'dashboard shown (ms), throttled').toBeLessThan(3_000)
 })
