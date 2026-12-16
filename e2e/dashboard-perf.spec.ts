@@ -9,6 +9,9 @@ import { dashboardGuests, signInAs } from './support/guest'
 // is a loose guard, not a field measure. Chromium only (the APIs are).
 
 test.beforeEach(needsStack)
+// No retries: a retry measures a warmer page and can hide a regression
+// (#95: 0.7432 on the first attempt, 0.0377 on the retry).
+test.describe.configure({ retries: 0 })
 
 /** Loose: CI is unthrottled. perf.md records the measured values. */
 const LCP_BUDGET_MS = 3_000
