@@ -1,5 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight, Check } from 'lucide-react'
 import type { CurrencyCode } from '@/lib/money/currencies'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import {
   avatarTextColor,
   initials,
@@ -13,17 +14,25 @@ import {
 // second line instead of being truncated with an ellipsis.
 const AMOUNT = 'font-mono tabular-nums [overflow-wrap:anywhere]'
 
+/**
+ * An amount. Server-compatible (no hooks): a server component passes the
+ * page's resolved locale (#27); a client tree passes useNumberLocale().
+ */
 export function Money({
   minor,
   currency,
+  locale = FALLBACK_LOCALE,
   className = '',
 }: {
   minor: bigint
   currency: CurrencyCode
+  locale?: string
   className?: string
 }) {
   return (
-    <span className={`${AMOUNT} ${className}`}>{money(minor, currency)}</span>
+    <span className={`${AMOUNT} ${className}`}>
+      {money(minor, currency, locale)}
+    </span>
   )
 }
 
@@ -55,13 +64,15 @@ export function ToneIcon({
 export function SignedAmount({
   net,
   currency,
+  locale = FALLBACK_LOCALE,
   className = '',
 }: {
   net: bigint
   currency: CurrencyCode
+  locale?: string
   className?: string
 }) {
-  const p = position(net, currency)
+  const p = position(net, currency, locale)
   return (
     <span className={`${AMOUNT} ${TONE_TEXT[p.tone]} ${className}`}>
       {/* Hidden from screen readers: the words beside it already say the

@@ -297,6 +297,7 @@ describe('post-migrate checks', () => {
          -- 'split_types', jsonb_build_array('equal', 'exact', 'percentage', 'shares'))
          -- 'version', e.version  'input_value', s.input_value::text
          -- 'account_deleted', m.account_deleted_at is not null
+         -- 'invite_pending', m.invite_pending
          select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
@@ -311,6 +312,7 @@ describe('post-migrate checks', () => {
        returns jsonb language sql stable security invoker
        set search_path = '' as $$
          -- 'account_deleted', m.account_deleted_at is not null
+         -- 'invite_pending', m.invite_pending
          select '[{}]'::jsonb $$`,
       /stranger got a group list/,
     ],
@@ -360,7 +362,7 @@ describe('post-migrate checks', () => {
     ],
     [
       'add_member for anon',
-      'grant execute on function public.add_member(uuid, uuid, text, text) to anon',
+      'grant execute on function public.add_member(uuid, uuid, text, text, text) to anon',
       /definer\/EXECUTE wrong/,
     ],
     [
@@ -399,7 +401,9 @@ describe('post-migrate checks', () => {
       `create or replace function public.remove_member(
          p_group_id uuid, p_request_id uuid, p_member_id uuid)
        returns jsonb language sql volatile security definer
-       set search_path = '' as $$ select '{}'::jsonb $$`,
+       set search_path = '' as $$ 
+         -- removed_at = now(), email = null
+         select '{}'::jsonb $$`,
       /a group write accepted a stranger/,
     ],
     // #71: text is trimmed with trim_ws, never btrim.
@@ -442,7 +446,8 @@ describe('post-migrate checks', () => {
     [
       'account_deleted_at unreadable',
       'revoke select (account_deleted_at) on public.members from authenticated',
-      /account_deleted_at not readable/,
+      // Caught by the members grant check (#119) before #28's own block.
+      /members column grants are wrong: account_deleted_at/,
     ],
     [
       'a group list without account_deleted',
@@ -467,6 +472,105 @@ describe('post-migrate checks', () => {
       'delete_account_data for anon',
       'grant execute on function public.delete_account_data(text) to anon',
       /definer\/EXECUTE wrong/,
+    ],
+    // #19: members by email.
+    [
+      'set_member_email for anon',
+      'grant execute on function public.set_member_email(uuid, uuid, uuid, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'claim_member_links for anon',
+      'grant execute on function public.claim_member_links() to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'the normalizer callable by authenticated',
+      'grant execute on function public.normalize_member_email(text) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'the old 4-argument add_member back',
+      `create function public.add_member(uuid, uuid, text, text) returns jsonb
+       language sql volatile security invoker set search_path = '' as $$ select null::jsonb $$;
+       revoke all on function public.add_member(uuid, uuid, text, text) from public, anon, authenticated, service_role`,
+      /overloads/,
+    ],
+    [
+      'lower() instead of the A-Z translate',
+      `create or replace function public.normalize_member_email(input text)
+       returns text language sql immutable set search_path = '' as $$
+         select lower(public.trim_ws(input)) $$`,
+      /no longer folds with the A-Z translate/,
+    ],
+    [
+      'set_member_email reading auth.users',
+      `create or replace function public.set_member_email(
+         p_group_id uuid, p_request_id uuid, p_member_id uuid, p_email text)
+       returns jsonb language plpgsql volatile security definer set search_path = ''
+       as $$ begin perform 1 from auth.users u where u.email = p_email; return null; end $$`,
+      /auth.users read in an owner write/,
+    ],
+    [
+      'the claim without the deletion marker',
+      `create or replace function public.claim_member_links()
+       returns jsonb language plpgsql volatile security definer set search_path = ''
+       as $$ begin perform public.lock_owned_groups(auth.uid());
+         perform 1 from auth.users u where u.id = auth.uid(); return '[]'; end $$`,
+      /the claim lost its checks/,
+    ],
+    [
+      'a plain = email CHECK',
+      `alter table public.members drop constraint members_email_normalized,
+         add constraint members_email_normalized
+         check (email = public.normalize_member_email(email))`,
+      /the email CHECK/,
+    ],
+    [
+      'members.email readable',
+      'grant select (email) on public.members to authenticated',
+      /column grants are wrong/,
+    ],
+    // #119: every members column is checked before the smoke reads it.
+    [
+      'members.group_id not readable',
+      'revoke select (group_id) on public.members from authenticated',
+      /members column grants are wrong: group_id/,
+    ],
+    [
+      'members.created_at not readable',
+      'revoke select (created_at) on public.members from authenticated',
+      /members column grants are wrong: created_at/,
+    ],
+    [
+      'an unclassified members column',
+      'alter table public.members add column nickname text',
+      /members column grants are wrong: nickname/,
+    ],
+    [
+      'invite_pending not readable',
+      'revoke select (invite_pending) on public.members from authenticated',
+      /column grants are wrong/,
+    ],
+    [
+      'remove_member keeping the email',
+      `create or replace function public.remove_member(
+         p_group_id uuid, p_request_id uuid, p_member_id uuid)
+       returns jsonb language plpgsql volatile security definer set search_path = ''
+       as $$ begin update public.members m set removed_at = now()
+         where m.id = p_member_id; return null; end $$`,
+      /remove_member keeps the email/,
+    ],
+    [
+      'invite_pending missing from the snapshot',
+      `create or replace function public.get_group_snapshot(p_group_id uuid)
+       returns jsonb language sql stable set search_path = '' as $$
+         -- 'capabilities', jsonb_build_object('ledger_edit', true,
+         -- 'split_types', jsonb_build_array('equal', 'exact', 'percentage', 'shares'))
+         -- 'version', e.version  'input_value', s.input_value::text
+         -- 'account_deleted', m.account_deleted_at is not null
+         select '{}'::jsonb $$`,
+      /invite_pending not in the reads/,
     ],
     // #27: preferences.
     [

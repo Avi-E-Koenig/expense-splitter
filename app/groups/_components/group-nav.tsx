@@ -8,7 +8,14 @@ import { SignedAmount, TONE_TEXT } from './money'
 const STATE = { owed: 'you are owed', owe: 'you owe', settled: 'settled up' }
 
 /** The user's groups with their net in each; the open one is aria-current. */
-export function GroupNav({ groups }: { groups: GroupListEntry[] }) {
+export function GroupNav({
+  groups,
+  locale,
+}: {
+  groups: GroupListEntry[]
+  /** The page's number-format locale (#27). */
+  locale: string
+}) {
   return (
     <nav aria-label="Groups">
       <NavDisclosure groups={groups.map(({ id, name }) => ({ id, name }))}>
@@ -19,7 +26,7 @@ export function GroupNav({ groups }: { groups: GroupListEntry[] }) {
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {g.name}
                 </span>
-                <Net group={g} />
+                <Net group={g} locale={locale} />
               </NavLink>
             </li>
           ))}
@@ -30,12 +37,18 @@ export function GroupNav({ groups }: { groups: GroupListEntry[] }) {
         >
           <span aria-hidden="true">+&nbsp;</span>New group
         </Link>
+        <Link
+          href="/settings"
+          className="flex min-h-11 items-center rounded-md px-3 font-semibold text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
+        >
+          Settings
+        </Link>
       </NavDisclosure>
     </nav>
   )
 }
 
-function Net({ group }: { group: GroupListEntry }) {
+function Net({ group, locale }: { group: GroupListEntry; locale: string }) {
   // No balance to show: say so, never a made-up 0.
   if (group.yourNet === null) {
     return (
@@ -49,7 +62,11 @@ function Net({ group }: { group: GroupListEntry }) {
   return (
     <span className={`text-xs ${TONE_TEXT[tone]}`}>
       <span className="sr-only">{STATE[tone]} </span>
-      <SignedAmount net={group.yourNet} currency={group.currency} />
+      <SignedAmount
+        net={group.yourNet}
+        currency={group.currency}
+        locale={locale}
+      />
     </span>
   )
 }

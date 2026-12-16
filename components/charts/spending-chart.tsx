@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import {
   expenseCount,
   money,
@@ -28,6 +29,7 @@ export function SpendingChart({
   /** Shown when there is nothing to chart. */
   emptyMessage?: string
 }) {
+  const locale = useNumberLocale()
   const { buckets, granularity } = series
   const [box, width] = useWidth(640)
   const { props, tooltipProps, shown, focused } = useDataPoints(buckets.length)
@@ -42,19 +44,21 @@ export function SpendingChart({
     const b = buckets[i]
     return [
       periodLabel(b, granularity),
-      `${money(b.total, currency)} · ${expenseCount(b.count)}`,
+      `${money(b.total, currency, locale)} · ${expenseCount(b.count)}`,
     ]
   }
 
   const summary =
     count === 0 || !peak
       ? 'No spending in this range.'
-      : `${money(total, currency)} across ${expenseCount(count)}. Highest ${granularity}: ${periodLabel(peak, granularity)}, ${money(peak.total, currency)}.`
+      : `${money(total, currency, locale)} across ${expenseCount(count)}. Highest ${granularity}: ${periodLabel(peak, granularity)}, ${money(peak.total, currency, locale)}.`
 
   const values = buckets.map((b) => toMajor(b.total, currency))
   const { ticks, labels: tickLabels } = moneyAxis(
     Math.max(0, ...values),
     currency,
+    4,
+    locale,
   )
   const y = linearScale([0, ticks.at(-1)!], [HEIGHT - M.bottom, M.top])
   const innerWidth = Math.max(0, width - M.left - M.right)
@@ -76,7 +80,7 @@ export function SpendingChart({
           columns={['Period', 'Spent', 'Expenses']}
           rows={buckets.map((b) => [
             periodLabel(b, granularity),
-            money(b.total, currency),
+            money(b.total, currency, locale),
             String(b.count),
           ])}
         />

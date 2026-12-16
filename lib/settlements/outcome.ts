@@ -12,6 +12,7 @@ import type { RpcError } from '@/lib/expenses/outcome'
 import { settles } from '@/lib/ledger/requests'
 import { isCurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import type { SettleOutcome } from './types'
 
 type Rejection = Extract<SettleOutcome, { status: 'rejected' }>
@@ -73,6 +74,7 @@ export function settleOutcomeOfError(
   error: RpcError | null | undefined,
   status: number,
   currency: string,
+  locale: string = FALLBACK_LOCALE,
 ): SettleOutcome {
   if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
   const code = error.message ?? ''
@@ -82,7 +84,7 @@ export function settleOutcomeOfError(
       error.details &&
       /^\d{1,19}$/.test(error.details) &&
       isCurrencyCode(currency)
-        ? formatMoney(BigInt(error.details), currency)
+        ? formatMoney(BigInt(error.details), currency, locale)
         : null
     return {
       status: 'rejected',

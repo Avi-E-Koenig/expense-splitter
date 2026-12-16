@@ -14,10 +14,13 @@ function plural(n: number, word: string) {
  * percentage is always written out: the bar is never the only cue.
  */
 export function SpendingBreakdown({
+  locale,
   group,
   expenses,
   emptyMessage,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   group: Group
   expenses: readonly ExpenseItem[]
   emptyMessage: string
@@ -53,7 +56,11 @@ export function SpendingBreakdown({
                     </span>
                   </span>
                   <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-                    <Money minor={row.total} currency={group.currency} />
+                    <Money
+                      locale={locale}
+                      minor={row.total}
+                      currency={group.currency}
+                    />
                     <span className="font-mono text-sm text-text-secondary tabular-nums">
                       {percentLabel(row.tenths)}
                     </span>
@@ -73,7 +80,7 @@ export function SpendingBreakdown({
           </ul>
           <p className="flex flex-wrap items-baseline justify-between gap-x-4 border-t border-border px-4 py-3 font-semibold">
             <span>Total</span>
-            <Money minor={total} currency={group.currency} />
+            <Money locale={locale} minor={total} currency={group.currency} />
           </p>
         </div>
       )}

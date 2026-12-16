@@ -17,6 +17,7 @@ import {
   deleteSettlementAction,
 } from '@/app/groups/[id]/edit-actions'
 import { money } from '@/lib/dashboard/present'
+import { useNumberLocale } from '@/lib/money/number-locale'
 import type {
   ActivityItem,
   Balance,
@@ -117,6 +118,7 @@ export function LedgerEditProvider({
   // The add form's context: same members and categories, and the
   // browser's "today" once mounted (GroupExpenseEntry).
   const { ctx } = useEntry()
+  const locale = useNumberLocale()
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -243,8 +245,8 @@ export function LedgerEditProvider({
     const key = args.p_request_id
     const label =
       t.kind === 'expense'
-        ? `${t.item.description}, ${money(t.item.amount, t.item.currency)}`
-        : `the settlement of ${money(t.item.amount, t.item.currency)}`
+        ? `${t.item.description}, ${money(t.item.amount, t.item.currency, locale)}`
+        : `the settlement of ${money(t.item.amount, t.item.currency, locale)}`
     focusNext.current = focusAfterRemoving(rowKey(t.item))
     setTarget(null)
     setNotice(null)
@@ -399,6 +401,7 @@ function DeleteDialog({
   onCancel: () => void
   onConfirm: () => void
 }) {
+  const locale = useNumberLocale()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const textId = useId()
@@ -434,14 +437,14 @@ function DeleteDialog({
               {target.kind === 'expense' ? (
                 <>
                   <strong>{target.item.description}</strong>,{' '}
-                  {money(target.item.amount, target.item.currency)}, and its
-                  split will be removed.
+                  {money(target.item.amount, target.item.currency, locale)}, and
+                  its split will be removed.
                 </>
               ) : (
                 <>
                   The payment of{' '}
                   <strong>
-                    {money(target.item.amount, target.item.currency)}
+                    {money(target.item.amount, target.item.currency, locale)}
                   </strong>{' '}
                   will be removed, and balances go back to before it.
                 </>

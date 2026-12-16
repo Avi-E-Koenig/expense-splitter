@@ -70,9 +70,13 @@ export async function anonymousUser(): Promise<User> {
   return session(await signUpAnonymously(), true)
 }
 
-/** A confirmed email/password user (admin API), then a real sign-in. */
-export async function permanentUser(): Promise<User> {
-  const email = `rls-${randomUUID()}@example.test`
+/**
+ * A confirmed email/password user (admin API), then a real sign-in. `email`
+ * defaults to a fresh address (#19's tests pass their own).
+ */
+export async function permanentUser(
+  email = `rls-${randomUUID()}@example.test`,
+): Promise<User> {
   const password = randomUUID()
   const created = await call('/auth/v1/admin/users', {
     method: 'POST',

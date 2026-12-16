@@ -33,6 +33,7 @@ import {
 } from '@/lib/ledger/edit-draft'
 import { editedExpense } from '@/lib/ledger/overlay'
 import { money } from '@/lib/dashboard/present'
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
 import { BUSY, editButtonId, useLedgerEdit } from './ledger-edit'
@@ -132,6 +133,7 @@ type ConflictState =
  */
 function EditForm({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()!
+  const locale = useNumberLocale()
   const titleId = useId()
   const ref = useRef<HTMLElement>(null)
   const conflictRef = useRef<HTMLDivElement>(null)
@@ -267,7 +269,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     if (settled) setSent(null)
     if (outcome.status === 'saved') {
       api.announce(
-        `Saved changes to ${args.p_description}, ${money(BigInt(outcome.result.amount_minor), ctx.currency)}.`,
+        `Saved changes to ${args.p_description}, ${money(BigInt(outcome.result.amount_minor), ctx.currency, locale)}.`,
       )
       api.closeEdit(editButtonId(item.id))
       return
@@ -423,7 +425,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
 
   const later = settledSince(base, api.snapshot)
   const changes =
-    refreshed && latest ? conflictChanges(latest, draft, api.ctx) : []
+    refreshed && latest ? conflictChanges(latest, draft, api.ctx, locale) : []
 
   return (
     <section

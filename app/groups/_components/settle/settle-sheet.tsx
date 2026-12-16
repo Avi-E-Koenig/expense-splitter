@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
 import { paymentCap, settleCap } from '@/lib/settlements/draft'
 import type { SettleField, SettleMember } from '@/lib/settlements/types'
@@ -61,9 +62,14 @@ export function SettleSheet() {
 }
 
 /** "owes $45.00", "is owed $30.00", "settled up": the member's net now. */
-function standing(m: SettleMember, currency: CurrencyCode, you: boolean) {
+function standing(
+  m: SettleMember,
+  currency: CurrencyCode,
+  you: boolean,
+  locale: string,
+) {
   if (m.net === 0n) return 'settled up'
-  const amount = formatMoney(m.net < 0n ? -m.net : m.net, currency)
+  const amount = formatMoney(m.net < 0n ? -m.net : m.net, currency, locale)
   if (m.net < 0n) return `${you ? 'owe' : 'owes'} ${amount}`
   return `${you ? 'are owed' : 'is owed'} ${amount}`
 }
@@ -75,6 +81,7 @@ function standing(m: SettleMember, currency: CurrencyCode, you: boolean) {
  * one after a failed submit. Frozen while sending.
  */
 export function SettleForm() {
+  const locale = useNumberLocale()
   const s = useSettle()
   const { ctx, draft, errors } = s
   const uid = useId()
@@ -111,7 +118,7 @@ export function SettleForm() {
   const option = (m: SettleMember) => {
     const you = m.id === ctx.meId
     const tags = [you && 'you', m.removed && 'removed'].filter(Boolean)
-    return `${m.name}${tags.length ? ` (${tags.join(', ')})` : ''}: ${standing(m, ctx.currency, you)}`
+    return `${m.name}${tags.length ? ` (${tags.join(', ')})` : ''}: ${standing(m, ctx.currency, you, locale)}`
   }
   const balance = settleCap(ctx, draft.fromId, draft.toId)
   const cap = paymentCap(ctx, draft.fromId, draft.toId)
@@ -179,8 +186,8 @@ export function SettleForm() {
             className="text-sm text-text-secondary"
           >
             {balance > cap
-              ? `Up to ${formatMoney(cap, ctx.currency)} in one payment: this balance is larger, so it takes several.`
-              : `Up to ${formatMoney(cap, ctx.currency)}. Less records a partial payment.`}
+              ? `Up to ${formatMoney(cap, ctx.currency, locale)} in one payment: this balance is larger, so it takes several.`
+              : `Up to ${formatMoney(cap, ctx.currency, locale)}. Less records a partial payment.`}
           </p>
         )}
         <FieldError id={`${fid('amount')}-error`} text={errors.amount} />

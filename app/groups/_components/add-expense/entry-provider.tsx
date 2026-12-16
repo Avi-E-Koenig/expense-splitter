@@ -45,6 +45,7 @@ import {
   type SaveOutcome,
 } from '@/lib/expenses/types'
 import { formatMoney } from '@/lib/money/format'
+import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 
 /** The URL that opens the form: ?add=expense (other params kept). */
 export const ADD_PARAM = 'add'
@@ -505,7 +506,9 @@ function EntryState({
       const name = (id: string) =>
         ctx.members.find((m) => m.id === id)?.name ?? 'Someone'
       const money = (minor: bigint | null) =>
-        minor === null ? 'nothing' : formatMoney(minor, ctx.currency)
+        minor === null
+          ? 'nothing'
+          : formatMoney(minor, ctx.currency, ctx.locale ?? FALLBACK_LOCALE)
       // No valid preview (a stored request retried after its group
       // changed): nothing to compare, not "every share differs".
       const differences = (
@@ -513,7 +516,7 @@ function EntryState({
       ).map(
         (d) => `${name(d.memberId)}: ${money(d.previewed)} → ${money(d.saved)}`,
       )
-      const text = `Saved ${args.p_description}, ${formatMoney(BigInt(result.amount_minor), ctx.currency)}.`
+      const text = `Saved ${args.p_description}, ${formatMoney(BigInt(result.amount_minor), ctx.currency, ctx.locale ?? FALLBACK_LOCALE)}.`
       setNotice({ kind: 'saved', text, differences })
       setAnnouncement(
         differences.length

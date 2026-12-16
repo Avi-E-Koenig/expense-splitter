@@ -22,6 +22,7 @@ import {
   MembersManager,
   type ManagedMember,
 } from '../../_components/manage/members-manager'
+import { pageLocale } from '@/lib/preferences/server'
 
 export async function generateMetadata({
   params,
@@ -62,13 +63,15 @@ async function Settings({
   await connection()
   const id = (await params).id.toLowerCase()
   if (!isUuid(id)) notFound()
-  const [dashboard, userId, owner, groups, categories] = await Promise.all([
-    loadDashboard(id),
-    currentUserId(),
-    isGroupOwner(id),
-    loadGroupList(),
-    loadGroupCategories(id),
-  ])
+  const [dashboard, userId, owner, groups, categories, locale] =
+    await Promise.all([
+      loadDashboard(id),
+      currentUserId(),
+      isGroupOwner(id),
+      loadGroupList(),
+      loadGroupCategories(id),
+      pageLocale(),
+    ])
   // Like the group page: anyone who isn't a member gets a 404.
   if (!dashboard || !userId) notFound()
   const { group, members, balances, activity } = dashboard
@@ -81,7 +84,7 @@ async function Settings({
       color: m.color,
       removed: m.removed,
       isYou: m.isYou,
-      balance: net === undefined ? null : money(net, group.currency),
+      balance: net === undefined ? null : money(net, group.currency, locale),
       settled: net === 0n,
     }
   })

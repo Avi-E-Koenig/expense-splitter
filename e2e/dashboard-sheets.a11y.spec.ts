@@ -46,6 +46,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(
       page.getByRole('region', { name: 'Split preview' }),
     ).toContainText('$1,000.00')
+    // The client navigation (?add=expense) streams the title back in.
+    await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
     await expectNoOverflow(page, 'add expense, details open')
     await expectNoAxeViolations(page, 'add expense, details open')
     await page.keyboard.press('Escape')
@@ -64,6 +66,8 @@ for (const scheme of ['light', 'dark'] as const) {
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
     await expect(page.getByText(/^At most \$/)).toBeVisible()
+    // The client navigation (?add=settlement) streams the title back in.
+    await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
     await expectNoOverflow(page, 'settle, with the cap error')
     await expectNoAxeViolations(page, 'settle, with the cap error')
   })

@@ -9,6 +9,7 @@ import type {
   SettleOutcome,
 } from '@/lib/settlements/types'
 import { createActionClient } from '@/lib/supabase/server'
+import { acceptLanguageLocale } from '@/lib/preferences/contract'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -27,6 +28,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function recordSettlementAction(
   expectedUserId: string,
   args: RecordSettlementArgs,
+  /** The page's number-format locale (#27), for the cap in a refusal. */
+  locale?: string,
 ): Promise<SettleOutcome> {
   if (!isArgs(args) || typeof expectedUserId !== 'string') {
     return {
@@ -50,7 +53,16 @@ export async function recordSettlementAction(
       'record_settlement',
       args,
     )
-    if (error) return settleOutcomeOfError(error, status, args.p_currency)
+    if (error) {
+      // The cap in a refusal is shown in the page's number format (#27).
+      return settleOutcomeOfError(
+        error,
+        status,
+        args.p_currency,
+        // From the network: only a locale Intl resolves, else en-US.
+        acceptLanguageLocale(typeof locale === 'string' ? locale : null),
+      )
+    }
     if (!isRecorded(data)) return { status: 'unknown' }
     // The group page and the shared layout (the sidebar's balances).
     revalidatePath(`/groups/${args.p_group_id}`)

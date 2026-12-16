@@ -58,18 +58,29 @@ describe('chart formatting', () => {
     expect(moneyAxis(3, 'JPY').ticks).toEqual([0, 1, 2, 3])
   })
 
+  it("en-IN's lakh: 100,000 and 120,000 don't both read $1L", () => {
+    const { ticks, labels } = moneyAxis(110_000, 'USD', 4, 'en-IN')
+    expect(ticks).toEqual([0, 20_000, 40_000, 60_000, 80_000, 100_000, 120_000])
+    expect(labels.slice(-2)).toEqual(['$1L', '$1.2L'])
+    expect(new Set(labels).size).toBe(labels.length)
+  })
+
   it('never gives two ticks the same label or a sub-minor-unit step', () => {
     const currency = fc.constantFrom<CurrencyCode>('USD', 'JPY', 'KWD')
+    // Locales whose compact units aren't en-US's thousands.
+    const locale = fc.constantFrom('en-US', 'en-IN', 'ja-JP', 'de-DE', 'fr-FR')
     fc.assert(
       fc.property(
         currency,
         fc.bigInt({ min: 0n, max: 10n ** 15n }),
         fc.integer({ min: 1, max: 8 }),
-        (code, maxMinor, count) => {
+        locale,
+        (code, maxMinor, count, loc) => {
           const { ticks, labels } = moneyAxis(
             toMajor(maxMinor, code),
             code,
             count,
+            loc,
           )
           expect(new Set(labels).size).toBe(labels.length)
           const unit = minorStep(code)

@@ -217,6 +217,7 @@ function Page({
       >
         <EditSheet />
         <LiveBalances
+          locale="en-US"
           group={group}
           members={members}
           balances={balances}
@@ -224,6 +225,7 @@ function Page({
         />
         <AddExpenseButton id="sticky-add" inertWhileOpen />
         <LiveActivityList
+          locale="en-US"
           group={group}
           members={members}
           activity={activity}

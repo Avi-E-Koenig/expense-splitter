@@ -33,11 +33,14 @@ export function LiveActivityList({
  * from the same overlaid balances.
  */
 export function LiveBalances({
+  locale,
   group,
   members,
   balances,
   suggestions,
 }: {
+  /** The page's number locale (#27). */
+  locale: string
   group: Group
   members: Member[]
   balances: Map<string, Balance> | null
@@ -50,8 +53,13 @@ export function LiveBalances({
   if (!shown || !yours) return <LedgerProblem />
   return (
     <>
-      <BalanceCard group={group} balance={yours} />
-      <MemberBalances group={group} members={members} balances={shown} />
+      <BalanceCard locale={locale} group={group} balance={yours} />
+      <MemberBalances
+        locale={locale}
+        group={group}
+        members={members}
+        balances={shown}
+      />
       {suggestions && (
         <SettleSuggestions
           group={group}

@@ -473,7 +473,7 @@ function SettleState({
       setAnnouncement('Recording the payment…')
       let outcome: SettleOutcome
       try {
-        outcome = await recordSettlementAction(ctx.userId, args)
+        outcome = await recordSettlementAction(ctx.userId, args, ctx.locale)
       } catch {
         // No answer at all: it may have committed.
         outcome = { status: 'unknown' }

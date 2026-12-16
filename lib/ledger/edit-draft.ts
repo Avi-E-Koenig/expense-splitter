@@ -143,6 +143,8 @@ export function conflictChanges(
   latest: ExpenseItem,
   draft: Draft,
   ctx: EntryContext,
+  /** The page's number locale (#27); the app default without one. */
+  locale?: string,
 ): FieldChange[] {
   const name = (id: string) =>
     ctx.members.find((m) => m.id === id)?.name ?? 'Unknown member'
@@ -180,8 +182,10 @@ export function conflictChanges(
   const rows: [string, string, string][] = [
     [
       'Amount',
-      money(latest.amount, latest.currency),
-      mineMinor === null ? draft.amount.trim() : money(mineMinor, ctx.currency),
+      money(latest.amount, latest.currency, locale),
+      mineMinor === null
+        ? draft.amount.trim()
+        : money(mineMinor, ctx.currency, locale),
     ],
     ['Description', latest.description, draft.description.trim()],
     ['Paid by', name(latest.payerId), name(draft.payerId)],

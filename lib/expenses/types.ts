@@ -24,6 +24,8 @@ export interface EntryContext {
   /** The signed-in user the page was rendered for. */
   userId: string
   groupId: string
+  /** The page's number-format locale (#27); en-US when absent. */
+  locale?: string
   /** The group's currency: the only one save_expense takes until #12. */
   currency: CurrencyCode
   members: EntryMember[]

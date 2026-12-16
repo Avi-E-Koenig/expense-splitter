@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { formatMoney } from '@/lib/money/format'
 import { useSettleIfAny } from './settle-provider'
 
@@ -9,6 +10,7 @@ import { useSettleIfAny } from './settle-provider'
  * recorded one stays until the refreshed list has its settlement id.
  */
 export function PendingSettlements() {
+  const locale = useNumberLocale()
   const s = useSettleIfAny()
   if (!s || s.pending.length === 0) return null
   const name = (id: string) =>
@@ -30,7 +32,11 @@ export function PendingSettlements() {
           </span>
           <span className="flex items-center gap-2">
             <span className="tabular-nums">
-              {formatMoney(BigInt(p.args.p_amount_minor), s.ctx.currency)}
+              {formatMoney(
+                BigInt(p.args.p_amount_minor),
+                s.ctx.currency,
+                locale,
+              )}
             </span>
             {p.state === 'unknown' && !s.isOpen && (
               <button
