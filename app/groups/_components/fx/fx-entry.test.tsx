@@ -311,9 +311,9 @@ const settleCtx: SettleContext = {
   ],
 }
 
-function SettlePage() {
+function SettlePage({ ctx = settleCtx }: { ctx?: SettleContext }) {
   return (
-    <SettleProvider ctx={settleCtx} knownSettlementIds={[]} ledgerRevision="0">
+    <SettleProvider ctx={ctx} knownSettlementIds={[]} ledgerRevision="0">
       <SettleNotice />
       <SettleSheet />
     </SettleProvider>
@@ -407,6 +407,57 @@ describe('settle up in another currency', () => {
     await user.click(screen.getByRole('button', { name: 'Record payment' }))
     await waitFor(() => expect(currency()).toHaveFocus())
     expect(currency()).toHaveAccessibleDescription(/No payment in EUR fits/)
+  })
+
+  it('a balance past one payment’s limit promises no exact settlement', async () => {
+    const user = userEvent.setup()
+    const huge = 10n ** 15n // one more than one payment's max
+    render(
+      <SettlePage
+        ctx={{
+          ...settleCtx,
+          members: [
+            { ...settleCtx.members[0]!, net: huge },
+            { ...settleCtx.members[1]!, net: -huge },
+          ],
+        }}
+      />,
+    )
+    await user.selectOptions(currency(), 'EUR')
+    expect(
+      screen.getByText(
+        'Up to $9,999,999,999,999.99 in USD in one payment, once converted: this balance is larger, so it takes several.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/can settle it exactly/)).toBeNull()
+  })
+
+  it('no payment in the currency fits: the form says so on the currency', async () => {
+    // A $0.01 balance at a manual 2 USD/EUR: even €0.01 is $0.02.
+    const user = userEvent.setup()
+    render(
+      <SettlePage
+        ctx={{
+          ...settleCtx,
+          members: [
+            { ...settleCtx.members[0]!, net: 1n },
+            { ...settleCtx.members[1]!, net: -1n },
+          ],
+        }}
+      />,
+    )
+    await user.selectOptions(currency(), 'EUR')
+    await user.type(screen.getByLabelText('Amount'), '0.01')
+    await user.click(await screen.findByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '2')
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    expect(settle).not.toHaveBeenCalled()
+    expect(currency()).toHaveFocus()
+    expect(currency()).toHaveAccessibleDescription(/No payment in EUR fits/)
+    expect(screen.getByLabelText('Amount')).not.toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
   })
 
   it('back to the group currency prefills the cap again', async () => {

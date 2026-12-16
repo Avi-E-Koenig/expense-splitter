@@ -208,7 +208,11 @@ export function SettleForm() {
             className="text-sm text-text-secondary"
           >
             {foreign
-              ? `Up to ${formatMoney(cap, ctx.currency, locale)} in ${ctx.currency}, once converted. Paying in ${ctx.currency} can settle it exactly.`
+              ? balance > cap
+                ? // Past one transaction's limit: no single payment settles
+                  // it, in any currency.
+                  `Up to ${formatMoney(cap, ctx.currency, locale)} in ${ctx.currency} in one payment, once converted: this balance is larger, so it takes several.`
+                : `Up to ${formatMoney(cap, ctx.currency, locale)} in ${ctx.currency}, once converted. Paying in ${ctx.currency} can settle it exactly.`
               : balance > cap
                 ? `Up to ${formatMoney(cap, ctx.currency, locale)} in one payment: this balance is larger, so it takes several.`
                 : `Up to ${formatMoney(cap, ctx.currency, locale)}. Less records a partial payment.`}
