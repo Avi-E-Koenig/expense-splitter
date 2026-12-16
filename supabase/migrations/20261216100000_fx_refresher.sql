@@ -1,0 +1,315 @@
+-- #12, step 2: the rate refresher's state and its three RPCs (docs/fx.md
+-- §4). The cron route (app/api/fx/refresh) calls them with the dedicated
+-- secret key, in this order:
+--
+--   fx_claim_refresh(lease)  → a token, or NULL (nothing to do now);
+--   fetch USD from the provider (Bearer auth);
+--   fx_apply_snapshot(token, …) on success, fx_record_failure(token, code)
+--   on any failure.
+--
+-- Every rule runs on the DB clock (now()), so the route's clock never
+-- decides anything. The policy, mirrored from lib/fx/policy.ts:
+-- - one refresher at a time: a claim takes a lease (a token with an expiry);
+-- - not before the newest snapshot's (capped) next update;
+-- - not within 15 minutes of the last attempt, failed or not;
+-- - at most 60 attempts per UTC month (the budget; the provider's free
+--   tier is 1,500), counted at the claim, so it holds for every trigger;
+-- - a quota or credential failure opens a 24 h breaker; anything else is
+--   transient (only the 15-minute cooldown).
+--
+-- Privileges: service_role EXECUTEs the three RPCs and nothing else here
+-- (the carve-out allow-listed by name in supabase/checks/post-migrate.sql).
+-- No API role touches fx_refresh_state or writes the snapshot tables
+-- directly: the definers below are the only writers.
+
+-- The refresher's one row. lease_token and lease_until are set together
+-- (a live or expired claim) or not at all.
+create table public.fx_refresh_state (
+  id boolean primary key default true check (id),
+  lease_token uuid,
+  lease_until timestamptz,
+  last_attempt_at timestamptz,
+  last_success_at timestamptz,
+  failures integer not null default 0 check (failures >= 0),
+  breaker_until timestamptz,
+  last_error_code text check (last_error_code ~ '^[A-Za-z0-9_-]{1,40}$'),
+  month_key text check (month_key ~ '^[0-9]{4}-[0-9]{2}$'),
+  attempts_month integer not null default 0
+    check (attempts_month between 0 and 60),
+  check ((lease_token is null) = (lease_until is null))
+);
+insert into public.fx_refresh_state (id) values (true);
+
+alter table public.fx_refresh_state enable row level security;
+revoke all on public.fx_refresh_state
+  from public, anon, authenticated, service_role;
+
+-- Claim the next refresh. Returns a fresh token (the lease, for
+-- p_lease_seconds) or NULL when any rule says not now:
+-- - a live lease (another run holds it);
+-- - the breaker is open;
+-- - the last attempt was under 15 minutes ago (an attempt time ahead of
+--   now counts as now, as in policy.ts);
+-- - the newest snapshot isn't due: its next update, capped at updated +
+--   25 h, hasn't arrived. A snapshot dated more than 5 minutes ahead of
+--   now is not trusted, so it never blocks a refresh;
+-- - this UTC month's 60 attempts are spent.
+-- A successful claim counts the attempt (attempts_month, month_key,
+-- last_attempt_at). The row lock (FOR UPDATE) serialises claims: of two
+-- concurrent ones, the second waits and then sees the first's lease.
+create function public.fx_claim_refresh(p_lease_seconds integer)
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_now constant timestamptz := now();
+  v_month constant text := to_char(v_now at time zone 'UTC', 'YYYY-MM');
+  st public.fx_refresh_state;
+  newest record;
+  due timestamptz;
+  token uuid;
+begin
+  if p_lease_seconds is null then
+    raise exception 'NULL_INPUT' using errcode = '22004';
+  end if;
+  -- Long enough for the provider's 10 s timeout and the apply; short
+  -- enough that a crashed run frees the slot within minutes.
+  if p_lease_seconds not between 10 and 300 then
+    raise exception 'LEASE_SECONDS_INVALID' using errcode = '22023';
+  end if;
+
+  select * into strict st from public.fx_refresh_state where id for update;
+
+  if st.lease_until > v_now then
+    return null;
+  end if;
+  if st.breaker_until > v_now then
+    return null;
+  end if;
+  -- least() skips a NULL, so a first-ever run needs the explicit test.
+  if st.last_attempt_at is not null
+     and least(st.last_attempt_at, v_now) + interval '15 minutes' > v_now then
+    return null;
+  end if;
+
+  select s.provider_updated_at, s.next_update_at into newest
+    from public.fx_snapshots s
+   order by s.provider_updated_at desc
+   limit 1;
+  if found and newest.provider_updated_at <= v_now + interval '5 minutes' then
+    due := least(newest.next_update_at,
+                 newest.provider_updated_at + interval '25 hours');
+    if due > v_now then
+      return null;
+    end if;
+  end if;
+
+  if st.month_key is distinct from v_month then
+    st.attempts_month := 0;
+  end if;
+  if st.attempts_month >= 60 then
+    return null;
+  end if;
+
+  token := gen_random_uuid();
+  update public.fx_refresh_state s
+     set lease_token = token,
+         lease_until = v_now + make_interval(secs => p_lease_seconds),
+         last_attempt_at = v_now,
+         month_key = v_month,
+         attempts_month = st.attempts_month + 1
+   where s.id;
+  return token;
+end
+$$;
+
+-- The token rule both closing RPCs share: p_token is the live lease's
+-- token and the lease hasn't expired (DB time). Locks the state row.
+-- Raises LEASE_NOT_HELD (PT409) otherwise: an expired run, or a token
+-- from another run, never writes.
+create function public.fx_hold_lease(p_token uuid)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+declare
+  st public.fx_refresh_state;
+begin
+  if p_token is null then
+    raise exception 'NULL_INPUT' using errcode = '22004';
+  end if;
+  select * into strict st from public.fx_refresh_state where id for update;
+  if st.lease_token is distinct from p_token or st.lease_until <= now() then
+    raise exception 'LEASE_NOT_HELD' using errcode = 'PT409';
+  end if;
+end
+$$;
+
+-- Store one provider answer (1 USD = rate quote) under the lease, in one
+-- transaction: the snapshot and its rates, then the state (success,
+-- failures reset, lease released). Refused, with nothing written:
+-- - LEASE_NOT_HELD: see fx_hold_lease;
+-- - INVALID_TIMES: a time that is NULL-free but infinite, or a next
+--   update not after the update (provider.ts refuses the same);
+-- - SNAPSHOT_IN_FUTURE: updated more than 5 minutes ahead of now;
+-- - SNAPSHOT_NOT_NEWER: not newer than the newest stored (no duplicate,
+--   no out-of-order answer);
+-- - INVALID_RATES: p_rates is not a JSON object;
+-- - INVALID_RATE (detail: the quote): a supported quote whose rate is not
+--   a decimal string within the stored domain (> 0, <= 1e9, at most 12
+--   decimals). One bad value and none is trusted;
+-- - NO_RATES: no supported quote other than USD.
+-- Filtering: unknown codes are ignored (the answer carries ~160); USD is
+-- dropped (implicit, rate 1); a supported quote that is absent is just
+-- absent (fx_pair falls back for it). next_update_at is stored capped at
+-- updated + 25 h. Returns {"snapshot_id": text, "quotes": count}.
+create function public.fx_apply_snapshot(
+  p_token uuid,
+  p_provider_updated_at timestamptz,
+  p_next_update_at timestamptz,
+  p_rates jsonb
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_now constant timestamptz := now();
+  k text;
+  v jsonb;
+  t text;
+  r numeric;
+  quotes text[] := '{}';
+  rates numeric[] := '{}';
+  sid bigint;
+begin
+  if p_token is null or p_provider_updated_at is null
+     or p_next_update_at is null or p_rates is null then
+    raise exception 'NULL_INPUT' using errcode = '22004';
+  end if;
+  perform public.fx_hold_lease(p_token);
+
+  if not isfinite(p_provider_updated_at) or not isfinite(p_next_update_at)
+     or p_next_update_at <= p_provider_updated_at then
+    raise exception 'INVALID_TIMES' using errcode = '22023';
+  end if;
+  if p_provider_updated_at > v_now + interval '5 minutes' then
+    raise exception 'SNAPSHOT_IN_FUTURE' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.fx_snapshots s
+              where s.provider_updated_at >= p_provider_updated_at) then
+    raise exception 'SNAPSHOT_NOT_NEWER' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_rates) is distinct from 'object' then
+    raise exception 'INVALID_RATES' using errcode = '22023';
+  end if;
+
+  for k, v in select e.key, e.value from jsonb_each(p_rates) as e
+               order by e.key collate "C" loop
+    -- Supported, and not USD; anything else is skipped unread.
+    continue when k collate "C" !~ '^[A-Z]{3}$' or k = 'USD';
+    begin
+      perform money.minor_units(k);
+    exception when sqlstate '22023' then
+      continue;
+    end;
+    -- The stored domain (the column's own check, applied before the
+    -- insert so the error names the quote): a plain decimal string.
+    t := case when jsonb_typeof(v) = 'string' then v #>> '{}' end;
+    if t is null or t collate "C" !~ '^(0|[1-9][0-9]{0,9})(\.[0-9]{1,12})?$' then
+      raise exception 'INVALID_RATE' using errcode = '22023', detail = k;
+    end if;
+    r := t::numeric;
+    if r <= 0 or r > 1000000000 then
+      raise exception 'INVALID_RATE' using errcode = '22023', detail = k;
+    end if;
+    quotes := quotes || k;
+    rates := rates || r;
+  end loop;
+  if cardinality(quotes) = 0 then
+    raise exception 'NO_RATES' using errcode = '22023';
+  end if;
+
+  insert into public.fx_snapshots (provider_updated_at, next_update_at)
+  values (p_provider_updated_at,
+          least(p_next_update_at, p_provider_updated_at + interval '25 hours'))
+  returning id into sid;
+  insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+  select sid, q, x from unnest(quotes, rates) as u(q, x);
+
+  update public.fx_refresh_state s
+     set last_success_at = v_now,
+         failures = 0,
+         last_error_code = null,
+         lease_token = null,
+         lease_until = null
+   where s.id;
+
+  return jsonb_build_object('snapshot_id', sid::text,
+                            'quotes', cardinality(quotes));
+end
+$$;
+
+-- Record a failed run under the lease (same token rule) and release it.
+-- p_code is the route's own code (an FxError code or a provider
+-- error-type), never error text. Quota and credential codes open the
+-- breaker for 24 h; any other is transient: no breaker, and the claim's
+-- 15-minute cooldown (from last_attempt_at) applies. Returns when the
+-- breaker closes, or NULL when it is closed (an expired breaker_until
+-- from an earlier failure counts as closed), so the route can report it.
+create function public.fx_record_failure(p_token uuid, p_code text)
+returns timestamptz
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_breaker timestamptz;
+begin
+  if p_token is null or p_code is null then
+    raise exception 'NULL_INPUT' using errcode = '22004';
+  end if;
+  if p_code collate "C" !~ '^[A-Za-z0-9_-]{1,40}$' then
+    raise exception 'FAILURE_CODE_INVALID' using errcode = '22023';
+  end if;
+  perform public.fx_hold_lease(p_token);
+
+  update public.fx_refresh_state s
+     set failures = s.failures + 1,
+         last_error_code = p_code,
+         breaker_until = case
+           when p_code in ('quota-reached', 'invalid-key', 'inactive-account',
+                           'MISSING_KEY', 'INVALID_KEY_FORMAT')
+             then now() + interval '24 hours'
+           else s.breaker_until
+         end,
+         lease_token = null,
+         lease_until = null
+   where s.id
+  returning case when s.breaker_until > now() then s.breaker_until end
+    into v_breaker;
+  return v_breaker;
+end
+$$;
+
+revoke all on function
+  public.fx_claim_refresh(integer),
+  public.fx_hold_lease(uuid),
+  public.fx_apply_snapshot(uuid, timestamptz, timestamptz, jsonb),
+  public.fx_record_failure(uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function
+  public.fx_claim_refresh(integer),
+  public.fx_apply_snapshot(uuid, timestamptz, timestamptz, jsonb),
+  public.fx_record_failure(uuid, text)
+  to service_role;
+
+notify pgrst, 'reload schema';
