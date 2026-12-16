@@ -27,7 +27,7 @@ describe('same-currency pairs', () => {
   })
 })
 
-describe('one rate contract everywhere: > 0, ≤ 12 decimals, < 1e9', () => {
+describe('the rate domains: > 0, ≤ 12 decimals, ≤ 1e9 stored, < 1e9 typed', () => {
   const display = (rate: string) => () => formatRate('USD', 'EUR', rate)
   const manual = (rate: string) => () => validateManualRate(rate)
 
@@ -42,10 +42,17 @@ describe('one rate contract everywhere: > 0, ≤ 12 decimals, < 1e9', () => {
   it.each([
     ['zero', '0'],
     ['13 decimals', '0.0000000000001'],
-    ['1e9', '1000000000'],
+    ['above 1e9', '1000000000.000000000001'],
     ['negative', '-1'],
   ])('rejects %s in display and manual entry', (_, rate) => {
     expect(display(rate)).toThrow()
     expect(manual(rate)).toThrow()
+  })
+
+  // docs/fx.md §3, Rate domains: a server rate may be exactly 1e9 (the
+  // stored domain, which display shows); a typed one must stay below it.
+  it('shows 1e9 from the server, refuses it as a manual rate', () => {
+    expect(display('1000000000')).not.toThrow()
+    expect(manual('1000000000')).toThrow()
   })
 })

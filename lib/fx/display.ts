@@ -6,9 +6,10 @@
  * Rates are formatted from their decimal string (Intl treats a string as
  * an exact decimal), never via a JS number, so every digit shown is real.
  */
-import { parseRate } from '../money/convert'
+import { MoneyInputError } from '../money/errors'
 import { parseCurrency, type CurrencyCode } from '../money/currencies'
 import type { RateStatus } from './policy'
+import { isStoredRate } from './write-contract'
 
 /** English names for when Intl.DisplayNames is missing or has no data. */
 export const FALLBACK_CURRENCY_NAMES: Record<CurrencyCode, string> = {
@@ -40,7 +41,9 @@ export function currencyName(code: CurrencyCode, locale = 'en'): string {
 }
 
 function rateNumber(rate: string, locale: string): string {
-  parseRate(rate) // only a valid stored rate gets displayed
+  // Only a valid stored rate gets displayed (the stored domain: a server
+  // rate may be exactly 1e9, which the entry rule refuses).
+  if (!isStoredRate(rate)) throw new MoneyInputError('RATE_NOT_POSITIVE')
   return new Intl.NumberFormat(locale, {
     maximumFractionDigits: 12, // a rate's maximum: nothing is rounded
   }).format(rate as Intl.StringNumericLiteral)
