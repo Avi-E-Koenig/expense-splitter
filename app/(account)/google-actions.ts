@@ -6,6 +6,7 @@ import { callbackUrl } from '@/lib/auth/callback-url'
 import { GENERIC_ERROR } from '@/lib/auth/forms'
 import {
   FIXED_VERIFIER,
+  PKCE_COOKIE,
   GOOGLE_FLOW_COOKIE,
   GOOGLE_FLOW_MAX_AGE,
   GOOGLE_FLOW_PATH,
@@ -50,19 +51,18 @@ const VERIFIER_MAX_AGE = 400 * 24 * 60 * 60
  * guest checks, so a Google verifier must never stay there. Every exit
  * after Auth was called puts the fixed cookie (and its chunks) back to
  * what it was before (`before`): supabase-js writes the verifier before
- * asking for the start URL, so a failed start has written it too.
+ * asking for the start URL, so a failed start has written it too. A
+ * failed start rolls back every PKCE cookie (`which`), see stay().
  */
-async function restoreFixedVerifier(before: Jar) {
+async function restoreCookies(before: Jar, which: RegExp) {
   const store = await cookies()
   const was = new Map(
-    before
-      .filter((c) => FIXED_VERIFIER.test(c.name))
-      .map((c) => [c.name, c.value]),
+    before.filter((c) => which.test(c.name)).map((c) => [c.name, c.value]),
   )
   const now = new Map(
     store
       .getAll()
-      .filter((c) => FIXED_VERIFIER.test(c.name))
+      .filter((c) => which.test(c.name))
       .map((c) => [c.name, c.value]),
   )
   const base = serverCookieOptions(process.env)
@@ -80,10 +80,16 @@ async function restoreFixedVerifier(before: Jar) {
   }
 }
 
-/** A start that didn't leave: the fixed verifier back, then the message. */
+/**
+ * A start that didn't leave rolls back every PKCE cookie it wrote: its
+ * slot, its pending-index entry and the fixed verifier. Not only for
+ * tidiness: supabase-js caps the index at 5 flows and evicts the oldest,
+ * so failed starts left behind could push out a real pending flow (an
+ * evicted one comes back too).
+ */
 async function stay(state: GoogleState, before: Jar): Promise<GoogleState> {
   try {
-    await restoreFixedVerifier(before)
+    await restoreCookies(before, PKCE_COOKIE)
   } catch {
     return { message: GENERIC_ERROR }
   }
@@ -102,8 +108,12 @@ async function leaveFor(
   secret: string,
   before: Jar,
 ): Promise<GoogleState> {
-  const restored = await stay({}, before)
-  if (restored.message) return restored
+  // Leaving: the flow's slot and index entry stay; only the fixed key goes back.
+  try {
+    await restoreCookies(before, FIXED_VERIFIER)
+  } catch {
+    return { message: GENERIC_ERROR }
+  }
   const store = await cookies()
   // The verifier supabase-js just wrote through this store.
   const verifier = verifierCookieOf(store.getAll(), flow.flow)

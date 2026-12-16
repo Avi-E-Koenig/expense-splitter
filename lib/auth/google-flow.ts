@@ -59,6 +59,13 @@ export function verifierCookieOf(
  */
 export const FIXED_VERIFIER = /^sb-.+-auth-token-code-verifier(\.\d+)?$/
 
+/**
+ * Every PKCE cookie supabase-js writes when a flow starts: the fixed
+ * verifier, the flow's slot and the pending-flow index (and chunks).
+ */
+export const PKCE_COOKIE =
+  /^sb-.+-auth-token(-flow-[^.]+|-flows)?-code-verifier(\.\d+)?$/
+
 const storageKeyOf = (slotName: string, flowId: string) =>
   slotName.slice(0, -`-flow-${flowId}-code-verifier`.length)
 
