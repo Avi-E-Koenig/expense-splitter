@@ -1,4 +1,5 @@
 import { type BrowserContext, expect, test } from '@playwright/test'
+import { type GoogleFlow, sealGoogleFlow } from '../lib/auth/google-flow'
 import { needsStack } from './support/auth'
 import { identityOf, seededGuest, signInAs } from './support/guest'
 
@@ -22,19 +23,42 @@ test('signed out, with the flag off, sign-in and sign-up show no Google button',
   }
 })
 
-const flowCookie = (
+const FLOW = '0123456789abcdef0123456789abcdef'
+// What supabase-js stores (JSON) as @supabase/ssr encodes it.
+const VERIFIER = `base64-${Buffer.from(JSON.stringify('e2e-verifier')).toString('base64url')}`
+
+/**
+ * What the Google action leaves in the browser before Google: the flow's
+ * PKCE verifier (named after the session cookie's storage key) and the
+ * flow record sealed with it.
+ */
+async function startedFlow(
   context: BrowserContext,
   baseURL: string | undefined,
-  flow: object,
-) =>
-  context.addCookies([
+  flow: GoogleFlow,
+  edit: Record<string, unknown> = {},
+) {
+  const session = (await context.cookies()).find((c) =>
+    /^sb-[^.]+-auth-token(\.0)?$/.test(c.name),
+  )
+  const key = session!.name.replace(/\.0$/, '')
+  const verifier = `${key}-flow-${FLOW}-code-verifier`
+  const record = { ...JSON.parse(sealGoogleFlow(flow, VERIFIER)), ...edit }
+  await context.addCookies([
+    { name: verifier, value: VERIFIER, url: baseURL! },
     {
+      // As the action sets it: Path exactly /auth/callback (a url here
+      // would give Playwright's default, the parent directory).
       name: 'es-google-flow',
-      value: encodeURIComponent(JSON.stringify(flow)),
-      url: new URL('/auth/callback', baseURL).href,
+      value: encodeURIComponent(JSON.stringify(record)),
+      domain: new URL(baseURL!).hostname,
+      path: '/auth/callback',
       httpOnly: true,
+      sameSite: 'Lax',
     },
   ])
+  return verifier
+}
 
 test.describe('a guest', () => {
   test.beforeEach(needsStack)
@@ -52,45 +76,70 @@ test.describe('a guest', () => {
     await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(0)
   })
 
-  for (const [query, outcome] of [
+  for (const [query, landing, edit] of [
     [
       'error=invalid_request&error_code=identity_already_exists&error_description=Identity+is+already+linked+to+another+user',
-      'taken',
+      '/sign-up?google=taken',
+      {},
     ],
-    ['error=invalid_request&error_code=email_exists', 'email'],
-    ['error=access_denied&error_description=The+user+denied', 'failed'],
-    // A code nobody issued: the exchange fails, nothing is written.
-    ['code=00000000-0000-4000-8000-000000000000', 'failed'],
+    [
+      'error=invalid_request&error_code=email_exists',
+      '/sign-up?google=email',
+      {},
+    ],
+    [
+      'error=access_denied&error_description=The+user+denied',
+      '/sign-up?google=failed',
+      {},
+    ],
+    // A code nobody issued: real Auth refuses the exchange.
+    ['code=00000000-0000-4000-8000-000000000000', '/sign-up?google=failed', {}],
+    // The record edited into a sign-in: it no longer opens; no exchange.
+    [
+      'code=00000000-0000-4000-8000-000000000000',
+      '/sign-in?google=failed',
+      { mode: 'sign-in', guest: undefined },
+    ],
   ] as const) {
-    test(`a link refused as ${outcome} (${query.split('&')[0]}) leaves the guest as it was`, async ({
+    test(`${query.split('&')[0]}${'mode' in edit ? ', record edited' : ''} → ${landing}: the guest is as it was`, async ({
       page,
       context,
       baseURL,
     }) => {
       const guest = await seededGuest()
       await signInAs(context, baseURL, guest)
-      await flowCookie(context, baseURL, {
-        mode: 'link',
-        guest: guest.userId,
-        next: '/',
-      })
+      const verifier = await startedFlow(
+        context,
+        baseURL,
+        { mode: 'link', guest: guest.userId, next: '/', flow: FLOW },
+        edit,
+      )
       const res = await page.request.get(`/auth/callback?${query}`, {
         maxRedirects: 0,
       })
       expect(res.status()).toBe(303)
-      expect(res.headers()['cache-control']).toMatch(/no-store/)
+      const cache = res.headers()['cache-control']
+      expect(cache).toMatch(/(^|, )private(,|$)/)
+      expect(cache).toMatch(/(^|, )no-store(,|$)/)
       const to = new URL(res.headers()['location'])
-      expect(to.pathname + to.search).toBe(`/sign-up?google=${outcome}`)
-      // The flow cookie is spent; no session cookie is written.
+      expect(to.pathname + to.search).toBe(landing)
+      // No session cookie is written; the flow record and the verifier
+      // are gone from the browser.
       const setCookie = res
         .headersArray()
         .filter((h) => h.name.toLowerCase() === 'set-cookie')
+        .map((h) => h.value)
       expect(
-        setCookie.some((h) => h.value.startsWith('es-google-flow=;')),
-      ).toBe(true)
-      expect(
-        setCookie.some((h) => /^sb-[^=]+-auth-token(\.\d+)?=/.test(h.value)),
+        setCookie.some((v) => /^sb-[^=]+-auth-token(\.\d+)?=/.test(v)),
       ).toBe(false)
+      expect(setCookie.find((v) => v.startsWith('es-google-flow='))).toMatch(
+        /^es-google-flow=;.*Path=\/auth\/callback.*Max-Age=0/,
+      )
+      const left = (
+        await context.cookies(new URL('/auth/callback', baseURL).href)
+      ).map((c) => c.name)
+      expect(left).not.toContain('es-google-flow')
+      expect(left).not.toContain(verifier)
       // Same user, still a guest: no email came from Google.
       expect(await identityOf(context)).toMatchObject({
         id: guest.userId,
