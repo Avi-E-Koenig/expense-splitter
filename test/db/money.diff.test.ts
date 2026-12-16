@@ -770,6 +770,8 @@ describe('schema money: functions only the owner can run', () => {
     'money.check_range(numeric, text)',
     'money.minor_units(text)',
     'money.require_integer(numeric)',
+    // #12 (20261215200013_fx_snapshots.sql).
+    'money.cross_rate(numeric, numeric)',
   ]
 
   it.each(['public', 'anon', 'authenticated', 'service_role'])(
@@ -826,6 +828,7 @@ describe('schema money: functions only the owner can run', () => {
       'allocate',
       'check_range',
       'convert',
+      'cross_rate',
       'minor_units',
       'require_integer',
       'round_half_even',

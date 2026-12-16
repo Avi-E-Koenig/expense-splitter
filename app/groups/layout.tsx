@@ -2,7 +2,11 @@ import Link from 'next/link'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { ThemeSync } from '@/components/theme-sync'
-import { currentUserId, loadGroupList } from '@/lib/dashboard/queries'
+import {
+  claimMemberLinks,
+  currentUserId,
+  loadGroupList,
+} from '@/lib/dashboard/queries'
 import { loadPreferences, pageLocale } from '@/lib/preferences/server'
 import { GroupNav } from './_components/group-nav'
 
@@ -51,11 +55,13 @@ function PrivacyLink() {
 async function Nav() {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
-  const [groups, locale, read, userId] = await Promise.all([
+  const [groups, locale, read, userId, claimed] = await Promise.all([
     loadGroupList(),
     pageLocale(),
     loadPreferences(),
     currentUserId(),
+    // The same per-request claim the loaders awaited (#19): what it linked.
+    claimMemberLinks(),
   ])
   return (
     <>
@@ -67,7 +73,11 @@ async function Nav() {
           theme={read.saved ? read.preferences.theme : null}
         />
       )}
-      <GroupNav groups={groups} locale={locale} />
+      <GroupNav
+        groups={groups}
+        locale={locale}
+        added={claimed.map((c) => c.group_name)}
+      />
     </>
   )
 }

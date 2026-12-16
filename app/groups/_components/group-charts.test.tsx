@@ -29,6 +29,9 @@ const member = (id: string, name: string): Member => ({
   sortOrder: 0,
   removed: false,
   isYou: id === 'alex',
+  linked: false,
+  accountDeleted: false,
+  invitePending: false,
 })
 const members = [member('alex', 'Alex Chen'), member('jordan', 'Jordan Park')]
 

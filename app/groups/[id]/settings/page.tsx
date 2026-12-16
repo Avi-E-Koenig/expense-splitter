@@ -6,6 +6,7 @@ import { Suspense } from 'react'
 import {
   currentUserId,
   isGroupOwner,
+  isGuest,
   loadDashboard,
   loadGroupCategories,
   loadGroupList,
@@ -63,11 +64,12 @@ async function Settings({
   await connection()
   const id = (await params).id.toLowerCase()
   if (!isUuid(id)) notFound()
-  const [dashboard, userId, owner, groups, categories, locale] =
+  const [dashboard, userId, owner, guest, groups, categories, locale] =
     await Promise.all([
       loadDashboard(id),
       currentUserId(),
       isGroupOwner(id),
+      isGuest(),
       loadGroupList(),
       loadGroupCategories(id),
       pageLocale(),
@@ -84,6 +86,9 @@ async function Settings({
       color: m.color,
       removed: m.removed,
       isYou: m.isYou,
+      linked: m.linked,
+      accountDeleted: m.accountDeleted,
+      invitePending: m.invitePending,
       balance: net === undefined ? null : money(net, group.currency, locale),
       settled: net === 0n,
     }
@@ -131,7 +136,12 @@ async function Settings({
             currencies={SUPPORTED_CURRENCIES}
             currencyLocked={activity.length > 0}
           />
-          <MembersManager userId={userId} groupId={id} members={managed} />
+          <MembersManager
+            userId={userId}
+            groupId={id}
+            members={managed}
+            guest={guest}
+          />
           {categoriesManager}
           <DeleteGroup
             userId={userId}
