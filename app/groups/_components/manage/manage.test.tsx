@@ -340,26 +340,53 @@ describe('MembersManager', () => {
     expect(new Set(ids).size).toBe(1)
   })
 
-  it('marks a deleted account; a rename starts from the stored name (#28)', async () => {
-    render(
+  it('marks a deleted account in names and labels; a rename edits the stored name (#28)', async () => {
+    action.removeMemberAction.mockResolvedValue(saved({ member_id: 'm1' }))
+    const gone = members.map((m) =>
+      m.id === 'm1' ? { ...m, accountDeleted: true } : m,
+    )
+    const { rerender } = render(
       <MembersManager
         guest={false}
         userId={USER}
         groupId={GROUP}
-        members={members.map((m) =>
-          m.id === 'm1' ? { ...m, accountDeleted: true } : m,
-        )}
+        members={gone}
       />,
     )
-    const row = screen
-      .getByRole('button', { name: 'Rename Alex' })
-      .closest('li')!
-    expect(row).toHaveTextContent('Alex (deleted account)')
+    const rename = screen.getByRole('button', {
+      name: 'Rename Alex (deleted account)',
+    })
+    expect(rename.closest('li')).toHaveTextContent('Alex (deleted account)')
     expect(
       screen.getByRole('button', { name: 'Rename Kai' }).closest('li'),
     ).not.toHaveTextContent('deleted account')
-    await userEvent.click(screen.getByRole('button', { name: 'Rename Alex' }))
-    expect(screen.getByLabelText('New name for Alex')).toHaveValue('Alex')
+    await userEvent.click(rename)
+    expect(
+      screen.getByLabelText('New name for Alex (deleted account)'),
+    ).toHaveValue('Alex')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove Alex (deleted account)' }),
+    )
+    rerender(
+      <MembersManager
+        guest={false}
+        userId={USER}
+        groupId={GROUP}
+        members={gone.map((m) => (m.id === 'm1' ? { ...m, removed: true } : m))}
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Restore Alex (deleted account)' }),
+      ).toHaveFocus(),
+    )
+    expect(
+      screen.getByText(
+        'Alex (deleted account) removed. Their name stays on past expenses and payments.',
+      ),
+    ).toBeInTheDocument()
   })
 })
 
