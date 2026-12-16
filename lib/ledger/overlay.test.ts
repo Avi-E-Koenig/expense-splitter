@@ -187,6 +187,14 @@ describe('overlayBalances', () => {
     expect(got).toEqual(balancesOf([next, taxi, payback]))
   })
 
+  it('an edit it cannot rebuild (next: null) changes neither rows nor balances', () => {
+    const held: Mutation[] = [
+      { kind: 'edit', key: 'r', expenseId: 'dinner', next: null },
+    ]
+    expect(overlayBalances(balances, snapshot, held)).toEqual(balances)
+    expect(overlayActivity(snapshot, held)).toEqual(snapshot)
+  })
+
   it('rolls back exactly: dropping the mutation gives the snapshot back', () => {
     const mutations: Mutation[] = [
       { kind: 'delete-expense', key: 'r', expenseId: 'taxi' },
@@ -258,6 +266,8 @@ describe('editedExpense', () => {
       occurredOn: '2024-03-12',
       category: { name: 'Groceries', icon: 'shopping-cart' },
       notes: 'fixed',
+      splitType: 'equal',
+      inputs: {},
       shares: [
         { memberId: A, minor: 600n },
         { memberId: B, minor: 600n },
@@ -274,8 +284,44 @@ describe('editedExpense', () => {
       version: 1,
     })
     expect(got.splits).toEqual([
-      { expenseId: 'dinner', memberId: A, share: 600n, owed: 600n },
-      { expenseId: 'dinner', memberId: B, share: 600n, owed: 600n },
+      {
+        expenseId: 'dinner',
+        memberId: A,
+        share: 600n,
+        owed: 600n,
+        inputValue: null,
+      },
+      {
+        expenseId: 'dinner',
+        memberId: B,
+        share: 600n,
+        owed: 600n,
+        inputValue: null,
+      },
+    ])
+    expect(got.splitType).toBe('equal')
+  })
+
+  it('keeps a non-equal split type and each member input', () => {
+    const got = editedExpense(dinner, {
+      currency: 'USD',
+      amount: 1000n,
+      description: 'Dinner',
+      payerId: A,
+      occurredOn: '2024-03-10',
+      category: dinner.category,
+      notes: null,
+      splitType: 'exact',
+      inputs: { [A]: '7.00', [B]: '3.00' },
+      shares: [
+        { memberId: A, minor: 700n },
+        { memberId: B, minor: 300n },
+      ],
+    })
+    expect(got.splitType).toBe('exact')
+    expect(got.splits.map((s) => [s.memberId, s.inputValue])).toEqual([
+      [A, '7.00'],
+      [B, '3.00'],
     ])
   })
 })

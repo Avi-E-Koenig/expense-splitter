@@ -23,7 +23,13 @@ export type Mutation =
       /** The request id: one mutation per request. */
       key: string
       expenseId: string
-      next: ExpenseItem
+      /**
+       * The row as the edit leaves it, or null when it can't be rebuilt
+       * (a restored retry whose split no longer allocates): the write is
+       * still in flight (busy), but the row and balances stay the
+       * snapshot's rather than show an impossible state.
+       */
+      next: ExpenseItem | null
       revision?: string
     }
   | {
@@ -64,7 +70,7 @@ export function overlayActivity(
   for (const item of items) {
     const m = byTarget.get(keyOf(item))
     if (!m) out.push(item)
-    else if (m.kind === 'edit') out.push(m.next)
+    else if (m.kind === 'edit') out.push(m.next ?? item)
   }
   return out
 }
@@ -133,8 +139,9 @@ export function overlayBalances(
     const original = byKey.get(target)
     // Not in the snapshot (deleted elsewhere already): nothing to undo.
     if (!original) continue
+    if (m.kind === 'edit' && m.next === null) continue
     addItem(totals, original, -1n)
-    if (m.kind === 'edit') addItem(totals, m.next, 1n)
+    if (m.kind === 'edit' && m.next) addItem(totals, m.next, 1n)
   }
   const out = new Map<string, Balance>()
   for (const [id, b] of balances) {
@@ -159,7 +166,9 @@ export function caughtUp(m: Mutation, snapshotRevision: bigint | null) {
 
 /**
  * The expense as an edit will leave it, for the optimistic row: the
- * group's currency (the only one an edit takes until #12), equal shares.
+ * group's currency (the only one an edit takes until #12), its split type
+ * and each member's input as the snapshot will hold them (`inputs`, by
+ * member; none for equal), and the allocated shares.
  */
 export function editedExpense(
   original: ExpenseItem,
@@ -172,6 +181,8 @@ export function editedExpense(
     occurredOn: string
     category: ExpenseItem['category']
     notes: string | null
+    splitType: ExpenseItem['splitType']
+    inputs: Readonly<Record<string, string>>
     shares: readonly { memberId: string; minor: bigint }[]
   },
 ): ExpenseItem {
@@ -184,7 +195,7 @@ export function editedExpense(
     currency: edit.currency,
     groupAmount: edit.amount,
     fxRate: '1',
-    splitType: 'equal',
+    splitType: edit.splitType,
     notes: edit.notes,
     category: edit.category,
     splits: edit.shares.map((s) => ({
@@ -192,6 +203,8 @@ export function editedExpense(
       memberId: s.memberId,
       share: s.minor,
       owed: s.minor,
+      inputValue:
+        edit.splitType === 'equal' ? null : (edit.inputs[s.memberId] ?? null),
     })),
   }
 }
