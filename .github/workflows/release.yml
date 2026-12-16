@@ -182,3 +182,6 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Smoke production
         run: scripts/smoke.sh "$CANONICAL_URL" production
+      # Read-only (#75): no key, no user. Production is never written to.
+      - name: Production email links stay on the site
+        run: node scripts/check-auth-links.mjs production "$CANONICAL_URL"
