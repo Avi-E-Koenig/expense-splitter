@@ -153,6 +153,18 @@ describe('add expense', () => {
     })
   })
 
+  it('the participant count is announced and describes the group (spec 59)', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(screen.getByText(/Alex paid, split equally, 3 of 3/))
+    const group = screen.getByRole('group', { name: 'Split equally between' })
+    expect(group).toHaveAccessibleDescription('3 of 3 selected')
+    const count = within(group).getByText('3 of 3 selected')
+    expect(count).toHaveAttribute('aria-live', 'polite')
+    await user.click(within(group).getByRole('checkbox', { name: 'Ben' }))
+    expect(group).toHaveAccessibleDescription('2 of 3 selected')
+  })
+
   it('previews each share with the leftover cent to the payer', async () => {
     const user = userEvent.setup()
     render(<Page />)

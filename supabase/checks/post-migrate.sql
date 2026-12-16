@@ -272,7 +272,12 @@ begin
             'public.add_member(uuid, uuid, text, text)'::regprocedure,
             'public.restore_member(uuid, uuid, uuid)'::regprocedure,
             'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
-            'public.remove_member(uuid, uuid, uuid)'::regprocedure))
+            'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+            'public.create_category(uuid, uuid, text, text)'::regprocedure,
+            'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
+            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+            'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
+            'public.delete_settlement(uuid, uuid, uuid)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -287,6 +292,11 @@ begin
                'public.restore_member(uuid, uuid, uuid)'::regprocedure,
                'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+               'public.create_category(uuid, uuid, text, text)'::regprocedure,
+               'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
+               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text)'::regprocedure,
+               'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
+               'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -328,6 +338,12 @@ begin
   select count(*) into n from public.categories where group_id is null;
   if n <> 9 then
     raise exception 'ledger: % predefined categories, expected 9', n;
+  end if;
+  -- delete_category moves expenses to it (select ... into strict).
+  select count(*) into n from public.categories
+   where group_id is null and name = 'Other';
+  if n <> 1 then
+    raise exception 'ledger: % predefined Other, expected exactly one predefined Other', n;
   end if;
   select string_agg(b.group_id::text, ', ') into bad
     from (select group_id from public.group_balances
@@ -439,6 +455,89 @@ begin
 end
 $$;
 
+-- #11: edits and deletes. One overload each, volatile definers; the
+-- not-found and version codes map to HTTP 404/409 (PostgREST: PTxxx →
+-- xxx); the snapshot carries expenses[].version and capabilities.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('update_expense', 'delete_expense', 'delete_settlement');
+  if n <> 3 then
+    raise exception 'ledger edits: % overloads, expected 3', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('update_expense', 'delete_expense',
+                                  'delete_settlement')
+                and (p.provolatile <> 'v' or not p.prosecdef
+                     or pg_catalog.pg_get_functiondef(p.oid)
+                        not like '%errcode = ''PT404''%')) then
+    raise exception 'ledger edits: volatility, security mode or the 404 code changed';
+  end if;
+  if pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+       not like '%''capabilities'', jsonb_build_object(''ledger_edit'', true)%'
+     or pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+       not like '%''version'', e.version%' then
+    raise exception 'ledger edits: the snapshot lost capabilities.ledger_edit or expenses[].version';
+  end if;
+  raise notice 'ledger edits: update/delete, snapshot version and capabilities OK';
+end
+$$;
+
+-- #72: category writes. One overload each, volatile definers; the icon
+-- list is the UI's nine.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('create_category', 'delete_category', 'category_icons');
+  if n <> 3 then
+    raise exception 'category writes: % overloads, expected 3', n;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+              where p.pronamespace = 'public'::regnamespace
+                and p.proname in ('create_category', 'delete_category')
+                and (p.provolatile <> 'v' or not p.prosecdef)) then
+    raise exception 'category writes: volatility or security mode changed';
+  end if;
+  if (select array_agg(x order by x) from unnest(public.category_icons()) x)
+     is distinct from array['bed', 'car', 'ellipsis', 'house', 'shopping-bag',
+                            'shopping-cart', 'ticket', 'utensils', 'zap'] then
+    raise exception 'category writes: category_icons() differs from the UI''s nine';
+  end if;
+  raise notice 'category writes: create/delete, icon list OK';
+end
+$$;
+
+-- #71: the ledger writes, and clean_name (the group and member name
+-- normaliser they call), trim text with trim_ws (JS trim's whitespace),
+-- never btrim (plain spaces only), so a whitespace-only text can't pass.
+do $$
+declare
+  bad text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+    from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('save_expense', 'record_settlement', 'create_group',
+                       'update_group', 'add_member', 'rename_member',
+                       'clean_name', 'create_category', 'update_expense')
+     and pg_catalog.pg_get_functiondef(p.oid) like '%btrim(%';
+  if bad is not null then
+    raise exception 'text trim: btrim is back in %', bad;
+  end if;
+  if public.trim_ws(E'\t\u00a0x\u3000\ufeff\n') is distinct from 'x' then
+    raise exception 'text trim: trim_ws no longer strips JS trim''s whitespace';
+  end if;
+  raise notice 'text trim: ledger writes use trim_ws OK';
+end
+$$;
+
 -- #7 behavioural smoke, as a real API caller would run it: role
 -- authenticated with a JWT for a user who exists nowhere. They must not be
 -- a member of an existing group, and every RLS'd table and the balance
@@ -521,7 +620,12 @@ begin
       'select public.add_member($1, gen_random_uuid(), ''x'', ''#000000'')',
       'select public.restore_member($1, gen_random_uuid(), gen_random_uuid())',
       'select public.rename_member($1, gen_random_uuid(), gen_random_uuid(), ''x'')',
-      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())'
+      'select public.remove_member($1, gen_random_uuid(), gen_random_uuid())',
+      'select public.create_category($1, gen_random_uuid(), ''x'', ''zap'')',
+      'select public.delete_category($1, gen_random_uuid(), gen_random_uuid(), ''0'')',
+      'select public.update_expense($1, gen_random_uuid(), 1, gen_random_uuid(), ''1'', ''USD'', gen_random_uuid(), array[gen_random_uuid()], current_date, gen_random_uuid(), ''x'')',
+      'select public.delete_expense($1, gen_random_uuid(), 1, gen_random_uuid())',
+      'select public.delete_settlement($1, gen_random_uuid(), gen_random_uuid())'
     ] loop
       begin
         execute call_sql using g;

@@ -65,15 +65,28 @@ export function isDay(value: string): boolean {
   return d <= days
 }
 
+const fold = (name: string) => name.normalize('NFC').toLowerCase()
+
+/**
+ * The URL's category: its exact name first, else the one name that matches
+ * after NFC and lower-casing. Postgres (DUPLICATE_NAME) and JS case tables
+ * differ by Unicode version, so two DB-distinct names can fold alike here:
+ * that ambiguity picks nothing rather than guessing.
+ */
+function matchCategory(names: readonly string[], raw: string): string | null {
+  if (names.includes(raw)) return raw
+  const folded = fold(raw)
+  const hits = names.filter((name) => fold(name) === folded)
+  return hits.length === 1 ? hits[0] : null
+}
+
 export function parseFilters(
   params: SearchParams,
   known: { categories: readonly string[]; memberIds: readonly string[] },
 ): ParsedFilters {
   const rawCategory = one(params, 'category')
   const category = rawCategory
-    ? (known.categories.find(
-        (name) => name.toLowerCase() === rawCategory.toLowerCase(),
-      ) ?? null)
+    ? matchCategory(known.categories, rawCategory)
     : null
   const rawMember = one(params, 'member')?.toLowerCase() ?? null
   const member =

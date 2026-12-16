@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import type { GroupListEntry } from '@/lib/dashboard/queries'
 import { position } from '@/lib/dashboard/present'
 import { NavDisclosure } from './nav-disclosure'
@@ -23,6 +24,12 @@ export function GroupNav({ groups }: { groups: GroupListEntry[] }) {
             </li>
           ))}
         </ul>
+        <Link
+          href="/groups/new"
+          className="mt-2 flex min-h-11 items-center rounded-md px-3 font-semibold text-accent hover:bg-bg-secondary"
+        >
+          <span aria-hidden="true">+&nbsp;</span>New group
+        </Link>
       </NavDisclosure>
     </nav>
   )

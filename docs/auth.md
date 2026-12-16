@@ -92,12 +92,15 @@ Results on production, 2026-12-15 (batch D applied 19:33Z; `D-verify` passed):
 - [x] Sign-up: the confirmation email arrived from `noreply@avi-koenig.dev` with the batch D template; its `token_hash` link went `/auth/callback?…&type=signup` → `/auth/confirm` → "Confirm and sign in", which signed the account in. Before confirming, a password sign-in was refused ("Confirm your email first"). The real Turnstile widget passed without a challenge.
 - [x] Duplicate sign-up: the UI showed "Check your inbox", no session was set, and no second email arrived. The UI masks `user_already_exists` too, so what hosted Auth answered underneath was not verified.
 - [x] Recovery: the reset email arrived; its link went `/auth/callback?…&type=recovery` → `/auth/confirm` → `/update-password`, and the new password saved. Not run on production: signing in with the new password and refusing the old one (the test user was deleted first). Covered locally by `e2e/auth-accounts.spec.ts` (CI, local stack).
+- [x] Recovery sender: the "Reset your password" email (2026-12-15, received 19:37:57Z) came from "Expense Splitter" `<noreply@avi-koenig.dev>` with the batch D template, verified by the orchestrator reading the inbox.
 - [x] Old-session password change: accepted on local evidence (Avi's decision). The run did not wait 24 hours or age a production session; `e2e/auth-password.spec.ts` ages one and reads the code from Mailpit (CI, local stack). On production, `security_update_password_require_reauthentication` is on (`D-verify`).
 - [x] Password policy: accepted on configuration evidence (Avi's decision). `D-verify` reads `password_min_length` = 8 from production Auth. The direct API call with a 7-character password was not run.
 - [x] Redirect allow-list: `/auth/v1/verify` with a bogus token and `redirect_to=https://evil.example/…` answered 303 to `https://split.avi-koenig.dev/` (the site URL fallback); the allowed callback is followed.
 - [x] Headers: HSTS `max-age=63072000`; session cookies `Secure`, `SameSite=Lax`, `Path=/`.
 
 The test user was deleted with `smoke-auth-user.mjs delete` (GET 404), and `find` reports no user.
+
+Since #75 every release repeats the account half of this on staging (sign-in refused before confirming, the confirmation and reset links, new password in and old one out, the 7-character refusal through the API) and re-checks production's redirects and HSTS read-only after the deploy. See "hosted auth acceptance" in [release.md](release.md).
 
 ## Tests
 

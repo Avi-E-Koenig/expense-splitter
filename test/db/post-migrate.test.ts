@@ -291,7 +291,10 @@ describe('post-migrate checks', () => {
       "a snapshot of a stranger's group",
       `create or replace function public.get_group_snapshot(p_group_id uuid)
        returns jsonb language sql stable security invoker
-       set search_path = '' as $$ select '{}'::jsonb $$`,
+       set search_path = '' as $$
+         -- 'capabilities', jsonb_build_object('ledger_edit', true)
+         -- 'version', e.version
+         select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
     [
@@ -393,6 +396,118 @@ describe('post-migrate checks', () => {
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /a group write accepted a stranger/,
+    ],
+    // #71: text is trimmed with trim_ws, never btrim.
+    [
+      'save_expense back on btrim',
+      `create or replace function public.save_expense(
+         p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
+         p_category_id uuid, p_description text, p_notes text default null)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         if btrim(p_description) = '' then return null; end if;
+         raise exception 'NOT_A_MEMBER' using errcode = '42501';
+       end $$`,
+      /btrim is back in public.save_expense/,
+    ],
+    [
+      'clean_name back on btrim',
+      `create or replace function public.clean_name(name text, max_len integer)
+       returns text language plpgsql immutable security invoker
+       set search_path = '' as $$ begin return btrim(name); end $$`,
+      /btrim is back in public.clean_name/,
+    ],
+    // #11: edits and deletes.
+    [
+      'delete_expense for anon',
+      'grant execute on function public.delete_expense(uuid, uuid, integer, uuid) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'delete_settlement accepting a stranger',
+      `create or replace function public.delete_settlement(
+         p_group_id uuid, p_settlement_id uuid, p_request_id uuid)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         -- keeps errcode = 'PT404' in the text; answers anyone
+         return '{}'::jsonb;
+       end $$`,
+      /a group write accepted a stranger/,
+    ],
+    [
+      'the snapshot without capabilities',
+      `create or replace function public.get_group_snapshot(p_group_id uuid)
+       returns jsonb language sql stable set search_path = ''
+       as $$ select null::jsonb $$`,
+      /lost capabilities.ledger_edit or expenses\[\].version/,
+    ],
+    [
+      'update_expense back on btrim',
+      `create or replace function public.update_expense(
+         p_group_id uuid, p_expense_id uuid, p_expected_version integer,
+         p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[],
+         p_occurred_on date, p_category_id uuid, p_description text,
+         p_notes text default null)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         if btrim(p_description) = '' then return null; end if;
+         raise exception 'NOT_A_MEMBER' using errcode = '42501';
+         raise exception 'X' using errcode = 'PT404';
+       end $$`,
+      /btrim is back in public.update_expense/,
+    ],
+    // #72: category writes.
+    [
+      'the predefined Other renamed',
+      `update public.categories set name = 'Misc'
+        where group_id is null and name = 'Other'`,
+      /exactly one predefined Other/,
+    ],
+    [
+      'create_category for anon',
+      'grant execute on function public.create_category(uuid, uuid, text, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'category_icons callable by authenticated',
+      'grant execute on function public.category_icons() to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'an icon the UI cannot render',
+      `create or replace function public.category_icons() returns text[]
+       language sql immutable parallel safe security invoker
+       set search_path = '' as $$ select array['skull'] $$`,
+      /differs from the UI's nine/,
+    ],
+    [
+      'delete_category accepting a stranger',
+      `create or replace function public.delete_category(
+         p_group_id uuid, p_request_id uuid, p_category_id uuid,
+         p_expected_revision text)
+       returns jsonb language sql volatile security definer
+       set search_path = '' as $$ select '{}'::jsonb $$`,
+      /a group write accepted a stranger/,
+    ],
+    [
+      'create_category back on btrim',
+      `create or replace function public.create_category(
+         p_group_id uuid, p_request_id uuid, p_name text, p_icon text)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         if btrim(p_name) = '' then return null; end if;
+         raise exception 'NOT_A_MEMBER' using errcode = '42501';
+       end $$`,
+      /btrim is back in public.create_category/,
+    ],
+    [
+      'trim_ws reduced to spaces',
+      `create or replace function public.trim_ws(t text) returns text
+       language sql immutable parallel safe security invoker
+       set search_path = '' as $$ select btrim(t) $$`,
+      /trim_ws no longer strips/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
