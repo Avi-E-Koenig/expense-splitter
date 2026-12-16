@@ -358,6 +358,7 @@ function MemberRow({
         </form>
       ) : emailing ? (
         <form
+          method="post"
           noValidate
           onSubmit={onSaveEmail}
           onKeyDown={(e) => {
@@ -629,7 +630,11 @@ function AddMember({
     emailError ?? (refused?.field === 'email' ? refused.message : undefined)
 
   return (
+    // method="post": before hydration (or without JS) a native submit
+    // must never put what was typed, an email above all, in the URL.
+    // The email field has no name either, so it's never in a native body.
     <form
+      method="post"
       noValidate
       onSubmit={onSubmit}
       aria-labelledby={fid('title')}
@@ -711,7 +716,6 @@ function AddMember({
           <input
             ref={emailField}
             id={fid('email')}
-            name="email"
             type="email"
             value={email}
             maxLength={MEMBER_EMAIL_MAX}

@@ -303,3 +303,44 @@ test('a guest owner sees no email field', async ({ page, baseURL }) => {
   ).toHaveAttribute('href', '/sign-up')
   await expect(page.getByRole('button', { name: /^Add email/ })).toHaveCount(0)
 })
+
+test('before hydration, a native submit never puts the address in the URL', async ({
+  browser,
+  baseURL,
+}) => {
+  const owner = await signedInAccount('nojs-owner')
+  const { groupId } = await groupViaRpc(owner.cookies, unique('No JS'))
+  // The app's bundles never load, so React never hydrates: the form is the
+  // server's HTML, as on a slow connection before hydration. (With
+  // javaScriptEnabled: false the streamed settings never leave their
+  // Suspense fallback, so there's no form to submit at all.) The inline
+  // streaming scripts still run and reveal it.
+  const context = await browser.newContext()
+  await context.route('**/_next/static/chunks/**', (route) => route.abort())
+  await signIn(context, baseURL, owner.cookies)
+  const page = await context.newPage()
+  const urls: string[] = []
+  page.on('request', (r) => urls.push(r.url()))
+  await page.goto(`/groups/${groupId}/settings`)
+  const invitee = uniqueEmail('nojs')
+  const form = page.getByRole('form', { name: 'Add a member' })
+  await form.getByLabel('Name').fill('Sam')
+  const email = form.getByLabel('Email (optional)')
+  await email.fill(invitee)
+  const posted = page.waitForRequest(
+    (r) => r.isNavigationRequest() && r.url().includes('/settings'),
+  )
+  await email.press('Enter')
+  const request = await posted
+  // A POST, and neither the URL nor the native body carries it.
+  expect(request.method()).toBe('POST')
+  const body = request.postData() ?? ''
+  expect(body).not.toContain(invitee)
+  expect(body).not.toContain(encodeURIComponent(invitee))
+  await page.waitForLoadState()
+  for (const url of [...urls, page.url()]) {
+    expect(decodeURIComponent(url)).not.toContain(invitee)
+  }
+  expect(new URL(page.url()).search).toBe('')
+  await context.close()
+})
