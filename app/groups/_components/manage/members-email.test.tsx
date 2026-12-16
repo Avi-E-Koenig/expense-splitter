@@ -344,6 +344,34 @@ describe('one current message (#127 review)', () => {
   })
 })
 
+describe('form-level alerts (#127 review)', () => {
+  it('are exposed while empty, and the same node then carries the message', async () => {
+    action.setMemberEmailAction.mockResolvedValue(
+      refused('MEMBER_LINKED', 'That member is already linked to an account.'),
+    )
+    renderIt()
+    const kai = screen
+      .getByRole('button', { name: 'Cancel invite for Kai' })
+      .closest('li')!
+    const alerts = within(kai).getAllByRole('alert')
+    expect(alerts.length).toBeGreaterThan(0)
+    for (const a of alerts) {
+      expect(a).toBeEmptyDOMElement()
+      expect(a).toHaveClass('empty:sr-only')
+      expect(a).not.toHaveClass('empty:hidden')
+    }
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cancel invite for Kai' }),
+    )
+    await screen.findByText('That member is already linked to an account.')
+    expect(
+      alerts.some((a) =>
+        a.textContent?.includes('That member is already linked'),
+      ),
+    ).toBe(true)
+  })
+})
+
 describe('adding a member with an email', () => {
   it('is optional: blank adds by name only', async () => {
     action.addMemberAction.mockResolvedValue(
