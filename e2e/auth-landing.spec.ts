@@ -139,3 +139,43 @@ test('a next parameter still wins over the last group', async ({
   await button.click()
   await expect(page).toHaveURL(`${baseURL}/update-password`)
 })
+
+// GPT round 1 on #102: Back restores a group from the client router cache
+// without a server render, and it must still count as a visit.
+test('going Back to a group remembers it again', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { email, password, client, groupId: a } = await accountWithGroup('back')
+  const { data, error } = await client.rpc('create_group', {
+    p_request_id: randomUUID(),
+    p_name: 'Landing back B',
+    p_description: null,
+    p_currency: 'USD',
+    p_owner_name: 'Me',
+    p_avatar_color: '#6366F1',
+  })
+  expect(error).toBeNull()
+  const b = (data as { group_id: string }).group_id
+
+  await signInViaForm(page, email, password)
+  await expect(page).toHaveURL(`${baseURL}/`)
+  await page.goto(`/groups/${a}`)
+  await expect.poll(async () => (await remembered(context))?.value).toBe(a)
+
+  // A client-side navigation to B, then Back to A.
+  await page
+    .getByRole('navigation', { name: 'Groups' })
+    .getByRole('link', { name: /Landing back B/ })
+    .click()
+  await expect(page).toHaveURL(`${baseURL}/groups/${b}`)
+  await expect.poll(async () => (await remembered(context))?.value).toBe(b)
+  await page.goBack()
+  await expect(page).toHaveURL(`${baseURL}/groups/${a}`)
+  await expect.poll(async () => (await remembered(context))?.value).toBe(a)
+
+  await signOut(page)
+  await signInViaForm(page, email, password)
+  await expect(page).toHaveURL(`${baseURL}/groups/${a}`)
+})
