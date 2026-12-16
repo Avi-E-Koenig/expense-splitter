@@ -837,22 +837,25 @@ describe('editing an expense', () => {
       button: 'Exact amounts',
       alex: '010',
       ben: '',
+      want: ['10.00', '0.00'],
     },
     {
       type: 'percentage',
       button: 'Percentages',
       alex: '100',
       ben: '',
+      want: ['100', '0'],
     },
     {
       type: 'shares',
       button: 'Shares',
       alex: '02',
       ben: '',
+      want: ['2', '0'],
     },
   ])(
-    'a saved $type edit with a blank zero and a leading zero stays editable before the snapshot catches up',
-    async ({ button, alex, ben }) => {
+    'a saved $type edit with a blank zero and a leading zero reopens with its values and version before the snapshot catches up',
+    async ({ button, alex, ben, want }) => {
       const user = userEvent.setup()
       actions.update.mockResolvedValue({
         status: 'saved',
@@ -863,7 +866,7 @@ describe('editing an expense', () => {
           currency: 'USD',
           amount_minor: '1000',
           group_amount_minor: '1000',
-          version: 2,
+          version: 3,
           shares: [],
         },
       })
@@ -901,6 +904,25 @@ describe('editing an expense', () => {
       await user.click(edit)
       expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${exactCab.id}`, {
         scroll: false,
+      })
+      // Reopened before the snapshot catches up: the form holds the saved
+      // values, and its next save is sent against the version the RPC
+      // returned (3), not the snapshot's (2).
+      nav.search = `edit=${exactCab.id}`
+      rerender(<Page activity={[exactCab]} splitTypes={ALL} />)
+      const again = screen.getByRole('region', { name: 'Edit expense' })
+      expect(within(again).getByLabelText('Amount')).toHaveValue('10.00')
+      await user.click(within(again).getByRole('button', { name: /^Split by/ }))
+      expect(field(/Alex/)).toHaveValue(want[0])
+      expect(field(/Ben/)).toHaveValue(want[1])
+      await user.click(
+        within(again).getByRole('button', { name: 'Save changes' }),
+      )
+      expect(actions.update).toHaveBeenCalledTimes(2)
+      expect(actions.update.mock.calls[1]![1]).toMatchObject({
+        p_expected_version: 3,
+        p_split_type: actions.update.mock.calls[0]![1].p_split_type,
+        p_split_values: actions.update.mock.calls[0]![1].p_split_values,
       })
     },
   )

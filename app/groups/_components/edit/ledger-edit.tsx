@@ -85,7 +85,12 @@ interface LedgerEditApi {
   /** Optimistic edit: shown until it fails or the snapshot catches up. */
   /** `next` null: in flight, shown as the snapshot has it (overlay.ts). */
   applyEdit: (key: string, expenseId: string, next: ExpenseItem | null) => void
-  settle: (key: string, revision: string | null) => void
+  /**
+   * A write's answer: null drops it (rolled back); a revision keeps it
+   * until the snapshot reaches that, with the expense's new `version`
+   * when the RPC returned one (an edit).
+   */
+  settle: (key: string, revision: string | null, version?: number) => void
   refresh: () => void
   announce: (text: string) => void
 }
@@ -201,32 +206,56 @@ export function LedgerEditProvider({
   const drop = (key: string) =>
     setMutations((ms) => ms.filter((m) => m.key !== key))
 
-  const settle = useCallback((key: string, rev: string | null) => {
-    if (rev === null) {
-      setMutations((ms) => ms.filter((m) => m.key !== key))
-      return
-    }
-    setMutations((ms) =>
-      ms.map((m) => (m.key === key ? { ...m, revision: rev } : m)),
-    )
-  }, [])
+  const settle = useCallback(
+    (key: string, rev: string | null, version?: number) => {
+      if (rev === null) {
+        setMutations((ms) => ms.filter((m) => m.key !== key))
+        return
+      }
+      setMutations((ms) =>
+        ms.map((m) => {
+          if (m.key !== key) return m
+          if (m.kind === 'edit' && m.next && version !== undefined) {
+            return { ...m, revision: rev, next: { ...m.next, version } }
+          }
+          return { ...m, revision: rev }
+        }),
+      )
+    },
+    [],
+  )
 
-  // In flight only: once saved (a revision), the action's refresh brings
-  // the new version, and focus can return to this row's Edit.
+  // In flight, or saved with no row to show (an edit whose split couldn't
+  // be rebuilt here): until the snapshot has it, an editor would start
+  // from values that write replaced. A saved edit WITH a row doesn't
+  // block: find() serves that row, so focus can return to its Edit.
   const busy = (expenseId: string) =>
     live.some(
       (m) =>
         m.kind !== 'delete-settlement' &&
         m.expenseId === expenseId &&
-        m.revision === undefined,
+        (m.revision === undefined || (m.kind === 'edit' && m.next === null)),
     )
 
+  // The expense as the server now has it: a saved (acknowledged) edit's
+  // row, with the version the RPC returned, until the snapshot catches up;
+  // gone once a delete of it is acknowledged. In-flight writes don't
+  // count: busy() holds the editor back while they're pending.
   const find = useCallback(
-    (id: string) =>
-      activity.find(
+    (id: string): ExpenseItem | undefined => {
+      for (let i = live.length - 1; i >= 0; i--) {
+        const m = live[i]!
+        if (m.kind === 'delete-settlement' || m.expenseId !== id) continue
+        if (m.revision === undefined) continue
+        if (m.kind === 'delete-expense') return undefined
+        if (m.next) return m.next
+        break
+      }
+      return activity.find(
         (a): a is ExpenseItem => a.kind === 'expense' && a.id === id,
-      ),
-    [activity],
+      )
+    },
+    [activity, live],
   )
 
   /** The row after this one, or the list heading: where focus goes. */

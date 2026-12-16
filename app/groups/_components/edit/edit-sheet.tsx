@@ -310,6 +310,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     api.settle(
       args.p_request_id,
       outcome.status === 'saved' ? outcome.result.ledger_revision : null,
+      outcome.status === 'saved' ? outcome.result.version : undefined,
     )
     // Closed, or another editor opened meanwhile: this one is done. The
     // answer is announced; nothing is closed or focused from here.
