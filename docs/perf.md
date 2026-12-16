@@ -45,7 +45,38 @@ Origin: https://split.avi-koenig.dev · Lighthouse 13.8.0 · Chrome/160.0.0.0 ·
 **Every page passes the bar.** Each median is 100. Every single run in this pass scored 100; earlier passes the same day had a lowest single run of 95 (`/guest`, Performance) and then 99 (`/privacy`, Performance).
 
 - **Story 130 (landing interactive in under 2 s):** the landing page's simulated mobile TTI is 1.5 s in this pass, but 2.1 s and 2.0 s in the two earlier passes the same day. That is borderline, so it is recorded as such, not as passed. Lighthouse no longer scores TTI, but it is the spec's own measure.
-- **The group page (< 3 s, no layout shift) isn't measured here.** It needs a signed-in session, and these runs are anonymous. `e2e/charts-dashboard.spec.ts` covers layout shift in the charts section only. **Load time and layout shift for the whole signed-in dashboard are still outstanding (#22).**
+- **The group page** is measured separately, signed in: see [Group page](#group-page) below.
+
+## Group page
+
+The signed-in dashboard can't be reached anonymously, so Lighthouse doesn't cover it. `e2e/dashboard-perf.spec.ts` measures it instead:
+
+- CI's production build with the local stack, Chromium, 375 × 800, as the shared owner on Trip to Japan.
+- Measured over the load, the streamed sections, and one activity row opened.
+- **CLS** is Chrome's definition, the largest session window (shifts under 1 s apart, windows of at most 5 s). The total of every shift is printed beside it.
+- **LCP** is unthrottled, so it is indicative only, not a mobile field measure.
+- The test runs with retries off: a retry measures a warmer page and once hid a regression.
+
+| when                      | CLS                        | total shift | LCP              |
+| ------------------------- | -------------------------- | ----------- | ---------------- |
+| Before #97, first attempt | **0.7432**                 | 0.7432      | 396–456 ms       |
+| Before #97, one retry     | 0.0377                     | 0.0377      | 440 ms           |
+| After #97, 3 runs         | **0.0029**, 0.0029, 0.0029 | 0.0029      | 460, 424, 488 ms |
+
+**Before #97:**
+
+- The fallback was one line of text ("Loading the group…") with the mobile footer just under it.
+- The streamed dashboard pushed the footer down by up to about 550px.
+- How far it moved depended on what painted first. That is why the retry measured less.
+
+**#97 (#95)** made two changes:
+
+- `<main>` keeps at least a viewport's height, so the footer starts below the fold.
+- A skeleton shaped like the dashboard replaced the text fallback.
+
+The 0.0029 left is the column moving about 2px when the group list's placeholder becomes its button.
+
+**Outstanding (#22):** a throttled, mobile-like measure of the group page's load time. Spec 130 asks for under 3 s.
 
 ## Bundle size
 
