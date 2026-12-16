@@ -1,6 +1,6 @@
 # Exchange rates (#12): plan and contract
 
-Status: **contract for review**. Nothing here is built yet beyond `lib/fx/` (#50). Three PRs, all "Part of #12":
+Status: **contract**. Built so far: `lib/fx/` (#50), the cache and `fx_pair` (#125), and the refresher (§4: `fx_refresh_state`, its three RPCs, the cron route, Bearer auth). Still to build: the write RPCs (§5–6), `lib/fx/cross.ts` with its differential test (§3), then the UI (§7). Three PRs, all "Part of #12":
 
 1. **DB** (the schema slot, after #114): tables, RPCs, tests. It rewrites `save_expense`, `record_settlement` and `update_expense`, whose earlier changes (#76, #10's split types, #11's edits) are already on main.
 2. **Refresher**: the route that fills the cache.
@@ -80,7 +80,7 @@ All three are marked **Sensitive** in Vercel, which means write-only: nobody can
 
 ExchangeRate-API v6, `GET https://v6.exchangerate-api.com/v6/latest/USD` with `Authorization: Bearer <CURRENCY_API_KEY>` ([docs](https://www.exchangerate-api.com/docs/authentication)).
 
-- The key goes in the header only, never in the path. Today `lib/fx/provider.ts` (`fetchLatestRates`) builds the URL with the key in its path (`lib/fx/server.ts` only re-exports it). The **refresher PR** moves it to the Bearer header in `provider.ts`, and `scripts/check-keys.mjs` to the header form too.
+- The key goes in the header only, never in the path. Done in the refresher PR: `lib/fx/provider.ts` (`fetchLatestRates`) and `scripts/check-keys.mjs` both send `Authorization: Bearer`, and the URL carries no credential.
 - Its test changes with it: the `provider.test.ts` assertion that the URL is `…/${KEY}/latest/USD` is replaced by two checks: the URL is exactly `…/latest/USD` and contains no credential, and the request carries exactly `Authorization: Bearer <key>`.
 - `redirect: 'error'`, `cache: 'no-store'`.
 - `lib/fx/provider.ts` keeps its strict parsing, size cap and redacted `FxError`.
@@ -152,6 +152,8 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 ## 4. Refresher
 
 `GET /api/fx/refresh` is a Node route handler, run by the Vercel cron (approved) or by hand. `?check=1` only verifies the secret and the variables (§0).
+
+**Launch switch:** `FX_REFRESHER_LIVE` in `lib/features.ts`, false by default. While it is false an authorised real run answers 503 `disabled` without claiming or calling the provider, and `?check=1` still works, so the production variables can be checked first. The cron entry is in `vercel.json` either way. Turning it on is Avi's call. The answers and their meanings are in `docs/release.md` (Recovery).
 
 ### The endpoint
 
