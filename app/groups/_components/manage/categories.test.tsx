@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { GroupCategory } from '@/lib/dashboard/categories'
 
@@ -259,5 +265,37 @@ describe('CategoriesManager: deleting', () => {
       USER,
       expect.objectContaining({ p_expected_revision: '18' }),
     )
+  })
+
+  it('while a delete is pending, neither Cancel nor Escape dismisses it', async () => {
+    let answer: (v: unknown) => void = () => {}
+    action.deleteCategoryAction.mockReturnValue(
+      new Promise((resolve) => (answer = resolve)),
+    )
+    render(<CategoriesManager {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Taxi' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete “Taxi”?' })
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete category' }),
+    )
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel' }),
+    ).toBeDisabled()
+    // Escape fires a cancelable "cancel" on a modal dialog.
+    const escape = new Event('cancel', { cancelable: true })
+    fireEvent(dialog, escape)
+    expect(escape.defaultPrevented).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Delete “Taxi”?' })).toBeVisible()
+
+    answer(saved({ category_id: TAXI, deleted: true, moved_count: '3' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(
+      screen.getByText('Deleted “Taxi”. 3 expenses moved to Other.'),
+    ).toHaveFocus()
+    // Once answered, Escape works again on the next confirm.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Gear' }))
+    const next = new Event('cancel', { cancelable: true })
+    fireEvent(screen.getByRole('dialog'), next)
+    expect(next.defaultPrevented).toBe(false)
   })
 })

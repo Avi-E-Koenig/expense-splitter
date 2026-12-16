@@ -214,6 +214,12 @@ export function CategoriesManager({
         aria-labelledby={`${id}-dialog-title`}
         aria-describedby={`${id}-dialog-body`}
         onClose={() => setConfirming(null)}
+        // Escape fires "cancel". While a delete is in flight its answer
+        // belongs to this confirm: closing now would let it land on the
+        // next one (another category's), so it stays until answered.
+        onCancel={(e) => {
+          if (remove.pending) e.preventDefault()
+        }}
         className="m-auto max-w-md rounded-xl border border-border bg-surface p-6 text-text-primary backdrop:bg-black/50"
       >
         <h2
@@ -239,6 +245,7 @@ export function CategoriesManager({
           <button
             type="button"
             autoFocus
+            disabled={remove.pending}
             onClick={() => setConfirming(null)}
             className={secondary}
           >
