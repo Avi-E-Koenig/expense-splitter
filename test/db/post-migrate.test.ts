@@ -452,6 +452,13 @@ describe('post-migrate checks', () => {
       /account_deleted_at not readable or not in the snapshot\/list/,
     ],
     [
+      'an anonymous amr counting as a sign-in',
+      `create or replace function public.account_deletion_fresh()
+       returns boolean language sql stable set search_path = ''
+       as $$ select true $$`,
+      /the sign-in methods changed/,
+    ],
+    [
       'the deletion marker readable',
       'grant select on public.account_deletions to authenticated',
       /account_deletions column grants are wrong/,

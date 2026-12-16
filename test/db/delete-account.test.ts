@@ -516,6 +516,104 @@ describe('delete account', () => {
     })
   })
 
+  describe('GPT round 2: sign-in methods and one plan snapshot', () => {
+    /**
+     * delete_account_data as `who` with these amr claims and the current
+     * plan, in a transaction rolled back afterwards: the error message, or
+     * 'ok'. Also how often the plan was read (pg_stat_xact_user_functions,
+     * plpgsql calls counted with track_functions = 'pl').
+     */
+    async function attempt(who: User, amr: unknown) {
+      const plan = await planOf(who)
+      const client = await pool.connect()
+      try {
+        await client.query('begin')
+        await client.query(`set local track_functions = 'pl'`)
+        await client.query(
+          `select set_config('request.jwt.claims', $1, true)`,
+          [
+            JSON.stringify({
+              sub: who.id,
+              role: 'authenticated',
+              is_anonymous: false,
+              amr,
+            }),
+          ],
+        )
+        // Pending stats can include earlier, unflushed transactions on this
+        // pooled backend: count the delta around the call.
+        const reads = async () =>
+          Number(
+            (
+              await client.query<{ calls: string }>(
+                `select coalesce(sum(calls), 0) as calls
+                   from pg_catalog.pg_stat_xact_user_functions
+                  where schemaname = 'public'
+                    and funcname = 'account_deletion_plan_rows'`,
+              )
+            ).rows[0]!.calls,
+          )
+        const before = await reads()
+        await client.query('set local role authenticated')
+        let outcome = 'ok'
+        try {
+          await client.query('savepoint a')
+          await client.query(`select public.delete_account_data($1)`, [plan])
+        } catch (e) {
+          outcome = (e as Error).message
+          await client.query('rollback to savepoint a')
+        }
+        await client.query('reset role')
+        return { outcome, planReads: (await reads()) - before }
+      } finally {
+        await client.query('rollback')
+        client.release()
+      }
+    }
+    const now = () => Math.floor(Date.now() / 1000)
+
+    it('only password, otp, oauth and recovery date a sign-in', async () => {
+      const me = await permanentUser()
+      await newGroup(me)
+      for (const method of ['password', 'otp', 'oauth', 'recovery']) {
+        expect(
+          (await attempt(me, [{ method, timestamp: now() }])).outcome,
+        ).toBe('ok')
+      }
+      for (const amr of [
+        [{ method: 'anonymous', timestamp: now() }],
+        [{ method: 'totp', timestamp: now() }],
+        [{ timestamp: now() }],
+        [{ method: 'password', timestamp: String(now()) }],
+        [{ method: 'password' }],
+        ['password'],
+        'password',
+        null,
+      ]) {
+        expect((await attempt(me, amr)).outcome).toBe('REAUTH_REQUIRED')
+      }
+    })
+
+    it('a stale sign-in next to a recent non-sign-in entry is stale', async () => {
+      const me = await permanentUser()
+      await newGroup(me)
+      const amr = [
+        { method: 'password', timestamp: now() - 3600 },
+        { method: 'anonymous', timestamp: now() - 5 },
+      ]
+      expect((await attempt(me, amr)).outcome).toBe('REAUTH_REQUIRED')
+    })
+
+    it('reads the plan once: the hash checked is the plan executed and returned', async () => {
+      const me = await permanentUser()
+      const heir = await permanentUser()
+      const g = await newGroup(me)
+      await linked(me, g.group_id, 'Heir', heir)
+      const run = await attempt(me, [{ method: 'password', timestamp: now() }])
+      expect(run).toEqual({ outcome: 'ok', planReads: 1 })
+    })
+  })
+
   describe('races, under the locks', () => {
     it('create_group waits behind it on the owned-groups lock', async () => {
       const me = await permanentUser()
