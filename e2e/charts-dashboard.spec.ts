@@ -40,6 +40,28 @@ test('a member + role filter narrows the charts with the list', async ({
   await expect(overTime).toContainText('across 12 expenses')
 })
 
+// The observer starts before any page script (addInitScript) and the
+// viewport is tall enough that the charts are on screen from first paint,
+// so hydration shifts are caught; a control shift proves the measurement
+// would report one.
+const VIEWPORT_HEIGHT = 6000
+
+/** Total layout shift so far whose sources are inside the charts' section. */
+const chartShift = (page: Page) =>
+  page.evaluate(() => {
+    const section = document.getElementById('charts')?.closest('section')
+    const shifts = (
+      window as unknown as {
+        __shifts: { value: number; sources?: { node?: Node | null }[] }[]
+      }
+    ).__shifts
+    return shifts
+      .filter((e) =>
+        e.sources?.some((s) => s.node && section?.contains(s.node)),
+      )
+      .reduce((sum, e) => sum + e.value, 0)
+  })
+
 for (const width of [375, 1280]) {
   test(`the charts cause no layout shift on the group page (${width}px)`, async ({
     page,
@@ -49,31 +71,41 @@ for (const width of [375, 1280]) {
     // layout-shift entries are Chromium-only; elsewhere this would pass
     // without measuring anything.
     test.skip(browserName !== 'chromium', 'layout-shift is Chromium-only')
-    await page.setViewportSize({ width, height: 900 })
+    await page.addInitScript(() => {
+      const w = window as unknown as { __shifts: PerformanceEntry[] }
+      w.__shifts = []
+      new PerformanceObserver((list) => {
+        w.__shifts.push(...list.getEntries())
+      }).observe({ type: 'layout-shift', buffered: true })
+    })
+    await page.setViewportSize({ width, height: VIEWPORT_HEIGHT })
     const charts = await open(page, baseURL)
-    await charts.scrollIntoViewIfNeeded()
-    await page.waitForTimeout(500)
-    // Only shifts of nodes inside the charts' section count: the page's
-    // other parts have their own checks.
-    const shift = await page.evaluate(
-      () =>
-        new Promise<number>((resolve) => {
-          const section = document.getElementById('charts')?.closest('section')
-          let total = 0
-          new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              const e = entry as unknown as {
-                value: number
-                sources?: { node?: Node | null }[]
-              }
-              if (e.sources?.some((s) => s.node && section?.contains(s.node))) {
-                total += e.value
-              }
-            }
-          }).observe({ type: 'layout-shift', buffered: true })
-          setTimeout(() => resolve(total), 300)
-        }),
-    )
-    expect(shift).toBe(0)
+
+    // The measurement is real: the entry type exists, the section exists
+    // and was on screen without scrolling.
+    expect(
+      await page.evaluate(() =>
+        PerformanceObserver.supportedEntryTypes.includes('layout-shift'),
+      ),
+    ).toBe(true)
+    const box = await charts.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.y + box!.height).toBeLessThanOrEqual(VIEWPORT_HEIGHT)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+
+    await page.waitForTimeout(1000)
+    expect(await chartShift(page)).toBe(0)
+
+    // Control: push the charts down on purpose; it must be measured.
+    await page.evaluate(() => {
+      const figure = document
+        .getElementById('charts')
+        ?.closest('section')
+        ?.querySelector('figure')
+      const spacer = document.createElement('div')
+      spacer.style.height = '200px'
+      figure?.before(spacer)
+    })
+    await expect.poll(() => chartShift(page)).toBeGreaterThan(0)
   })
 }
