@@ -101,7 +101,56 @@ That change kept the hash at `v: 1` on purpose. For input whose edge whitespace 
 
 ## Replacing an RPC signature
 
-`save_expense` covers the group's own currency with an equal split for now. #10 (exact / percentage / shares) and #12 (FX rates, manual overrides) will change its arguments. A new signature is a new overload in Postgres, so the migration that adds it must `drop function` the old one in the same migration. The post-migrate check counts the overloads and fails if an old one is left behind.
+`save_expense` covers the group's own currency with an equal split for now. #10 (exact / percentage / shares, contract above) and #12 (FX rates, manual overrides) will change its arguments. A new signature is a new overload in Postgres, so the migration that adds it must `drop function` the old one in the same migration. The post-migrate check counts the overloads and fails if an old one is left behind.
+
+## Split types: #10 (contract, DB half queued for L1)
+
+`save_expense` (and #11's `update_expense`, with the same two arguments) takes exact, percentage and shares splits. The client side of this contract is `lib/expenses/split-contract.ts`: its `splitWeights` is the reference for the checks below, in the same order.
+
+**Arguments.** Two new ones, both defaulted, so this is a new signature: drop the old one in the same migration (above).
+
+- `p_split_type text default 'equal'`: `equal`, `exact`, `percentage` or `shares`. Anything else: `SPLIT_TYPE_INVALID`.
+- `p_split_values text[] default null`: parallel to `p_participant_ids`, with the same length and order.
+  - For `equal` it must be NULL. For the others it must be non-NULL, one-dimensional, with no NULL elements and the participants' length. Otherwise `SPLIT_VALUES_INVALID` with detail `length`.
+
+**Per value** (`SPLIT_VALUES_INVALID`, detail = the first bad participant's id):
+
+| type         | grammar                                                                                        | weight                        |
+| ------------ | ---------------------------------------------------------------------------------------------- | ----------------------------- |
+| `exact`      | `^(0\|[1-9][0-9]{0,14})$`: minor units **in the expense currency** (`p_currency`), `0` allowed | the value                     |
+| `percentage` | `^(0\|[1-9][0-9]{0,2})(\.[0-9]{1,2})?$`, `0` allowed                                           | basis points (`33.33` → 3333) |
+| `shares`     | `^(0\|[1-9][0-9]{0,3})$` and ≤ 1000                                                            | the count                     |
+
+**Totals, after the per-value checks:**
+
+- `exact`: the values must sum to the amount, otherwise `EXACT_SUM_MISMATCH` (detail = the sum).
+- `percentage`: exactly 10000 bp, with no tolerance, otherwise `PERCENT_NOT_100` (detail = the total in bp).
+- Then every type needs at least one non-zero weight, otherwise `ZERO_TOTAL_WEIGHT`.
+- A zero-weight member is still a participant: it gets a split row with share 0.
+
+All of these are 22023 shape checks. They run with the other input checks, before the lock and the replay lookup.
+
+**Allocation.** `money.allocate(amount, weights, payer)` gives `share_minor`, and `money.allocate(group_amount, the same weights, payer)` gives `owed_minor`. Today the two are equal (same currency). Under #12's FX an exact split keeps its proportions in the group currency. `expenses.split_type` gets the type.
+
+**`input_value`** (what the form needs to rebuild the draft):
+
+| type         | stored value                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| `exact`      | major units, `round(value::numeric / 10^minor_units(currency), minor_units)`, so `"1250"` USD → `12.50` |
+| `percentage` | the percentage as typed (`33.33`)                                                                       |
+| `shares`     | the count                                                                                               |
+| `equal`      | NULL                                                                                                    |
+
+**Hash.**
+
+- For `equal`, the canonical request jsonb is **unchanged**: no new keys, and `v` stays 1. A pre-deploy unconfirmed retry must still replay. Add a test that an equal request hashes byte-identically to today's.
+- Otherwise, sort the (participant, value) **pairs together** by participant uuid. Then hash both aligned arrays: `'participants'` (as today, the sorted ids) and `'split_values'` (`to_jsonb(text[])`, in the same order), plus `'split_type'`. Sorting the ids alone while hashing the values in their sent order would let a reordering that moves amounts between members hash the same as the original. `canonicalSplit` in `split-contract.ts` is the reference.
+- Required tests: an equivalent reordering, where each value moves with its member, hashes the same (a replay). A swap, where the same ids and the same values are paired differently, hashes differently (`IDEMPOTENCY_CONFLICT` under one request id).
+- Old receipts are all equal splits, so nothing collides.
+
+**Snapshot.** `get_group_snapshot` adds `input_value` (text or NULL) to each split. The split types `save_expense` accepts go in the root `capabilities` object, next to #11's `ledger_edit`: `"capabilities": {"split_types": ["equal","exact","percentage","shares"]}`. If the key is absent, it means `["equal"]`. The client shows the method selector only when the list has more than `equal`. The flag sits at the root because a group with no expenses has no splits to look at.
+
+**Differential tests** (`test/db`): for each type, the stored shares equal `splitWeights` + `allocate` in TS over random inputs, payer ties included. Each refusal code with its detail must match too.
 
 ## Reading: `get_group_snapshot`
 

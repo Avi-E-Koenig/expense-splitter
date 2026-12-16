@@ -296,6 +296,7 @@ describe('post-migrate checks', () => {
          -- 'capabilities', jsonb_build_object('ledger_edit', true,
          -- 'split_types', jsonb_build_array('equal', 'exact', 'percentage', 'shares'))
          -- 'version', e.version  'input_value', s.input_value::text
+         -- 'account_deleted', m.account_deleted_at is not null
          select '{}'::jsonb $$`,
       /stranger got a group snapshot/,
     ],
@@ -308,7 +309,9 @@ describe('post-migrate checks', () => {
       "a group list showing a stranger's groups",
       `create or replace function public.get_group_list()
        returns jsonb language sql stable security invoker
-       set search_path = '' as $$ select '[{}]'::jsonb $$`,
+       set search_path = '' as $$
+         -- 'account_deleted', m.account_deleted_at is not null
+         select '[{}]'::jsonb $$`,
       /stranger got a group list/,
     ],
     // #9: record_settlement.
@@ -420,6 +423,50 @@ describe('post-migrate checks', () => {
        returns text language plpgsql immutable security invoker
        set search_path = '' as $$ begin return btrim(name); end $$`,
       /btrim is back in public.clean_name/,
+    ],
+    // #28: deleting an account.
+    [
+      'groups.owner_id cascading (a missed transfer would delete groups)',
+      `alter table public.groups drop constraint groups_owner_id_fkey,
+         add constraint groups_owner_id_fkey foreign key (owner_id)
+           references auth.users (id) on delete cascade`,
+      /auth.users foreign keys differ/,
+    ],
+    [
+      'members.user_id back to RESTRICT',
+      `alter table public.members drop constraint members_user_id_fkey,
+         add constraint members_user_id_fkey foreign key (user_id)
+           references auth.users (id)`,
+      /auth.users foreign keys differ/,
+    ],
+    [
+      'account_deleted_at unreadable',
+      'revoke select (account_deleted_at) on public.members from authenticated',
+      /account_deleted_at not readable/,
+    ],
+    [
+      'a group list without account_deleted',
+      `create or replace function public.get_group_list()
+       returns jsonb language sql stable security invoker
+       set search_path = '' as $$ select '[]'::jsonb $$`,
+      /account_deleted_at not readable or not in the snapshot\/list/,
+    ],
+    [
+      'an anonymous amr counting as a sign-in',
+      `create or replace function public.account_deletion_fresh()
+       returns boolean language sql stable set search_path = ''
+       as $$ select true $$`,
+      /the sign-in methods changed/,
+    ],
+    [
+      'the deletion marker readable',
+      'grant select on public.account_deletions to authenticated',
+      /account_deletions column grants are wrong/,
+    ],
+    [
+      'delete_account_data for anon',
+      'grant execute on function public.delete_account_data(text) to anon',
+      /definer\/EXECUTE wrong/,
     ],
     // #27: preferences.
     [

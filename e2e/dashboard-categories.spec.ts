@@ -53,7 +53,7 @@ test('add a category, use it, delete it: its expense moves to Other', async ({
   // The expense form offers it at once.
   await page.goto(`${group}?add=expense`)
   const description = `Airport ride ${randomUUID().slice(0, 8)}`
-  await page.getByLabel('Amount').fill('30')
+  await page.getByLabel('Amount', { exact: true }).fill('30')
   await page.getByLabel('Description').fill(description)
   const form = page.getByRole('region', { name: 'Add an expense' })
   // Category sits in the collapsed Details.

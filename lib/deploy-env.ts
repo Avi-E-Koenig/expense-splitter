@@ -153,6 +153,34 @@ export function canUsePrivileged(env: Env): boolean {
   return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
 }
 
+const SECRET_KEY = /^sb_secret_[\w-]+$/
+
+/**
+ * The Supabase URL + secret key, for lib/supabase/admin.ts only. Throws
+ * unless canUsePrivileged (production with its own project, or a local
+ * stack) and the key is a Supabase secret key. Messages name no value.
+ */
+export function supabaseAdminConfig(env: Env): { url: string; key: string } {
+  if (!canUsePrivileged(env)) {
+    throw new Error('Privileged Supabase access is not allowed here')
+  }
+  const key = env.SUPABASE_SECRET_KEY ?? ''
+  if (!SECRET_KEY.test(key)) {
+    throw new Error('SUPABASE_SECRET_KEY missing or not a secret key')
+  }
+  return { url: env.NEXT_PUBLIC_SUPABASE_URL!, key }
+}
+
+/** Whether supabaseAdminConfig would succeed (no value leaves). */
+export function hasAdminConfig(env: Env): boolean {
+  try {
+    supabaseAdminConfig(env)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * The Supabase URL + publishable key for this deployment. Throws instead of
  * falling back: a preview without staging values must not reach production.
