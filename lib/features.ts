@@ -8,3 +8,12 @@ export const GUEST_DEMO_LIVE = true
 
 /** /sign-up and /sign-in: email accounts (#17). es-w17 flips this. */
 export const SIGN_UP_LIVE = true
+
+/**
+ * /api/fx/refresh: the daily rate refresher (#12 step 2, docs/fx.md §4).
+ * While false, an authorised real run answers 503 `disabled` without
+ * claiming or calling the provider; `?check=1` still works, so the
+ * production secrets can be verified first. vercel.json's cron calls the
+ * route daily either way. Flipping it on is Avi's call.
+ */
+export const FX_REFRESHER_LIVE = false
