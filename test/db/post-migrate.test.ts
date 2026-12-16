@@ -855,7 +855,7 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$
          -- keeps the refresher block's pin, so the smoke is what fails:
          -- and s.provider_updated_at <= now() + interval '5 minutes'
-         -- not exists (select 1 from public.fx_snapshot_quarantine q
+         -- and not s.quarantined
          select null::jsonb $$`,
       /fx_pair\(USD, USD\) is not the identity/,
     ],
@@ -977,11 +977,53 @@ describe('post-migrate checks', () => {
       'a claim ignoring the quarantine',
       CLAIM.replace(
         `
-     and not exists (select 1 from public.fx_snapshot_quarantine q
-                      where q.snapshot_id = s.id)`,
+     and not s.quarantined`,
         '',
       ),
       /the snapshot quarantine changed/,
+    ],
+    // Round 3: provider times unique among live snapshots only.
+    [
+      'the old global unique restored',
+      `alter table public.fx_snapshots
+         add constraint fx_snapshots_provider_updated_at_key unique (provider_updated_at)`,
+      /fx: constraints differ/,
+    ],
+    [
+      'a global unique index on the time',
+      `create unique index fx_snapshots_time_all
+         on public.fx_snapshots (provider_updated_at)`,
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'the partial unique index dropped',
+      'drop index public.fx_snapshots_provider_updated_at_live_key',
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'the partial index over every row',
+      `drop index public.fx_snapshots_provider_updated_at_live_key;
+       create unique index fx_snapshots_provider_updated_at_live_key
+         on public.fx_snapshots (provider_updated_at)`,
+      /fx_snapshots unique indexes differ/,
+    ],
+    [
+      'a quarantine row without the flag FK',
+      `alter table public.fx_snapshot_quarantine
+         drop constraint fx_snapshot_quarantine_snapshot_id_quarantined_fkey`,
+      /fx refresher: constraints differ/,
+    ],
+    [
+      'a snapshot flagged without its quarantine row',
+      `insert into public.fx_snapshots
+         (provider_updated_at, next_update_at, quarantined)
+       values (now(), now() + interval '1 hour', true)`,
+      /snapshots flagged quarantined without a quarantine row/,
+    ],
+    [
+      'fx_snapshots.quarantined writable by authenticated',
+      'grant update (quarantined) on public.fx_snapshots to authenticated',
+      /authenticated has column-level UPDATE on fx_snapshots/,
     ],
     [
       'an apply that quarantines nothing',

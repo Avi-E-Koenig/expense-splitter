@@ -802,10 +802,10 @@ declare
     'fx_snapshot_rates|fx_snapshot_rates_snapshot_id_fkey|FOREIGN KEY (snapshot_id) REFERENCES public.fx_snapshots(id)',
     'fx_snapshots|fx_snapshots_check|CHECK (((next_update_at >= provider_updated_at) AND (next_update_at <= (provider_updated_at + ''25:00:00''::interval))))',
     'fx_snapshots|fx_snapshots_fetched_at_check|CHECK (isfinite(fetched_at))',
+    'fx_snapshots|fx_snapshots_id_quarantined_key|UNIQUE (id, quarantined)',
     'fx_snapshots|fx_snapshots_next_update_at_check|CHECK (isfinite(next_update_at))',
     'fx_snapshots|fx_snapshots_pkey|PRIMARY KEY (id)',
-    'fx_snapshots|fx_snapshots_provider_updated_at_check|CHECK (isfinite(provider_updated_at))',
-    'fx_snapshots|fx_snapshots_provider_updated_at_key|UNIQUE (provider_updated_at)'
+    'fx_snapshots|fx_snapshots_provider_updated_at_check|CHECK (isfinite(provider_updated_at))'
   ];
   found text[];
   n integer;
@@ -840,7 +840,8 @@ begin
        'fx_snapshots.fetched_at|t|-',
        'fx_snapshots.id|t|-',
        'fx_snapshots.next_update_at|t|-',
-       'fx_snapshots.provider_updated_at|t|-'] then
+       'fx_snapshots.provider_updated_at|t|-',
+       'fx_snapshots.quarantined|t|-'] then
     raise exception 'fx: columns, NOT NULL or collation differ: %', found;
   end if;
 
@@ -886,7 +887,8 @@ declare
     'fx_snapshot_quarantine_check|CHECK ((superseded_by <> snapshot_id))',
     'fx_snapshot_quarantine_pkey|PRIMARY KEY (snapshot_id)',
     'fx_snapshot_quarantine_quarantined_at_check|CHECK (isfinite(quarantined_at))',
-    'fx_snapshot_quarantine_snapshot_id_fkey|FOREIGN KEY (snapshot_id) REFERENCES public.fx_snapshots(id)',
+    'fx_snapshot_quarantine_quarantined_check|CHECK (quarantined)',
+    'fx_snapshot_quarantine_snapshot_id_quarantined_fkey|FOREIGN KEY (snapshot_id, quarantined) REFERENCES public.fx_snapshots(id, quarantined)',
     'fx_snapshot_quarantine_superseded_by_fkey|FOREIGN KEY (superseded_by) REFERENCES public.fx_snapshots(id)'
   ];
   apply_src text := (select p.prosrc from pg_catalog.pg_proc p
@@ -953,12 +955,36 @@ begin
   end if;
   -- A recovery quarantines the untrusted rows it supersedes, and all
   -- three readers skip quarantined rows for good.
-  if claim not like '%not exists (select 1 from public.fx_snapshot_quarantine q%'
-     or apply_src not like '%not exists (select 1 from public.fx_snapshot_quarantine q%'
-     or apply_src not like '%insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)%'
+  -- The flag (fx_snapshots.quarantined) is what they filter on; the apply
+  -- sets it and writes the quarantine row in one statement.
+  if claim not like '%and not s.quarantined%'
+     or apply_src not like '%and not s.quarantined) then%'
+     or apply_src not like '%set quarantined = true%insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)%'
      or pg_catalog.pg_get_functiondef('public.fx_pair(text, text)'::regprocedure)
-        not like '%not exists (select 1 from public.fx_snapshot_quarantine q%' then
+        not like '%and not s.quarantined%' then
     raise exception 'fx refresher: the snapshot quarantine changed';
+  end if;
+  -- Provider times are unique among live snapshots only (round 3): one
+  -- partial unique index, and no other unique index on the time alone, so
+  -- a real answer can reuse a quarantined row's time.
+  select array_agg(pg_catalog.pg_get_indexdef(i.indexrelid)::text
+                   order by pg_catalog.pg_get_indexdef(i.indexrelid)::text)
+    into found
+    from pg_catalog.pg_index i
+   where i.indrelid = 'public.fx_snapshots'::regclass and i.indisunique;
+  if found is distinct from array[
+       'CREATE UNIQUE INDEX fx_snapshots_id_quarantined_key ON public.fx_snapshots USING btree (id, quarantined)',
+       'CREATE UNIQUE INDEX fx_snapshots_pkey ON public.fx_snapshots USING btree (id)',
+       'CREATE UNIQUE INDEX fx_snapshots_provider_updated_at_live_key ON public.fx_snapshots USING btree (provider_updated_at) WHERE (NOT quarantined)'] then
+    raise exception 'fx refresher: fx_snapshots unique indexes differ: %', found;
+  end if;
+  -- The flag and the audit row agree (the FK covers row → flag).
+  select count(*) into n from public.fx_snapshots s
+   where s.quarantined
+     and not exists (select 1 from public.fx_snapshot_quarantine q
+                      where q.snapshot_id = s.id);
+  if n <> 0 then
+    raise exception 'fx refresher: % snapshots flagged quarantined without a quarantine row', n;
   end if;
   if fail not like '%when p_code in (''quota-reached'', ''invalid-key'', ''inactive-account'',%''MISSING_KEY'', ''INVALID_KEY_FORMAT'')%' then
     raise exception 'fx refresher: the breaker codes changed';

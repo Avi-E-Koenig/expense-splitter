@@ -489,6 +489,71 @@ describe('fx_claim_refresh', () => {
     expect((await snapshotRows()).map((r) => r.id)).toContain(bad)
   })
 
+  it("a real answer at exactly a quarantined row's time is stored and served (round 3)", async () => {
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (now() + interval '1 day', now() + interval '2 days')
+       returning id::text`,
+    )
+    const bad = rows[0]!.id
+    await pool.query(
+      `insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+       values ($1, 'EUR', 0.5)`,
+      [bad],
+    )
+    const now = await dbNow()
+    expect(
+      (
+        await apply(await claim(), iso(now - HOUR), iso(now + 23 * HOUR), {
+          EUR: '0.92',
+        })
+      ).status,
+    ).toBe(200)
+    const { rows: flags } = await pool.query(
+      'select quarantined from public.fx_snapshots where id = $1',
+      [bad],
+    )
+    expect(flags).toEqual([{ quarantined: true }])
+
+    // The clock catches up: the bad row is now dated 30 minutes ago, and
+    // the provider's real answer carries exactly that time.
+    const t = now - 30 * 60_000
+    await pool.query(
+      `update public.fx_snapshots
+          set provider_updated_at = $2, next_update_at = $3
+        where id = $1`,
+      [bad, iso(t), iso(t + HOUR)],
+    )
+    const token = randomUUID()
+    await setState(
+      `lease_token = '${token}', lease_until = now() + interval '1 minute'`,
+    )
+    const res = await apply(token, iso(t), iso(t + 24 * HOUR), { EUR: '0.95' })
+    expect(res.status).toBe(200) // not a 23505 on the old global unique
+    expect(
+      (await rpc(user, 'fx_pair', { p_from: 'USD', p_to: 'EUR' })).body,
+    ).toMatchObject({
+      rate: '0.95',
+      snapshot_id: (res.body as { snapshot_id: string }).snapshot_id,
+    })
+    // Among live snapshots the time is still unique: by name in the RPC,
+    // and by the partial index underneath.
+    await setState(
+      `lease_token = '${token}', lease_until = now() + interval '1 minute'`,
+    )
+    expectRefused(
+      await apply(token, iso(t), iso(t + HOUR), { EUR: '0.96' }),
+      'SNAPSHOT_NOT_NEWER',
+    )
+    await expect(
+      pool.query(
+        `insert into public.fx_snapshots (provider_updated_at, next_update_at)
+         values ($1, $2)`,
+        [iso(t), iso(t + HOUR)],
+      ),
+    ).rejects.toMatchObject({ code: '23505' })
+  })
+
   it('queuedBehindLock cleans up when its lock assertion fails', async () => {
     // A statement that never queues: the helper's lock assertion fails.
     await expect(queuedBehindLock('select 1 as r', [])).rejects.toThrow()

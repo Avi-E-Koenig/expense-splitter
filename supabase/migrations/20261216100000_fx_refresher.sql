@@ -54,12 +54,38 @@ revoke all on public.fx_refresh_state
 -- snapshot history itself stays append-only; this only records the
 -- verdict and which snapshot superseded it. Written only by
 -- fx_apply_snapshot; RLS on, no policy, no grant.
+--
+-- fx_snapshots.quarantined mirrors it (GPT review of #134, round 3), so
+-- that the provider time's uniqueness can hold among live snapshots only:
+-- a real answer dated exactly at a quarantined row's time must be
+-- storable, not a 23505. The two can't disagree:
+-- - every quarantine row references (id, quarantined = true), so it can't
+--   exist for an unflagged snapshot, and a flagged one can't be unflagged
+--   while its row exists;
+-- - fx_apply_snapshot sets the flag and writes the row in one statement,
+--   and post-migrate checks that no snapshot is flagged without a row.
+-- No API role writes either (fx_snapshots has no write grant at all).
+alter table public.fx_snapshots
+  add column quarantined boolean not null default false;
+alter table public.fx_snapshots
+  add constraint fx_snapshots_id_quarantined_key unique (id, quarantined);
+-- #125's UNIQUE (provider_updated_at), now among live snapshots only.
+-- Duplicates among them are still refused (and the apply's ordering check
+-- refuses them by name first).
+alter table public.fx_snapshots
+  drop constraint fx_snapshots_provider_updated_at_key;
+create unique index fx_snapshots_provider_updated_at_live_key
+  on public.fx_snapshots (provider_updated_at) where not quarantined;
+
 create table public.fx_snapshot_quarantine (
-  snapshot_id bigint primary key references public.fx_snapshots (id),
+  snapshot_id bigint primary key,
+  quarantined boolean not null default true check (quarantined),
   superseded_by bigint not null references public.fx_snapshots (id),
   quarantined_at timestamptz not null default now()
     check (isfinite(quarantined_at)),
-  check (superseded_by <> snapshot_id)
+  check (superseded_by <> snapshot_id),
+  foreign key (snapshot_id, quarantined)
+    references public.fx_snapshots (id, quarantined)
 );
 alter table public.fx_snapshot_quarantine enable row level security;
 revoke all on public.fx_snapshot_quarantine
@@ -124,8 +150,7 @@ begin
   select s.provider_updated_at, s.next_update_at into newest
     from public.fx_snapshots s
    where s.provider_updated_at <= v_now + interval '5 minutes'
-     and not exists (select 1 from public.fx_snapshot_quarantine q
-                      where q.snapshot_id = s.id)
+     and not s.quarantined
    order by s.provider_updated_at desc
    limit 1;
   if found then
@@ -245,8 +270,7 @@ begin
   if exists (select 1 from public.fx_snapshots s
               where s.provider_updated_at >= p_provider_updated_at
                 and s.provider_updated_at <= v_now + interval '5 minutes'
-                and not exists (select 1 from public.fx_snapshot_quarantine q
-                                 where q.snapshot_id = s.id)) then
+                and not s.quarantined) then
     raise exception 'SNAPSHOT_NOT_NEWER' using errcode = '22023';
   end if;
   if jsonb_typeof(p_rates) is distinct from 'object' then
@@ -287,10 +311,15 @@ begin
   select sid, q, x from unnest(quotes, rates) as u(q, x);
   -- This answer supersedes every untrusted (future-dated) snapshot: they
   -- stay out for good, even once the clock passes their date.
+  with flagged as (
+    update public.fx_snapshots s
+       set quarantined = true
+     where s.provider_updated_at > v_now + interval '5 minutes'
+       and not s.quarantined
+    returning s.id
+  )
   insert into public.fx_snapshot_quarantine (snapshot_id, superseded_by)
-  select s.id, sid from public.fx_snapshots s
-   where s.provider_updated_at > v_now + interval '5 minutes'
-  on conflict (snapshot_id) do nothing;
+  select f.id, sid from flagged f;
 
   update public.fx_refresh_state s
      set last_success_at = v_now,
@@ -401,8 +430,7 @@ begin
      -- served. A recovery quarantines it for good (fx_snapshot_quarantine),
      -- so it stays out once the clock passes its date.
      and s.provider_updated_at <= now() + interval '5 minutes'
-     and not exists (select 1 from public.fx_snapshot_quarantine q
-                      where q.snapshot_id = s.id)
+     and not s.quarantined
    order by s.provider_updated_at desc
    limit 1;
   if not found then
