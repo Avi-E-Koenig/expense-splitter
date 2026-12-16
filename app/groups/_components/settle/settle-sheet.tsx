@@ -7,6 +7,7 @@ import type { SettleField, SettleMember } from '@/lib/settlements/types'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { RECORD_BUTTON_ID, useSettle, useSettleIfAny } from './settle-provider'
+import { useSheetRoom } from '../sheet-room'
 
 const input =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
@@ -27,29 +28,7 @@ export function SettleSheet() {
     ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
   }, [s.isOpen])
 
-  // Below lg it overlays the page's lower part: reserve that room (see the
-  // add-expense sheet for why).
-  useEffect(() => {
-    if (!s.isOpen || !ref.current) return
-    const root = document.documentElement
-    const body = document.body
-    const sync = () => {
-      const small =
-        window.matchMedia?.('(max-width: 63.999rem)').matches ?? false
-      const height = small ? `${ref.current?.offsetHeight ?? 0}px` : ''
-      root.style.scrollPaddingBottom = height
-      body.style.paddingBottom = height
-    }
-    sync()
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
-    observer?.observe(ref.current)
-    return () => {
-      observer?.disconnect()
-      root.style.scrollPaddingBottom = ''
-      body.style.paddingBottom = ''
-    }
-  }, [s.isOpen])
+  useSheetRoom(ref, s.isOpen)
 
   if (!s.isOpen) return null
   return (

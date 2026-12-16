@@ -24,7 +24,6 @@ import type { EntryContext } from '@/lib/expenses/types'
 import { NumberLocaleProvider } from '@/lib/money/number-locale'
 import { pageLocale } from '@/lib/preferences/server'
 import { isUuid } from '@/lib/uuid'
-import { ActivityList } from '../_components/activity-list'
 import {
   PendingExpenses,
   SaveNotice,
@@ -34,17 +33,17 @@ import {
   ExpenseSheet,
 } from '../_components/add-expense/expense-sheet'
 import { GroupExpenseEntry } from '../_components/add-expense/group-entry'
-import { BalanceCard } from '../_components/balance-card'
 import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
+import { EditSheet } from '../_components/edit/edit-sheet'
+import { LedgerEditProvider } from '../_components/edit/ledger-edit'
+import { EditLockProvider } from '../_components/edit/edit-lock'
+import { LiveActivityList, LiveBalances } from '../_components/edit/live'
 import { GroupWelcome } from '../_components/group-welcome'
-import { LedgerProblem } from '../_components/ledger-problem'
-import { MemberBalances } from '../_components/member-balances'
 import { RememberGroup } from '../_components/remember-group'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
-import { SettleSuggestions } from '../_components/settle/suggestions'
 import {
   PendingSettlements,
   SettleNotice,
@@ -125,7 +124,6 @@ async function Dashboard({
   const emptyMessage = filtering ? 'Nothing matches these filters.' : undefined
   const memberNames = new Map(members.map((m) => [m.id, m.name]))
   const you = members.find((m) => m.isYou)
-  const yourBalance = you && balances?.get(you.id)
   const ctx = you && entryContext(dashboard, userId, you.id, locale)
   // Payments need checked balances (one per member, summing to zero).
   const settleCtx =
@@ -157,31 +155,14 @@ async function Dashboard({
         <div className="space-y-6 lg:col-start-2 lg:row-start-1">
           {ctx && <ExpenseSheet />}
           {settleCtx && <SettleSheet />}
-          {balances && yourBalance ? (
-            <>
-              <BalanceCard
-                locale={locale}
-                group={group}
-                balance={yourBalance}
-              />
-              <MemberBalances
-                locale={locale}
-                group={group}
-                members={members}
-                balances={balances}
-              />
-              {settleCtx && (
-                <SettleSuggestions
-                  group={group}
-                  members={members}
-                  balances={balances}
-                  activity={activity}
-                />
-              )}
-            </>
-          ) : (
-            <LedgerProblem />
-          )}
+          {ctx && <EditSheet />}
+          <LiveBalances
+            locale={locale}
+            group={group}
+            members={members}
+            balances={balances}
+            suggestions={settleCtx ? activity : null}
+          />
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">
           <section aria-labelledby="filters" className="space-y-2">
@@ -216,11 +197,12 @@ async function Dashboard({
           </section>
           {settleCtx && <PendingSettlements />}
           {ctx && <PendingExpenses />}
-          <ActivityList
+          <LiveActivityList
             locale={locale}
             group={group}
             members={members}
-            activity={shown}
+            activity={activity}
+            filters={filters}
             emptyMessage={emptyMessage}
             exportHref={`/groups/${id}/export.csv${filtersToSearch(filters)}`}
           />
@@ -252,16 +234,19 @@ async function Dashboard({
       )}
     </>
   )
-  const withExpenses = ctx ? (
-    <GroupExpenseEntry
-      ctx={ctx}
-      knownExpenseIds={activity
-        .filter((item) => item.kind === 'expense')
+  // The settle form sits INSIDE the edit provider: it reads the same
+  // overlaid balances as the suggestions (GroupSettleEntry), so a pending
+  // edit or delete never shows one cap in the form and another beside it.
+  const withSettle = settleCtx ? (
+    <GroupSettleEntry
+      ctx={settleCtx}
+      knownSettlementIds={activity
+        .filter((item) => item.kind === 'settlement')
         .map((item) => item.id)}
       ledgerRevision={dashboard.ledgerRevision}
     >
       {page}
-    </GroupExpenseEntry>
+    </GroupSettleEntry>
   ) : (
     page
   )
@@ -269,19 +254,28 @@ async function Dashboard({
   // locale the server rendered with.
   return (
     <NumberLocaleProvider locale={locale}>
-      {settleCtx ? (
-        <GroupSettleEntry
-          ctx={settleCtx}
-          knownSettlementIds={activity
-            .filter((item) => item.kind === 'settlement')
-            .map((item) => item.id)}
-          ledgerRevision={dashboard.ledgerRevision}
-        >
-          {withExpenses}
-        </GroupSettleEntry>
-      ) : (
-        withExpenses
-      )}
+      <EditLockProvider>
+        {ctx ? (
+          <GroupExpenseEntry
+            ctx={ctx}
+            knownExpenseIds={activity
+              .filter((item) => item.kind === 'expense')
+              .map((item) => item.id)}
+            ledgerRevision={dashboard.ledgerRevision}
+          >
+            <LedgerEditProvider
+              enabled={dashboard.ledgerEdit}
+              activity={activity}
+              balances={balances}
+              ledgerRevision={dashboard.ledgerRevision}
+            >
+              {withSettle}
+            </LedgerEditProvider>
+          </GroupExpenseEntry>
+        ) : (
+          withSettle
+        )}
+      </EditLockProvider>
     </NumberLocaleProvider>
   )
 }

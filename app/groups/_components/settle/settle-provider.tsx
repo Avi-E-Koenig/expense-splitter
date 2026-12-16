@@ -14,6 +14,7 @@ import {
 import { recordSettlementAction } from '@/app/groups/[id]/settle-actions'
 import { planNew, planSend, type SendPlan } from '@/lib/ledger/requests'
 import { settledMessage } from '@/lib/settlements/announce'
+import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import {
   defaultSettleDraft,
   firstSettleError,
@@ -311,6 +312,8 @@ function SettleState({
         next.delete(ADD_PARAM)
       } else {
         next.set(ADD_PARAM, SETTLE_VALUE)
+        // One sheet at a time: recording a payment closes an edit (#11).
+        next.delete('edit')
         if (pairTo) {
           next.set(FROM_PARAM, pairTo.fromId)
           next.set(TO_PARAM, pairTo.toId)
@@ -325,13 +328,16 @@ function SettleState({
     [params, pathname],
   )
 
+  const editLock = useEditLock()
   const open = useCallback<SettleApi['open']>(
     (pairTo, from) => {
+      // Opening closes the editor: not while its save is pending (#11).
+      if (!mayReplaceEditor(editLock)) return
       invoker.current = from?.id || null
       // push: Back closes the form.
       router.push(urlWith(pairTo ?? null), { scroll: false })
     },
-    [router, urlWith],
+    [router, urlWith, editLock],
   )
 
   // Focus goes back once the sheet has closed (the URL says so).

@@ -37,6 +37,7 @@ function expense(
     groupAmount: total,
     fxRate: '1',
     splitType: 'equal',
+    version: 1,
     recurring: null,
     notes: null,
     category: { name: 'Other', icon: 'x' },

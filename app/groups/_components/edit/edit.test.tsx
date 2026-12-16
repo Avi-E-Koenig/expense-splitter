@@ -1,0 +1,1492 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type {
+  ActivityItem,
+  Balance,
+  ExpenseItem,
+  Group,
+  Member,
+  SettlementItem,
+} from '@/lib/dashboard/rows'
+import type { EntryContext } from '@/lib/expenses/types'
+import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
+import { ExpenseEntryProvider } from '../add-expense/entry-provider'
+import { AddExpenseButton } from '../add-expense/expense-sheet'
+import { EditSheet } from './edit-sheet'
+import { LedgerEditProvider } from './ledger-edit'
+import { LiveActivityList, LiveBalances } from './live'
+import { EditLockProvider } from './edit-lock'
+import { RecordPaymentButton } from '../settle/settle-sheet'
+import { GroupSettleEntry } from '../settle/group-settle'
+import { useSettle } from '../settle/settle-provider'
+import type { SettleContext } from '@/lib/settlements/types'
+
+const nav = vi.hoisted(() => ({
+  search: '',
+  push: vi.fn(),
+  replace: vi.fn(),
+  refresh: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: nav.push,
+    replace: nav.replace,
+    refresh: nav.refresh,
+  }),
+  usePathname: () => '/groups/g1',
+  useSearchParams: () => new URLSearchParams(nav.search),
+}))
+const actions = vi.hoisted(() => ({
+  update: vi.fn(),
+  deleteExpense: vi.fn(),
+  deleteSettlement: vi.fn(),
+}))
+vi.mock('@/app/groups/[id]/edit-actions', () => ({
+  updateExpenseAction: (...a: unknown[]) => actions.update(...a),
+  deleteExpenseAction: (...a: unknown[]) => actions.deleteExpense(...a),
+  deleteSettlementAction: (...a: unknown[]) => actions.deleteSettlement(...a),
+}))
+vi.mock('@/app/groups/[id]/expense-actions', () => ({
+  saveExpenseAction: vi.fn(),
+}))
+
+beforeAll(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+})
+
+beforeEach(() => {
+  nav.search = ''
+  vi.clearAllMocks()
+  localStorage.clear()
+})
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ALEX = id(1)
+const BEN = id(2)
+const FOOD = id(100)
+const GEAR = id(101)
+
+const group: Group = {
+  id: id(900),
+  name: 'Trip',
+  description: null,
+  currency: 'USD',
+  createdAt: '2024-03-01T00:00:00Z',
+}
+const members: Member[] = [
+  {
+    id: ALEX,
+    name: 'Alex',
+    color: '#6366F1',
+    sortOrder: 0,
+    removed: false,
+    isYou: true,
+    linked: true,
+    accountDeleted: false,
+    invitePending: false,
+  },
+  {
+    id: BEN,
+    name: 'Ben',
+    color: '#F59E0B',
+    sortOrder: 1,
+    removed: false,
+    isYou: false,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
+  },
+]
+const ctx: EntryContext = {
+  userId: id(800),
+  groupId: group.id,
+  currency: 'USD',
+  meId: ALEX,
+  today: '2024-12-31',
+  members: members.map((m) => ({
+    id: m.id,
+    name: m.name,
+    order: m.sortOrder,
+    active: true,
+  })),
+  categories: [
+    { id: FOOD, name: 'Food & Drink' },
+    { id: GEAR, name: 'Gear' },
+  ],
+}
+
+function expense(
+  n: number,
+  description: string,
+  payerId: string,
+  each: bigint,
+  patch: Partial<ExpenseItem> = {},
+): ExpenseItem {
+  const eid = id(n)
+  return {
+    kind: 'expense',
+    id: eid,
+    description,
+    payerId,
+    occurredOn: '2024-03-10',
+    createdAt: `2024-03-10T10:0${n % 10}:00Z`,
+    amount: each * 2n,
+    currency: 'USD',
+    groupAmount: each * 2n,
+    fxRate: '1',
+    splitType: 'equal',
+    recurring: null,
+    notes: null,
+    category: { name: 'Food & Drink', icon: 'utensils' },
+    splits: [ALEX, BEN].map((memberId) => ({
+      expenseId: eid,
+      memberId,
+      share: each,
+      owed: each,
+    })),
+    version: 2,
+    ...patch,
+  }
+}
+
+const dinner = expense(10, 'Dinner', ALEX, 1500n)
+const taxi = expense(11, 'Taxi', BEN, 500n)
+const payback: SettlementItem = {
+  kind: 'settlement',
+  id: id(20),
+  from: BEN,
+  to: ALEX,
+  occurredOn: '2024-03-12',
+  createdAt: '2024-03-12T10:00:00Z',
+  amount: 500n,
+  currency: 'USD',
+  groupAmount: 500n,
+  note: null,
+}
+
+function balancesOf(items: readonly ActivityItem[]): Map<string, Balance> {
+  const out = new Map<string, Balance>(
+    [ALEX, BEN].map((m) => [
+      m,
+      {
+        memberId: m,
+        paid: 0n,
+        owed: 0n,
+        settledOut: 0n,
+        settledIn: 0n,
+        net: 0n,
+      },
+    ]),
+  )
+  for (const item of items) {
+    if (item.kind === 'expense') {
+      out.get(item.payerId)!.paid += item.groupAmount
+      for (const s of item.splits) out.get(s.memberId)!.owed += s.owed
+    } else {
+      out.get(item.from)!.settledOut += item.groupAmount
+      out.get(item.to)!.settledIn += item.groupAmount
+    }
+  }
+  for (const b of out.values())
+    b.net = b.paid - b.owed + b.settledOut - b.settledIn
+  return out
+}
+
+function Page({
+  activity,
+  revision = '5',
+  enabled = true,
+  filters = DEFAULT_FILTERS,
+  splitTypes,
+  settle = false,
+  entryButtons = false,
+}: {
+  activity: ActivityItem[]
+  revision?: string
+  enabled?: boolean
+  filters?: DashboardFilters
+  /** capabilities.split_types; absent: equal only. */
+  splitTypes?: EntryContext['splitTypes']
+  /** With the settle form and the suggestions, as on the page. */
+  settle?: boolean
+  /** The page's own Add expense and Record a payment buttons. */
+  entryButtons?: boolean
+}) {
+  const balances = balancesOf(activity)
+  const settleCtx: SettleContext = {
+    userId: ctx.userId,
+    groupId: ctx.groupId,
+    currency: 'USD',
+    meId: ALEX,
+    today: ctx.today,
+    members: members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      order: m.sortOrder,
+      removed: false,
+      net: balances.get(m.id)!.net,
+    })),
+  }
+  const content = (
+    <>
+      <EditSheet />
+      <LiveBalances
+        locale="en-US"
+        group={group}
+        members={members}
+        balances={balances}
+        suggestions={settle ? activity : null}
+      />
+      {settle && <SettleNets />}
+      {entryButtons && <AddExpenseButton id="main-add" />}
+      {entryButtons && <RecordPaymentButton />}
+      <AddExpenseButton id="sticky-add" inertWhileOpen />
+      <LiveActivityList
+        locale="en-US"
+        group={group}
+        members={members}
+        activity={activity}
+        filters={filters}
+      />
+    </>
+  )
+  return (
+    <EditLockProvider>
+      <ExpenseEntryProvider
+        ctx={splitTypes ? { ...ctx, splitTypes } : ctx}
+        knownExpenseIds={[]}
+        ledgerRevision={revision}
+      >
+        <LedgerEditProvider
+          enabled={enabled}
+          activity={activity}
+          balances={balances}
+          ledgerRevision={revision}
+        >
+          {settle ? (
+            <GroupSettleEntry
+              ctx={settleCtx}
+              knownSettlementIds={[]}
+              ledgerRevision={revision}
+            >
+              {content}
+            </GroupSettleEntry>
+          ) : (
+            content
+          )}
+        </LedgerEditProvider>
+      </ExpenseEntryProvider>
+    </EditLockProvider>
+  )
+}
+
+/** The nets the settle form caps payments with, as text. */
+function SettleNets() {
+  const s = useSettle()
+  return (
+    <p data-testid="settle-nets">
+      {s.ctx.members.map((m) => `${m.name} ${m.net}`).join('; ')}
+    </p>
+  )
+}
+
+const snapshot: ActivityItem[] = [payback, taxi, dinner]
+const yourBalance = () => screen.getByRole('region', { name: 'Your balance' })
+const activityList = () => screen.getByRole('region', { name: 'Activity' })
+
+async function openRow(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(within(activityList()).getByText(name))
+}
+
+describe('deleting an expense', () => {
+  it('confirms by name and amount, removes the row and updates the balances at once', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.deleteExpense.mockReturnValue(new Promise((r) => (resolve = r)))
+    render(<Page activity={snapshot} />)
+    // Alex: paid 30, owes 20, received 5 → +5.
+    expect(yourBalance()).toHaveTextContent('$5.00')
+
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete this expense?' })
+    expect(dialog).toHaveTextContent(
+      'Dinner, $30.00, and its split will be removed.',
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Delete expense' }),
+    )
+
+    // Optimistic: gone from the list, and the balance already without it.
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    expect(yourBalance()).toHaveTextContent('$10.00')
+    expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
+    expect(actions.deleteExpense).toHaveBeenCalledWith(ctx.userId, {
+      p_group_id: group.id,
+      p_expense_id: dinner.id,
+      p_expected_version: 2,
+      p_request_id: expect.any(String),
+    })
+    await act(async () =>
+      resolve({
+        status: 'deleted',
+        result: {
+          expense_id: dinner.id,
+          replayed: false,
+          ledger_revision: '6',
+        },
+      }),
+    )
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+  })
+
+  it('moves focus to the next row', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockReturnValue(new Promise(() => {}))
+    // Newest first: Taxi (10:01), then Dinner (10:00).
+    render(<Page activity={[taxi, dinner]} />)
+    await openRow(user, 'Taxi')
+    await user.click(screen.getByRole('button', { name: 'Delete Taxi' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    expect(document.getElementById(`row-expense-${dinner.id}`)).toHaveFocus()
+  })
+
+  it('rolls back the row AND the balances when refused', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValue({
+      status: 'rejected',
+      code: 'NOT_A_MEMBER',
+      message: "You're no longer a member of this group.",
+    })
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    await waitFor(() =>
+      expect(within(activityList()).getByText('Dinner')).toBeVisible(),
+    )
+    expect(yourBalance()).toHaveTextContent('$5.00')
+    expect(
+      screen.getByRole('group', { name: 'Change not made' }),
+    ).toHaveTextContent(
+      "Couldn't delete Dinner, $30.00: You're no longer a member of this group.",
+    )
+  })
+
+  it('refuses on a conflict, restores the row and refreshes', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValue({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalled())
+    expect(within(activityList()).getByText('Dinner')).toBeVisible()
+    expect(
+      screen.getByRole('group', { name: 'Change not made' }),
+    ).toHaveTextContent(/changed by someone else/)
+  })
+
+  it('Cancel deletes nothing and returns focus to the Delete button', async () => {
+    const user = userEvent.setup()
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    const del = screen.getByRole('button', { name: 'Delete Dinner' })
+    await user.click(del)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(actions.deleteExpense).not.toHaveBeenCalled()
+    expect(del).toHaveFocus()
+  })
+
+  it('warns when a settlement was recorded after the expense', async () => {
+    const user = userEvent.setup()
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'A settlement was recorded after this expense. Balances will recompute',
+    )
+  })
+})
+
+describe('deleting a settlement', () => {
+  it('names the payment and removes it, with the balances', async () => {
+    const user = userEvent.setup()
+    actions.deleteSettlement.mockResolvedValue({
+      status: 'deleted',
+      result: {
+        settlement_id: payback.id,
+        replayed: false,
+        ledger_revision: '6',
+      },
+    })
+    render(<Page activity={snapshot} />)
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Delete settlement: Ben paid Alex (you)',
+      }),
+    )
+    expect(
+      screen.getByRole('dialog', { name: 'Delete this settlement?' }),
+    ).toHaveTextContent('The payment of $5.00 will be removed')
+    await user.click(screen.getByRole('button', { name: 'Delete settlement' }))
+    expect(within(activityList()).queryByText('Settlement')).toBeNull()
+    // Without Ben's $5: Alex is owed $10.
+    expect(yourBalance()).toHaveTextContent('$10.00')
+    expect(actions.deleteSettlement).toHaveBeenCalledWith(ctx.userId, {
+      p_group_id: group.id,
+      p_settlement_id: payback.id,
+      p_request_id: expect.any(String),
+    })
+  })
+})
+
+describe('editing an expense', () => {
+  it('is offered for an equal expense in the group currency only', async () => {
+    const user = userEvent.setup()
+    const yen = expense(12, 'Ramen', ALEX, 500n, {
+      currency: 'JPY',
+      amount: 1500n,
+    })
+    render(<Page activity={[dinner, yen]} />)
+    await openRow(user, 'Ramen')
+    expect(screen.getByRole('button', { name: 'Edit Ramen' })).toBeDisabled()
+    expect(screen.getByText(/This expense is in JPY/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Delete Ramen' })).toBeVisible()
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Edit Dinner' }))
+    expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${dinner.id}`, {
+      scroll: false,
+    })
+  })
+
+  const ALL = ['equal', 'exact', 'percentage', 'shares'] as const
+  const exactCab = expense(13, 'Cab', ALEX, 0n, {
+    splitType: 'exact',
+    amount: 1000n,
+    groupAmount: 1000n,
+    splits: [
+      {
+        expenseId: id(13),
+        memberId: ALEX,
+        share: 700n,
+        owed: 700n,
+        inputValue: '7.00',
+      },
+      {
+        expenseId: id(13),
+        memberId: BEN,
+        share: 300n,
+        owed: 300n,
+        inputValue: '3.00',
+      },
+    ],
+  })
+
+  it.each([
+    ['exact', '7.00', '3.00'],
+    ['percentage', '70', '30'],
+    ['shares', '7', '3'],
+  ] as const)(
+    'a %s split: Edit is disabled, with the reason, until capabilities list it; Delete always works',
+    async (splitType, x, y) => {
+      const user = userEvent.setup()
+      const item: ExpenseItem = {
+        ...exactCab,
+        splitType,
+        splits: [
+          { ...exactCab.splits[0]!, inputValue: x },
+          { ...exactCab.splits[1]!, inputValue: y },
+        ],
+      }
+      const { unmount } = render(<Page activity={[item]} />)
+      await openRow(user, 'Cab')
+      const edit = screen.getByRole('button', { name: 'Edit Cab' })
+      expect(edit).toBeDisabled()
+      expect(edit).toHaveAccessibleDescription(
+        'Only equal splits can be edited for now.',
+      )
+      expect(
+        screen.getByText('Only equal splits can be edited for now.'),
+      ).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Delete Cab' })).toBeEnabled()
+      // An ?edit= link to it doesn't open the form either.
+      unmount()
+      nav.search = `edit=${item.id}`
+      const again = render(<Page activity={[item]} />)
+      expect(
+        screen.getByText("This expense can't be edited here yet."),
+      ).toBeVisible()
+      again.unmount()
+
+      nav.search = ''
+      render(<Page activity={[item]} splitTypes={ALL} />)
+      await openRow(user, 'Cab')
+      expect(screen.getByRole('button', { name: 'Edit Cab' })).toBeEnabled()
+      expect(
+        screen.queryByText('Only equal splits can be edited for now.'),
+      ).toBeNull()
+    },
+  )
+
+  it('edits an exact split with its stored amounts, sending the type and values', async () => {
+    const user = userEvent.setup()
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${exactCab.id}`
+    render(<Page activity={[exactCab]} splitTypes={ALL} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(within(sheet).getByLabelText('Amount', { exact: true })).toHaveValue(
+      '10.00',
+    )
+    await user.click(
+      within(sheet).getByRole('button', { name: /Split by exact amounts/ }),
+    )
+    const alex = within(sheet).getByLabelText(/Alex/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    expect(alex).toHaveValue('7.00')
+    await user.clear(alex)
+    await user.type(alex, '6')
+    const ben = within(sheet).getByLabelText(/Ben/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    await user.clear(ben)
+    await user.type(ben, '4')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(actions.update).toHaveBeenCalledWith(
+      ctx.userId,
+      expect.objectContaining({
+        p_amount_minor: '1000',
+        p_split_type: 'exact',
+        p_split_values: ['600', '400'],
+        p_expense_id: exactCab.id,
+      }),
+    )
+    // The optimistic row has the new shares: Alex owes 6, paid 10 → +4.
+    expect(yourBalance()).toHaveTextContent('$4.00')
+  })
+
+  it('SPLIT_TYPE_NOT_EDITABLE is final: says so (focused), rolls back, forgets the request', async () => {
+    const user = userEvent.setup()
+    // First no answer (unknown), then the retry's final refusal.
+    actions.update.mockResolvedValueOnce({ status: 'unknown' })
+    actions.update.mockResolvedValueOnce({
+      status: 'rejected',
+      code: 'SPLIT_TYPE_NOT_EDITABLE',
+      message: "This expense's split can't be edited yet.",
+    })
+    nav.search = `edit=${exactCab.id}`
+    render(<Page activity={[exactCab]} splitTypes={ALL} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    const unconfirmed = await within(sheet).findByText(
+      /couldn't confirm the save/,
+    )
+    expect(unconfirmed).toHaveFocus()
+    // A real retry: the same request (same id) again.
+    await user.click(within(sheet).getByRole('button', { name: 'Try again' }))
+    expect(actions.update).toHaveBeenCalledTimes(2)
+    expect(actions.update.mock.calls[1]![1]).toEqual(
+      actions.update.mock.calls[0]![1],
+    )
+    const refusal = await within(sheet).findByText(
+      "This expense's split can't be edited yet.",
+    )
+    expect(refusal).toHaveFocus()
+    expect(yourBalance()).toHaveTextContent('$3.00')
+    expect(
+      Object.keys(localStorage).filter((k) => k.includes('edit-expense')),
+    ).toEqual([])
+    // Not retried: the next save is a new request (a new id).
+    expect(
+      within(sheet).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull()
+  })
+
+  it('a pending edit blocks editing or deleting that expense again, and reopening it', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    // Closed while the save is in flight (Escape, Close).
+    nav.search = ''
+    rerender(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    const busy = 'Saving changes to this expense…'
+    for (const name of ['Edit Dinner', 'Delete Dinner']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toBeDisabled()
+      expect(button).toHaveAccessibleDescription(busy)
+    }
+    // Back to ?edit=: the editor waits instead of starting from old values.
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(sheet).toHaveTextContent(busy)
+    expect(within(sheet).queryByLabelText('Amount')).toBeNull()
+    // Refused: rolled back, and the editor opens.
+    await act(async () =>
+      resolve({ status: 'rejected', code: 'NOT_A_MEMBER', message: 'x' }),
+    )
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Edit expense' }),
+      ).getByLabelText('Amount'),
+    ).toHaveValue('30.00')
+    // Open in the editor now: its row can't delete it meanwhile.
+    const del = screen.getByRole('button', { name: 'Delete Dinner' })
+    expect(del).toBeDisabled()
+    expect(del).toHaveAccessibleDescription(
+      'Close the editor to delete this expense.',
+    )
+    // The reopened editor's own save keeps it mounted (it no longer waits),
+    // and its refusal keeps the draft and focuses the field.
+    actions.update.mockResolvedValue({
+      status: 'rejected',
+      code: 'DESCRIPTION_INVALID',
+      field: 'description',
+      message: 'Add a description.',
+    })
+    const reopened = screen.getByRole('region', { name: 'Edit expense' })
+    await user.clear(within(reopened).getByLabelText('Amount'))
+    await user.type(within(reopened).getByLabelText('Amount'), '45')
+    await user.click(
+      within(reopened).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(within(reopened).getByLabelText('Description')).toHaveFocus(),
+    )
+    expect(reopened).toBeInTheDocument()
+    expect(reopened).toHaveTextContent('Add a description.')
+    expect(reopened).not.toHaveTextContent(busy)
+    expect(within(reopened).getByLabelText('Amount')).toHaveValue('45')
+    expect(actions.update).toHaveBeenCalledTimes(2)
+  })
+
+  it('a held save blocks every sheet that would replace the editor', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} settle entryButtons />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    const wait = 'Wait until the open edit has saved.'
+    // Add expense, Record a payment: nothing opens, and it says why.
+    await user.click(document.getElementById('main-add')!)
+    await user.click(document.getElementById('record-payment-button')!)
+    expect(nav.push).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(
+        document.querySelector('p[aria-live="polite"][aria-atomic="true"]'),
+      ).toHaveTextContent(wait),
+    )
+    // Another expense's Edit: disabled, with the reason.
+    await openRow(user, 'Taxi')
+    const editTaxi = screen.getByRole('button', { name: 'Edit Taxi' })
+    expect(editTaxi).toBeDisabled()
+    expect(editTaxi).toHaveAccessibleDescription(wait)
+    expect(nav.push).not.toHaveBeenCalled()
+    // The refusal lands on the still-open editor.
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'DESCRIPTION_INVALID',
+        field: 'description',
+        message: 'Add a description.',
+      }),
+    )
+    expect(within(sheet).getByLabelText('Description')).toHaveFocus()
+    // Answered: the sheets open again.
+    expect(screen.getByRole('button', { name: 'Edit Taxi' })).toBeEnabled()
+    await user.click(document.getElementById('main-add')!)
+    expect(nav.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('while a save is in flight the editor stays: Close disabled, Escape ignored, no second send', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const close = within(sheet).getByRole('button', {
+      name: 'Close the edit expense form',
+    })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(close).toBeDisabled()
+    await user.keyboard('{Escape}')
+    await user.click(within(sheet).getByRole('button', { name: /Sav/ }))
+    expect(nav.replace).not.toHaveBeenCalled()
+    expect(actions.update).toHaveBeenCalledTimes(1)
+    // The refusal lands on the open editor, focused on its field.
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'DESCRIPTION_INVALID',
+        field: 'description',
+        message: 'Add a description.',
+      }),
+    )
+    expect(within(sheet).getByLabelText('Description')).toHaveFocus()
+    expect(close).toBeEnabled()
+    await user.click(close)
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+  })
+
+  it('a held delete: the editor opened meanwhile waits, and the row comes back on refusal', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.deleteExpense.mockReturnValue(new Promise((r) => (resolve = r)))
+    const { rerender } = render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    // A stale ?edit= link to it while the delete is in flight.
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(sheet).toHaveTextContent('Saving changes to this expense…')
+    expect(
+      within(sheet).queryByRole('button', { name: 'Save changes' }),
+    ).toBeNull()
+    expect(actions.update).not.toHaveBeenCalled()
+    await act(async () =>
+      resolve({ status: 'rejected', code: 'NOT_A_MEMBER', message: 'x' }),
+    )
+    expect(within(activityList()).getByText('Dinner')).toBeVisible()
+    expect(actions.update).not.toHaveBeenCalled()
+  })
+
+  it('the expense open in the editor cannot be deleted from its row', async () => {
+    const user = userEvent.setup()
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    const del = screen.getByRole('button', { name: 'Delete Dinner' })
+    expect(del).toBeDisabled()
+    expect(del).toHaveAccessibleDescription(
+      'Close the editor to delete this expense.',
+    )
+    // Another expense still can be.
+    await openRow(user, 'Taxi')
+    expect(screen.getByRole('button', { name: 'Delete Taxi' })).toBeEnabled()
+  })
+
+  it('an edit held in flight keeps its split type and inputs, and rolls them back', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${exactCab.id}`
+    render(<Page activity={[exactCab]} splitTypes={ALL} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: /Split by exact amounts/ }),
+    )
+    const alex = within(sheet).getByLabelText(/Alex/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    await user.clear(alex)
+    await user.type(alex, '6')
+    const ben = within(sheet).getByLabelText(/Ben/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    await user.clear(ben)
+    await user.type(ben, '4')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    // The optimistic row still says Exact (not equal) at 6 / 4.
+    const row = within(activityList()).getByText('Cab').closest('li')!
+    expect(within(row).getByText('Exact')).toBeVisible()
+    expect(row).toHaveTextContent('$6.00')
+    expect(row).toHaveTextContent('$4.00')
+    await act(async () =>
+      resolve({ status: 'rejected', code: 'NOT_A_MEMBER', message: 'x' }),
+    )
+    const back = within(activityList()).getByText('Cab').closest('li')!
+    expect(within(back).getByText('Exact')).toBeVisible()
+    expect(back).toHaveTextContent('$7.00')
+    expect(back).toHaveTextContent('$3.00')
+  })
+
+  it.each([
+    {
+      type: 'exact',
+      button: 'Exact amounts',
+      alex: '010',
+      ben: '',
+      want: ['10.00', '0.00'],
+    },
+    {
+      type: 'percentage',
+      button: 'Percentages',
+      alex: '100',
+      ben: '',
+      want: ['100', '0'],
+    },
+    {
+      type: 'shares',
+      button: 'Shares',
+      alex: '02',
+      ben: '',
+      want: ['2', '0'],
+    },
+  ])(
+    'a saved $type edit with a blank zero and a leading zero reopens with its values and version before the snapshot catches up',
+    async ({ button, alex, ben, want }) => {
+      const user = userEvent.setup()
+      actions.update.mockResolvedValue({
+        status: 'saved',
+        result: {
+          expense_id: exactCab.id,
+          replayed: false,
+          ledger_revision: '6',
+          currency: 'USD',
+          amount_minor: '1000',
+          group_amount_minor: '1000',
+          version: 3,
+          shares: [],
+        },
+      })
+      nav.search = `edit=${exactCab.id}`
+      const { rerender } = render(
+        <Page activity={[exactCab]} splitTypes={ALL} />,
+      )
+      const sheet = screen.getByRole('region', { name: 'Edit expense' })
+      await user.click(within(sheet).getByRole('button', { name: /^Split by/ }))
+      await user.click(within(sheet).getByRole('radio', { name: button }))
+      const field = (name: RegExp) =>
+        within(
+          screen.getByRole('region', { name: 'Edit expense' }),
+        ).getByLabelText(name, {
+          selector: 'input[type="text"], input:not([type])',
+        })
+      await user.clear(field(/Alex/))
+      if (alex) await user.type(field(/Alex/), alex)
+      await user.clear(field(/Ben/))
+      if (ben) await user.type(field(/Ben/), ben)
+      await user.click(
+        within(sheet).getByRole('button', { name: 'Save changes' }),
+      )
+      await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+      expect(actions.update).toHaveBeenCalledTimes(1)
+      // Saved (revision 6) but the snapshot is still at 5: the optimistic
+      // row holds the inputs as the snapshot will, so it stays editable
+      // (an unreadable input would gate it as "only equal splits").
+      nav.search = ''
+      rerender(<Page activity={[exactCab]} splitTypes={ALL} />)
+      await openRow(user, 'Cab')
+      const edit = screen.getByRole('button', { name: 'Edit Cab' })
+      expect(edit).toBeEnabled()
+      expect(edit).not.toHaveAccessibleDescription()
+      await user.click(edit)
+      expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${exactCab.id}`, {
+        scroll: false,
+      })
+      // Reopened before the snapshot catches up: the form holds the saved
+      // values, and its next save is sent against the version the RPC
+      // returned (3), not the snapshot's (2).
+      nav.search = `edit=${exactCab.id}`
+      rerender(<Page activity={[exactCab]} splitTypes={ALL} />)
+      const again = screen.getByRole('region', { name: 'Edit expense' })
+      expect(within(again).getByLabelText('Amount')).toHaveValue('10.00')
+      await user.click(within(again).getByRole('button', { name: /^Split by/ }))
+      expect(field(/Alex/)).toHaveValue(want[0])
+      expect(field(/Ben/)).toHaveValue(want[1])
+      await user.click(
+        within(again).getByRole('button', { name: 'Save changes' }),
+      )
+      expect(actions.update).toHaveBeenCalledTimes(2)
+      expect(actions.update.mock.calls[1]![1]).toMatchObject({
+        p_expected_version: 3,
+        p_split_type: actions.update.mock.calls[0]![1].p_split_type,
+        p_split_values: actions.update.mock.calls[0]![1].p_split_values,
+      })
+    },
+  )
+
+  it('a restored retry that no longer allocates changes no balance or suggestion while held, and is sent as stored', async () => {
+    const user = userEvent.setup()
+    const GONE = id(3)
+    const stored = {
+      p_group_id: group.id,
+      p_request_id: id(78),
+      p_amount_minor: '9000',
+      p_currency: 'USD',
+      p_payer_member_id: ALEX,
+      // A participant no longer in the group: no allocation here.
+      p_participant_ids: [ALEX, BEN, GONE],
+      p_occurred_on: '2024-03-10',
+      p_category_id: FOOD,
+      p_description: 'Dinner',
+      p_notes: null,
+      p_split_type: 'equal',
+      p_expense_id: dinner.id,
+      p_expected_version: 2,
+    }
+    localStorage.setItem(
+      `expense-splitter:edit-expense:${dinner.id}:${ctx.userId}:${ctx.groupId}:${stored.p_request_id}`,
+      JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
+    )
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} settle />)
+    const before = yourBalance().textContent
+    const nets = screen.getByTestId('settle-nets').textContent
+    const suggestions = screen.getByRole('region', {
+      name: /Suggested settlements/,
+    }).textContent
+    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(actions.update).toHaveBeenCalledWith(ctx.userId, stored)
+    expect(yourBalance().textContent).toBe(before)
+    expect(screen.getByTestId('settle-nets').textContent).toBe(nets)
+    expect(
+      screen.getByRole('region', { name: /Suggested settlements/ }).textContent,
+    ).toBe(suggestions)
+    // Still in flight: the row's controls wait for it.
+    await openRow(user, 'Dinner')
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toBeDisabled()
+    // Saved: with no row to show, editing stays blocked until the snapshot
+    // has it, so focus can't go to the disabled Edit: the Activity heading.
+    await act(async () =>
+      resolve({
+        status: 'saved',
+        result: {
+          expense_id: dinner.id,
+          replayed: false,
+          ledger_revision: '6',
+          currency: 'USD',
+          amount_minor: '9000',
+          group_amount_minor: '9000',
+          version: 3,
+          shares: [],
+        },
+      }),
+    )
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    nav.search = ''
+    rerender(<Page activity={snapshot} settle />)
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus(),
+    )
+    const edit = screen.getByRole('button', { name: 'Edit Dinner' })
+    expect(edit).toBeDisabled()
+    expect(edit).toHaveAccessibleDescription('Saving changes to this expense…')
+    // The snapshot reaches revision 6: editing is available again.
+    const reconciled = snapshot.map((a) =>
+      a.id === dinner.id ? { ...dinner, amount: 9000n, version: 3 } : a,
+    )
+    rerender(<Page activity={reconciled} revision="6" settle />)
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toBeEnabled()
+  })
+
+  it('a stale ?edit= link to an expense whose delete was acknowledged says it is gone', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValue({
+      status: 'deleted',
+      result: { expense_id: dinner.id, replayed: false, ledger_revision: '6' },
+    })
+    const { rerender } = render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    await waitFor(() => expect(actions.deleteExpense).toHaveBeenCalled())
+    // Before the snapshot (still at 5) catches up.
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(sheet).toHaveTextContent(
+      'This expense no longer exists. Someone may have deleted it.',
+    )
+    expect(within(sheet).queryByLabelText('Amount')).toBeNull()
+    expect(
+      within(sheet).queryByRole('button', { name: 'Save changes' }),
+    ).toBeNull()
+  })
+
+  it('the settle form caps payments with the same overlaid balances the suggestions use', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockReturnValue(new Promise(() => {}))
+    render(<Page activity={snapshot} settle />)
+    const nets = () => screen.getByTestId('settle-nets')
+    // Snapshot: Alex +5, Ben -5.
+    expect(nets()).toHaveTextContent('Alex 500; Ben -500')
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    // Without Dinner (Alex paid 30, split 15/15): Alex -10, Ben +10.
+    expect(nets()).toHaveTextContent('Alex -1000; Ben 1000')
+    expect(yourBalance()).toHaveTextContent('$10.00')
+    const suggested = screen.getByRole('region', {
+      name: /Suggested settlements/,
+    })
+    expect(suggested).toHaveTextContent('$10.00')
+  })
+
+  it('shows no controls until the snapshot says the RPCs exist', async () => {
+    const user = userEvent.setup()
+    render(<Page activity={snapshot} enabled={false} />)
+    await openRow(user, 'Dinner')
+    expect(screen.queryByRole('button', { name: /Edit|Delete/ })).toBeNull()
+  })
+
+  it('a settlement stays deletable with no expenses left', () => {
+    render(<Page activity={[payback]} />)
+    expect(
+      screen.getByRole('button', { name: /Delete settlement/ }),
+    ).toBeVisible()
+  })
+
+  it('saves optimistically against the version it opened, then closes', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const amount = within(sheet).getByLabelText('Amount')
+    expect(amount).toHaveValue('30.00')
+    expect(amount).toHaveFocus()
+    expect(sheet).toHaveTextContent(
+      'A settlement was recorded after this expense',
+    )
+    await user.clear(amount)
+    await user.type(amount, '50')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+
+    // The row and the balance change before the server answers.
+    expect(within(activityList()).getByText('$50.00')).toBeVisible()
+    // Alex: paid 50, owes 25 + 5, received 5 → +15.
+    expect(yourBalance()).toHaveTextContent('$15.00')
+    expect(actions.update).toHaveBeenCalledWith(ctx.userId, {
+      p_group_id: group.id,
+      p_request_id: expect.any(String),
+      p_amount_minor: '5000',
+      p_currency: 'USD',
+      p_payer_member_id: ALEX,
+      p_participant_ids: [ALEX, BEN],
+      p_occurred_on: '2024-03-10',
+      p_category_id: FOOD,
+      p_description: 'Dinner',
+      p_notes: null,
+      p_split_type: 'equal',
+      p_expense_id: dinner.id,
+      p_expected_version: 2,
+    })
+    await act(async () =>
+      resolve({
+        status: 'saved',
+        result: {
+          expense_id: dinner.id,
+          replayed: false,
+          ledger_revision: '6',
+          currency: 'USD',
+          amount_minor: '5000',
+          group_amount_minor: '5000',
+          version: 3,
+          shares: [],
+        },
+      }),
+    )
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+  })
+
+  it('rolls the row and balances back when the save is refused', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue({
+      status: 'rejected',
+      code: 'DESCRIPTION_INVALID',
+      field: 'description',
+      message: 'Add a description.',
+    })
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.clear(within(sheet).getByLabelText('Amount'))
+    await user.type(within(sheet).getByLabelText('Amount'), '50')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(within(sheet).getByLabelText('Description')).toHaveFocus(),
+    )
+    expect(within(activityList()).getByText('$30.00')).toBeVisible()
+    expect(yourBalance()).toHaveTextContent('$5.00')
+    // The draft is kept.
+    expect(within(sheet).getByLabelText('Amount')).toHaveValue('50')
+  })
+
+  it('on a conflict, shows what saving mine overwrites, then saves against the latest version', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.clear(within(sheet).getByLabelText('Amount'))
+    await user.type(within(sheet).getByLabelText('Amount'), '50')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    const panel = await screen.findByRole('group', {
+      name: 'Conflicting change',
+    })
+    expect(panel).toHaveTextContent('Loading their version')
+    expect(nav.refresh).toHaveBeenCalled()
+    expect(within(activityList()).getByText('$30.00')).toBeVisible()
+
+    // The refresh brings their version (v3): they renamed it.
+    const theirs = { ...dinner, description: 'Dinner at Ichiran', version: 3 }
+    rerender(<Page activity={[payback, taxi, theirs]} revision="6" />)
+    const table = within(panel).getByRole('table', {
+      name: 'Saving yours replaces their values:',
+    })
+    expect(
+      within(table).getByRole('row', { name: /Amount/ }),
+    ).toHaveTextContent('Amount$30.00$50.00')
+    expect(
+      within(table).getByRole('row', { name: /Description/ }),
+    ).toHaveTextContent('DescriptionDinner at IchiranDinner')
+    // Still my draft.
+    expect(within(sheet).getByLabelText('Amount')).toHaveValue('50')
+
+    actions.update.mockReturnValue(new Promise(() => {}))
+    await user.click(
+      within(panel).getByRole('button', { name: 'Save mine anyway' }),
+    )
+    expect(actions.update).toHaveBeenLastCalledWith(
+      ctx.userId,
+      expect.objectContaining({
+        p_expected_version: 3,
+        p_description: 'Dinner',
+        p_amount_minor: '5000',
+      }),
+    )
+  })
+
+  it('"Use theirs" loads the latest version into the form', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.type(within(sheet).getByLabelText('Description'), '!')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    await screen.findByRole('group', { name: 'Conflicting change' })
+    const theirs = { ...dinner, description: 'Dinner at Ichiran', version: 3 }
+    rerender(<Page activity={[payback, taxi, theirs]} revision="6" />)
+    await user.click(screen.getByRole('button', { name: 'Use theirs' }))
+    expect(within(sheet).getByLabelText('Description')).toHaveValue(
+      'Dinner at Ichiran',
+    )
+    expect(
+      screen.queryByRole('group', { name: 'Conflicting change' }),
+    ).toBeNull()
+  })
+
+  it('says so when the expense was deleted meanwhile', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue({ status: 'gone' })
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(
+      await screen.findByRole('group', { name: 'Conflicting change' }),
+    ).toHaveTextContent(
+      'Someone deleted this expense while you were editing it.',
+    )
+  })
+})
+
+describe('review round 1', () => {
+  const saved = (version = 3) => ({
+    status: 'saved',
+    result: {
+      expense_id: dinner.id,
+      replayed: false,
+      ledger_revision: '6',
+      currency: 'USD',
+      amount_minor: '5000',
+      group_amount_minor: '5000',
+      version,
+      shares: [],
+    },
+  })
+
+  it('a late save of A neither closes B nor rebuilds the URL from old params', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    // The user moves on to another expense while A is saving.
+    nav.search = `edit=${taxi.id}&from=2024-01-01`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(within(sheet).getByLabelText('Description')).toHaveValue('Taxi')
+    await act(async () => resolve(saved()))
+    expect(nav.replace).not.toHaveBeenCalled()
+    expect(within(sheet).getByLabelText('Description')).toHaveValue('Taxi')
+  })
+
+  it('closing after a save keeps the current query', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue(saved())
+    nav.search = `from=2024-01-01&edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(nav.replace).toHaveBeenCalledWith('/groups/g1?from=2024-01-01', {
+        scroll: false,
+      }),
+    )
+  })
+
+  it('an unconfirmed edit survives a reload and is retried with the same id and payload', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({ status: 'unknown' })
+    nav.search = `edit=${dinner.id}`
+    const first = render(<Page activity={snapshot} />)
+    const amount = () => screen.getByLabelText('Amount')
+    await user.clear(amount())
+    await user.type(amount(), '50')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText(/couldn't confirm the save/)
+    const sentArgs = actions.update.mock.calls[0]![1]
+    first.unmount()
+
+    actions.update.mockReturnValue(new Promise(() => {}))
+    render(<Page activity={snapshot} />)
+    await waitFor(() => expect(amount()).toHaveValue('50.00'))
+    expect(screen.getByText(/earlier save of these changes/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(actions.update).toHaveBeenLastCalledWith(ctx.userId, sentArgs)
+  })
+
+  it('an edited draft after an unknown outcome is validated first, never built', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({ status: 'unknown' })
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText(/couldn't confirm the save/)
+    await user.clear(screen.getByLabelText('Amount'))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.getByLabelText('Amount')).toHaveFocus())
+    expect(screen.getByLabelText('Amount')).toHaveAccessibleDescription(/./)
+    expect(actions.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('a delete retried after an unknown outcome reuses its request', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValueOnce({ status: 'unknown' })
+    const first = render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    await screen.findByRole('group', { name: 'Change not made' })
+    const sentArgs = actions.deleteExpense.mock.calls[0]![1]
+    first.unmount()
+
+    actions.deleteExpense.mockReturnValue(new Promise(() => {}))
+    render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    expect(actions.deleteExpense).toHaveBeenLastCalledWith(ctx.userId, sentArgs)
+  })
+
+  it('an edit that leaves the filtered results leaves the list at once', async () => {
+    const user = userEvent.setup()
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${dinner.id}`
+    render(
+      <Page
+        activity={snapshot}
+        filters={{ ...DEFAULT_FILTERS, category: 'Food & Drink' }}
+      />,
+    )
+    expect(within(activityList()).getByText('Dinner')).toBeVisible()
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.selectOptions(within(sheet).getByLabelText('Category'), 'Gear')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    expect(within(activityList()).getByText('Taxi')).toBeVisible()
+  })
+
+  it('the covered sticky Add button is inert while the edit sheet is open', () => {
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    expect(document.getElementById('sticky-add')).toHaveAttribute('inert')
+  })
+
+  it('and not while no sheet is open', () => {
+    render(<Page activity={snapshot} />)
+    expect(document.getElementById('sticky-add')).not.toHaveAttribute('inert')
+  })
+})
+
+describe('review round 2', () => {
+  const conflictAt = (currentVersion: number | null) => ({
+    status: 'conflict',
+    currentVersion,
+  })
+  const restore = (args: Record<string, unknown>) =>
+    localStorage.setItem(
+      `expense-splitter:edit-expense:${dinner.id}:${ctx.userId}:${ctx.groupId}:${args.p_request_id}`,
+      JSON.stringify({
+        userId: ctx.userId,
+        args,
+        sentAt: '2024-12-01T00:00:00Z',
+      }),
+    )
+  const v1Request = {
+    p_group_id: group.id,
+    p_request_id: id(77),
+    p_amount_minor: '4000',
+    p_currency: 'USD',
+    p_payer_member_id: ALEX,
+    p_participant_ids: [ALEX, BEN],
+    p_occurred_on: '2024-03-10',
+    p_category_id: FOOD,
+    p_description: 'Dinner',
+    p_notes: null,
+    p_split_type: 'equal',
+    p_expense_id: dinner.id,
+    p_expected_version: 1,
+  }
+  // The page already holds v2: someone else saved after the request.
+  const v2 = { ...dinner, description: 'Dinner (v2)', version: 2 }
+
+  it('an edited restored request is still sent against ITS version', async () => {
+    const user = userEvent.setup()
+    restore(v1Request)
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={[payback, taxi, v2]} />)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Amount')).toHaveValue('40.00'),
+    )
+    await user.clear(screen.getByLabelText('Amount'))
+    await user.type(screen.getByLabelText('Amount'), '45')
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(actions.update).toHaveBeenLastCalledWith(
+      ctx.userId,
+      expect.objectContaining({
+        p_amount_minor: '4500',
+        p_expected_version: 1,
+        p_request_id: expect.not.stringMatching(id(77)),
+      }),
+    )
+  })
+
+  it.each([
+    ['with', 2],
+    ['without', null],
+  ])(
+    'a restored request refused against an already-loaded newer version shows their values at once (%s the current version)',
+    async (_, current) => {
+      const user = userEvent.setup()
+      restore(v1Request)
+      actions.update.mockResolvedValue(conflictAt(current))
+      nav.search = `edit=${dinner.id}`
+      render(<Page activity={[payback, taxi, v2]} />)
+      await waitFor(() =>
+        expect(screen.getByLabelText('Amount')).toHaveValue('40.00'),
+      )
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(actions.update).toHaveBeenLastCalledWith(ctx.userId, v1Request)
+      const panel = await screen.findByRole('group', {
+        name: 'Conflicting change',
+      })
+      expect(panel).not.toHaveTextContent('Loading their version')
+      expect(
+        within(panel).getByRole('row', { name: /Description/ }),
+      ).toHaveTextContent('Dinner (v2)')
+      actions.update.mockReturnValue(new Promise(() => {}))
+      await user.click(
+        within(panel).getByRole('button', { name: 'Save mine anyway' }),
+      )
+      expect(actions.update).toHaveBeenLastCalledWith(
+        ctx.userId,
+        expect.objectContaining({ p_expected_version: 2 }),
+      )
+    },
+  )
+
+  it('after an edit drops its row out of the filters, focus goes to the Activity heading', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue({
+      status: 'saved',
+      result: {
+        expense_id: dinner.id,
+        replayed: false,
+        ledger_revision: '6',
+        currency: 'USD',
+        amount_minor: '3000',
+        group_amount_minor: '3000',
+        version: 3,
+        shares: [],
+      },
+    })
+    nav.search = `edit=${dinner.id}`
+    const filters = { ...DEFAULT_FILTERS, category: 'Food & Drink' }
+    const { rerender } = render(<Page activity={snapshot} filters={filters} />)
+    await user.selectOptions(screen.getByLabelText('Category'), 'Gear')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+    // The router closes the sheet.
+    nav.search = ''
+    rerender(<Page activity={snapshot} filters={filters} />)
+    expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
+  })
+
+  it('reserves the room the mobile edit sheet covers, and gives it back', () => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as never
+    nav.search = `edit=${dinner.id}`
+    const { unmount } = render(<Page activity={snapshot} />)
+    expect(document.body.style.paddingBottom).toMatch(/px$/)
+    expect(document.documentElement.style.scrollPaddingBottom).toMatch(/px$/)
+    unmount()
+    expect(document.body.style.paddingBottom).toBe('')
+    expect(document.documentElement.style.scrollPaddingBottom).toBe('')
+  })
+})

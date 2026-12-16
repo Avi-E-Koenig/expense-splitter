@@ -174,6 +174,7 @@ function expense(
   const { participants = [ALEX, SAM], ...rest } = overrides
   return {
     kind: 'expense',
+    version: 1,
     id,
     description: id,
     payerId: ALEX,

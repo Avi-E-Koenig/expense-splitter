@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { useMemo, type ReactNode } from 'react'
 import type { SettleContext } from '@/lib/settlements/types'
 import { useLocalToday } from '../add-expense/group-entry'
+import { useOverlaidBalances } from '../edit/ledger-edit'
 import { SETTLE_VALUE, SettleProvider } from './settle-provider'
 
 /**
@@ -24,7 +25,22 @@ export function GroupSettleEntry({
 }) {
   const isOpen = useSearchParams().get('add') === SETTLE_VALUE
   const today = useLocalToday(ctx.today, isOpen)
-  const withToday = useMemo(() => ({ ...ctx, today }), [ctx, today])
+  // Each member's net through any pending edit or delete (#11): the same
+  // balances the suggestions and member list show.
+  const overlaid = useOverlaidBalances(null)
+  const withToday = useMemo(
+    () => ({
+      ...ctx,
+      today,
+      members: overlaid
+        ? ctx.members.map((m) => ({
+            ...m,
+            net: overlaid.get(m.id)?.net ?? m.net,
+          }))
+        : ctx.members,
+    }),
+    [ctx, today, overlaid],
+  )
   return (
     <SettleProvider
       ctx={withToday}

@@ -9,8 +9,8 @@
  * Pure: no Supabase, no React. The page and the tests share it.
  */
 import { parseCurrency, type CurrencyCode } from '@/lib/money/currencies'
+import { snapshotVersion } from '@/lib/ledger/edit-contract'
 import { parseMinor } from '@/lib/money/decimal'
-
 export interface Group {
   id: string
   name: string
@@ -56,6 +56,12 @@ export interface Split {
   share: bigint
   /** Group currency. */
   owed: bigint
+  /**
+   * The snapshot's input_value (#10): what was typed for an exact (major
+   * units), percentage or shares split; null for equal. Absent from an
+   * older snapshot.
+   */
+  inputValue?: string | null
 }
 
 export interface ExpenseItem {
@@ -75,6 +81,8 @@ export interface ExpenseItem {
   notes: string | null
   category: { name: string; icon: string }
   splits: Split[]
+  /** For optimistic edits (#11): the version an update or delete expects. */
+  version: number
 }
 
 export interface SettlementItem {
@@ -184,6 +192,9 @@ export function parseSplitRow(value: unknown): Split {
     memberId: text(row, 'member_id'),
     share: amount(row, 'share_minor'),
     owed: amount(row, 'owed_minor'),
+    ...('input_value' in row && {
+      inputValue: optionalText(row, 'input_value'),
+    }),
   }
 }
 
@@ -209,6 +220,7 @@ export function parseExpenseRow(value: unknown): ExpenseItem {
     notes: optionalText(row, 'notes'),
     category: { name: text(category, 'name'), icon: text(category, 'icon') },
     splits: [],
+    version: snapshotVersion(row),
   }
 }
 
@@ -231,7 +243,7 @@ export function parseSettlementRow(value: unknown): SettlementItem {
 // Newest first. occurred_on is the date the user picked; created_at (the
 // real time, kept by the seed) orders a day's entries; the id makes ties
 // deterministic.
-function newestFirst(
+export function newestFirst(
   a: { occurredOn: string; createdAt: string; id: string },
   b: { occurredOn: string; createdAt: string; id: string },
 ): number {

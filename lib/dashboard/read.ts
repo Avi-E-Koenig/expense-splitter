@@ -13,6 +13,7 @@
  * balance depends on.
  */
 import { splitTypesOf, type SplitType } from '@/lib/expenses/split-contract'
+import { snapshotLedgerEdit } from '@/lib/ledger/edit-contract'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAll, type Page } from './paginate'
 import {
@@ -49,6 +50,8 @@ export interface Dashboard {
   group: Group
   /** groups.ledger_revision as of this read (decimal string). */
   ledgerRevision: string
+  /** The edit/delete RPCs exist (#11: snapshot capabilities.ledger_edit). */
+  ledgerEdit: boolean
   members: Member[]
   activity: ActivityItem[]
   /** One per member, checked; null when the ledger doesn't reconcile. */
@@ -164,6 +167,7 @@ export async function readDashboard(
   return {
     group: parseGroupRow(groupRow),
     ledgerRevision: revision(groupRow),
+    ledgerEdit: snapshotLedgerEdit(snapshot),
     members: all,
     balances: checkedBalances(all, snapshot),
     activity: buildActivity(

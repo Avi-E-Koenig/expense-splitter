@@ -1,7 +1,7 @@
 'use server'
 
-import { splitArgsShape } from '@/lib/expenses/split-contract'
 import { revalidatePath } from 'next/cache'
+import { isSaveArgs } from '@/lib/expenses/args'
 import { outcomeOfError } from '@/lib/expenses/outcome'
 import type {
   SaveExpenseArgs,
@@ -29,7 +29,7 @@ export async function saveExpenseAction(
   expectedUserId: string,
   args: SaveExpenseArgs,
 ): Promise<SaveOutcome> {
-  if (!isArgs(args) || typeof expectedUserId !== 'string') {
+  if (!isSaveArgs(args) || typeof expectedUserId !== 'string') {
     return {
       status: 'rejected',
       code: 'BAD_REQUEST',
@@ -56,32 +56,6 @@ export async function saveExpenseAction(
   } catch {
     return { status: 'unknown' }
   }
-}
-
-// Runtime checks: an action's arguments come from the network, whatever
-// the TS types say. The RPC re-validates the values themselves.
-function isArgs(v: unknown): v is SaveExpenseArgs {
-  if (!v || typeof v !== 'object') return false
-  const a = v as Record<string, unknown>
-  const str = (k: string) => typeof a[k] === 'string'
-  return (
-    str('p_group_id') &&
-    UUID.test(a.p_group_id as string) &&
-    str('p_request_id') &&
-    UUID.test(a.p_request_id as string) &&
-    str('p_amount_minor') &&
-    str('p_currency') &&
-    str('p_payer_member_id') &&
-    Array.isArray(a.p_participant_ids) &&
-    a.p_participant_ids.length <= 20 &&
-    a.p_participant_ids.every((x) => typeof x === 'string') &&
-    str('p_occurred_on') &&
-    str('p_category_id') &&
-    str('p_description') &&
-    (a.p_notes === null || str('p_notes')) &&
-    // Equal sends no split keys; a non-equal split sends both (#10).
-    Object.keys(a).length === 10 + (splitArgsShape(a) ?? NaN)
-  )
 }
 
 // The result is checked in full before the client sees "saved": the form

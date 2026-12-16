@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useRef } from 'react'
 import { ExpenseForm } from './expense-form'
+import { useLedgerEdit } from '../edit/ledger-edit'
 import { useSettleIfAny } from '../settle/settle-provider'
 import { ADD_BUTTON_ID, useEntry } from './entry-provider'
+import { useSheetRoom } from '../sheet-room'
 
 /**
  * The form's container, open while the URL says ?add=expense.
@@ -30,27 +32,7 @@ export function ExpenseSheet() {
     ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
   }, [e.isOpen])
 
-  useEffect(() => {
-    if (!e.isOpen || !ref.current) return
-    const root = document.documentElement
-    const body = document.body
-    const sync = () => {
-      const small =
-        window.matchMedia?.('(max-width: 63.999rem)').matches ?? false
-      const height = small ? `${ref.current?.offsetHeight ?? 0}px` : ''
-      root.style.scrollPaddingBottom = height
-      body.style.paddingBottom = height
-    }
-    sync()
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
-    observer?.observe(ref.current)
-    return () => {
-      observer?.disconnect()
-      root.style.scrollPaddingBottom = ''
-      body.style.paddingBottom = ''
-    }
-  }, [e.isOpen])
+  useSheetRoom(ref, e.isOpen)
 
   if (!e.isOpen) return null
   return (
@@ -93,18 +75,19 @@ export function AddExpenseButton({
   className?: string
   /**
    * For a copy an open sheet covers (the sticky mobile one): out of the
-   * tab order and the accessibility tree while either form (add expense,
-   * record a payment) is open.
+   * tab order and the accessibility tree while any sheet (add expense,
+   * record a payment, edit an expense) is open.
    */
   inertWhileOpen?: boolean
 }) {
   const e = useEntry()
-  // Either sheet covers it below lg: the settle sheet too.
+  // Any sheet covers it below lg: settle and edit (#11) too.
   const settleOpen = useSettleIfAny()?.isOpen ?? false
+  const editOpen = Boolean(useLedgerEdit()?.editingId)
   return (
     <button
       id={id}
-      inert={inertWhileOpen && (e.isOpen || settleOpen)}
+      inert={inertWhileOpen && (e.isOpen || settleOpen || editOpen)}
       type="button"
       aria-expanded={e.isOpen}
       onClick={(ev) => (e.isOpen ? e.close() : e.open(ev.currentTarget))}

@@ -21,6 +21,8 @@ export interface DashboardGuests {
    * nothing they save shows up in the read-only specs' groups.
    */
   writers: Guest[]
+  /** Guests the edit/delete specs (#11) change: one per test. */
+  editors: Guest[]
   /** The same for the settle spec (#9): one per test. */
   settlers: Guest[]
   splitters: Guest[]

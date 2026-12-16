@@ -29,6 +29,8 @@ setup('seed the dashboard guests', async () => {
   const extreme = await addExtremeGroup(owner.userId)
   const writers = []
   for (let i = 0; i < WRITERS; i++) writers.push(await seededGuest())
+  const editors = []
+  for (let i = 0; i < EDITORS; i++) editors.push(await seededGuest())
   const settlers = []
   for (let i = 0; i < SETTLERS; i++) settlers.push(await seededGuest())
   const splitters = []
@@ -37,6 +39,7 @@ setup('seed the dashboard guests', async () => {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
     stranger,
     writers,
+    editors,
     settlers,
     splitters,
   }
@@ -52,6 +55,8 @@ setup('seed the dashboard guests', async () => {
 
 /** One per test in dashboard-add-expense.spec.ts. */
 const WRITERS = 7
+/** One per test in dashboard-edit.spec.ts (#11). */
+const EDITORS = 8
 /** One per test in dashboard-settle.spec.ts and dashboard-suggestions.spec.ts (the last). */
 const SETTLERS = 4
 /** One per test in dashboard-split.spec.ts. */
