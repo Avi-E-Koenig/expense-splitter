@@ -39,6 +39,7 @@ import { GroupHeader } from '../_components/group-header'
 import { GroupWelcome } from '../_components/group-welcome'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
+import { RememberGroup } from '../_components/remember-group'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
 import { SettleSuggestions } from '../_components/settle/suggestions'
@@ -132,6 +133,8 @@ async function Dashboard({
   // right column (below lg it slides up over the page instead).
   const page = (
     <>
+      {/* The next sign-in on this device lands here (#51). */}
+      <RememberGroup groupId={id} />
       <GroupHeader
         group={group}
         members={members}
