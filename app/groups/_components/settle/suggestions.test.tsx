@@ -56,6 +56,9 @@ const members: Member[] = [
     sortOrder: 0,
     removed: false,
     isYou: true,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
   },
   {
     id: BEN,
@@ -64,6 +67,9 @@ const members: Member[] = [
     sortOrder: 1,
     removed: false,
     isYou: false,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
   },
   {
     id: CHLOE,
@@ -72,6 +78,9 @@ const members: Member[] = [
     sortOrder: 2,
     removed: false,
     isYou: false,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
   },
 ]
 
@@ -305,6 +314,9 @@ describe('the pictures at a full group', () => {
       sortOrder: i,
       removed: false,
       isYou: i === 0,
+      linked: false,
+      accountDeleted: false,
+      invitePending: false,
     }))
     // Everyone owes their neighbour: arrows between the closest nodes.
     const activity: ActivityItem[] = many.map((m, i) =>

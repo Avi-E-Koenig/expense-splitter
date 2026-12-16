@@ -14,6 +14,7 @@ const action = {
   removeMemberAction: vi.fn(),
   renameMemberAction: vi.fn(),
   restoreMemberAction: vi.fn(),
+  setMemberEmailAction: vi.fn(),
   updateGroupAction: vi.fn(),
   deleteGroupAction: vi.fn(),
   createGroupAction: vi.fn(),
@@ -39,6 +40,9 @@ const member = (over: Partial<ManagedMember>): ManagedMember => ({
   isYou: false,
   balance: '$0.00',
   settled: true,
+  linked: false,
+  accountDeleted: false,
+  invitePending: false,
   ...over,
 })
 
@@ -54,7 +58,14 @@ describe('MembersManager', () => {
     member({ id: 'm3', name: 'Jo', removed: true }),
   ]
   const renderIt = () =>
-    render(<MembersManager userId={USER} groupId={GROUP} members={members} />)
+    render(
+      <MembersManager
+        userId={USER}
+        groupId={GROUP}
+        members={members}
+        guest={false}
+      />,
+    )
 
   it('offers Remove only at a zero balance, and says why otherwise', () => {
     renderIt()
@@ -185,6 +196,7 @@ describe('MembersManager', () => {
     // The page refreshed with the new name (a rename saved meanwhile).
     rerender(
       <MembersManager
+        guest={false}
         userId={USER}
         groupId={GROUP}
         members={members.map((m) => (m.id === 'm1' ? { ...m, name: 'Al' } : m))}
@@ -240,6 +252,7 @@ describe('MembersManager', () => {
     // The refresh moves Alex to the removed list.
     rerender(
       <MembersManager
+        guest={false}
         userId={USER}
         groupId={GROUP}
         members={members.map((m) =>
@@ -265,6 +278,7 @@ describe('MembersManager', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Restore Jo' }))
     rerender(
       <MembersManager
+        guest={false}
         userId={USER}
         groupId={GROUP}
         members={members.map((m) =>

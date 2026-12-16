@@ -92,7 +92,11 @@ export function useWrite<A extends { p_request_id: string }>(
   return { submit, pending, rejection, unconfirmed, reset }
 }
 
-/** A write's form-level message (no field), announced. */
+/**
+ * A write's form-level message (no field), announced. Always mounted and,
+ * while empty, only visually hidden (never display:none), so it stays in
+ * the accessibility tree and its first message is said.
+ */
 export function WriteStatus({
   rejection,
   unconfirmed,
@@ -106,7 +110,7 @@ export function WriteStatus({
       ? rejection.message
       : null
   return (
-    <div role="alert" className="empty:hidden">
+    <div role="alert" className="empty:sr-only">
       {text && (
         <p className="rounded-md border border-warning p-3 text-sm">{text}</p>
       )}

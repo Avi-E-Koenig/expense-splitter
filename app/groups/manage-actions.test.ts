@@ -67,6 +67,19 @@ const cases = [
       p_request_id: REQ,
       p_name: 'Kai',
       p_avatar_color: '#14B8A6',
+      p_email: null,
+    },
+    { ...memberResult, restored: false },
+  ],
+  [
+    'addMemberAction',
+    'add_member',
+    {
+      p_group_id: GROUP,
+      p_request_id: REQ,
+      p_name: 'Kai',
+      p_avatar_color: '#14B8A6',
+      p_email: 'kai@example.com',
     },
     { ...memberResult, restored: false },
   ],
@@ -87,6 +100,28 @@ const cases = [
     'remove_member',
     { p_group_id: GROUP, p_request_id: REQ, p_member_id: MEMBER },
     memberResult,
+  ],
+  [
+    'setMemberEmailAction',
+    'set_member_email',
+    {
+      p_group_id: GROUP,
+      p_request_id: REQ,
+      p_member_id: MEMBER,
+      p_email: 'kai@example.com',
+    },
+    { ...memberResult, invite_pending: true },
+  ],
+  [
+    'setMemberEmailAction',
+    'set_member_email',
+    {
+      p_group_id: GROUP,
+      p_request_id: REQ,
+      p_member_id: MEMBER,
+      p_email: null,
+    },
+    { ...memberResult, invite_pending: false },
   ],
 ] as const
 
@@ -126,7 +161,7 @@ describe.each(cases)('%s', (name, rpcName, args, result) => {
 })
 
 describe('session checks', () => {
-  const args = cases[6][2]
+  const args = cases.find((c) => c[1] === 'remove_member')![2]
 
   it('refuses without a session or as someone else, without calling', async () => {
     getClaims.mockResolvedValue({ data: null })
@@ -186,6 +221,61 @@ describe('session checks', () => {
     expect(
       await actions.removeMemberAction(USER, { ...args, p_member_id: 'x' }),
     ).toMatchObject({ code: 'BAD_REQUEST' })
+  })
+})
+
+describe('setMemberEmailAction (#19)', () => {
+  const args = {
+    p_group_id: GROUP,
+    p_request_id: REQ,
+    p_member_id: MEMBER,
+    p_email: 'kai@example.com',
+  }
+
+  it('is unknown when the result lacks invite_pending', async () => {
+    rpc.mockResolvedValue({ data: memberResult, error: null, status: 200 })
+    expect(await actions.setMemberEmailAction(USER, args)).toEqual({
+      status: 'unknown',
+    })
+  })
+
+  it('maps the email refusals to the email field, the rest to the form', async () => {
+    for (const [code, field] of [
+      ['EMAIL_INVALID', 'email'],
+      ['DUPLICATE_EMAIL', 'email'],
+      ['MEMBER_LINKED', undefined],
+      ['MEMBER_ACCOUNT_DELETED', undefined],
+      ['MEMBER_REMOVED', undefined],
+    ] as const) {
+      rpc.mockResolvedValue({
+        data: null,
+        error: { message: code },
+        status: 400,
+      })
+      const outcome = await actions.setMemberEmailAction(USER, args)
+      expect(outcome).toMatchObject({ status: 'rejected', code })
+      expect((outcome as { field?: string }).field).toBe(field)
+    }
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'ANONYMOUS_USER' },
+      status: 403,
+    })
+    expect(await actions.setMemberEmailAction(USER, args)).toMatchObject({
+      status: 'rejected',
+      code: 'ANONYMOUS_USER',
+    })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('refuses an email that isn’t text or null', async () => {
+    expect(
+      await actions.setMemberEmailAction(USER, {
+        ...args,
+        p_email: 5 as unknown as string,
+      }),
+    ).toMatchObject({ code: 'BAD_REQUEST' })
+    expect(rpc).not.toHaveBeenCalled()
   })
 })
 
