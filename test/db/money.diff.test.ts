@@ -772,6 +772,11 @@ describe('schema money: functions only the owner can run', () => {
     'money.require_integer(numeric)',
     // #12 (20261215200013_fx_snapshots.sql).
     'money.cross_rate(numeric, numeric)',
+    // #12's write helpers (20261216120000_fx_write_rpcs.sql).
+    'money.fx_rate_status(timestamptz, timestamptz, timestamptz)',
+    'money.parse_manual_rate(text)',
+    'money.convert_exact(numeric, numeric, numeric, text, text)',
+    'money.max_original(bigint, numeric, numeric, text, text)',
   ]
 
   it.each(['public', 'anon', 'authenticated', 'service_role'])(
@@ -828,8 +833,12 @@ describe('schema money: functions only the owner can run', () => {
       'allocate',
       'check_range',
       'convert',
+      'convert_exact',
       'cross_rate',
+      'fx_rate_status',
+      'max_original',
       'minor_units',
+      'parse_manual_rate',
       'require_integer',
       'round_half_even',
     ])

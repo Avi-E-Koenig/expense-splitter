@@ -244,7 +244,7 @@ describe('save_expense', () => {
   describe('field checks', () => {
     it.each<[string, Partial<SaveArgs>, string]>([
       [
-        'a foreign currency (until #12)',
+        'a foreign currency with no cached rate',
         { p_currency: 'JPY' },
         'FX_RATE_REQUIRED',
       ],
