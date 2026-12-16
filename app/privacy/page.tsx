@@ -222,21 +222,38 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#28): rewrite as current behaviour once it ships. Until
-          then, no promised outcome: groups.owner_id and
-          ledger_receipts.created_by are non-null references to auth.users. */}
+      {/* #28: matches delete_account_data and the delete-account action. */}
       <Section id="delete" title="Deleting your account">
         <p>
-          <strong>Deleting your account from settings is planned.</strong> Until
-          it&apos;s available, deletion is on request: email <Mail /> from your
-          account&apos;s address. We handle each request by hand, and we&apos;ll
-          tell you what we deleted and anything we had to keep, and why.
+          You can{' '}
+          <Link href="/settings/delete-account">delete your account</Link> from
+          your settings. If your last sign-in was more than 10 minutes ago, we
+          ask you to sign in again first. Before you confirm, the page lists
+          what happens to each group you own.
         </p>
+        <ul>
+          <li>
+            <strong>Deleted:</strong> your sign-in, your email address (also
+            where a group owner added it for you), your settings, and your
+            membership of every group.
+          </li>
+          <li>
+            <strong>Kept:</strong> your name stays in the groups you were in,
+            together with the expenses and settlements you shared. They&apos;re
+            part of the other members&apos; records, and without them their
+            balances wouldn&apos;t still add up.
+          </li>
+          <li>
+            <strong>Groups you own:</strong> ownership passes to the member who
+            joined it first among the others who are still in the group and have
+            their own account (not a guest). If there&apos;s no such member, the
+            group is deleted with all its records, even if it&apos;s not
+            settled.
+          </li>
+        </ul>
         <p>
-          Expenses and settlements you shared with a group are also part of the
-          other members&apos; records, so deleting them can affect those
-          members. We&apos;ll explain the options for your groups when you
-          write.
+          Guest accounts can&apos;t be deleted from the app yet: guest deletion
+          is on request. Email <Mail /> and we&apos;ll handle it by hand.
         </p>
       </Section>
 
