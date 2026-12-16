@@ -88,34 +88,37 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 /**
- * The running CSS transitions and animations right after `act` runs in
- * the page (getAnimations flushes style, so a transition it starts is
- * already listed).
+ * The visible elements that would move: those with a transform or an
+ * animation class whose computed style still carries a transition of a
+ * transform property, or a running CSS animation. Read from computed
+ * style, not from timing, so it can't miss a short transition.
  */
-async function animationsAfter(page: Page, act: string): Promise<string[]> {
-  return page.evaluate((selector) => {
-    const el = document.querySelector<HTMLElement>(selector)
-    if (!el) throw new Error(`nothing matches ${selector}`)
-    el.click()
-    return document
-      .getAnimations()
-      .filter((a) => a.playState === 'running')
-      .map((a) => {
-        const target = (a.effect as KeyframeEffect | null)?.target
-        const name =
-          a instanceof CSSTransition
-            ? `transition ${a.transitionProperty}`
-            : a instanceof CSSAnimation
-              ? `animation ${a.animationName}`
-              : 'script animation'
-        return `${name} on ${target?.tagName ?? '?'}.${String(target?.className ?? '').slice(0, 40)}`
+async function motionSources(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const MOVING = /(^|,\s*)(all|transform|translate|rotate|scale)(\s*,|$)/
+    return [
+      ...document.querySelectorAll<HTMLElement | SVGElement>(
+        '[class*="rotate-"], [class*="scale-"], [class*="translate-"], [class*="animate-"]',
+      ),
+    ]
+      .filter((el) => el.checkVisibility())
+      .filter((el) => {
+        const style = getComputedStyle(el)
+        const moves =
+          MOVING.test(style.transitionProperty) &&
+          style.transitionDuration.split(',').some((d) => parseFloat(d) > 0)
+        return moves || style.animationName !== 'none'
       })
-  }, act)
+      .map(
+        (el) =>
+          `${el.tagName}.${String(el.getAttribute('class')).slice(0, 60)}`,
+      )
+  })
 }
 
-// Story 128: with reduced motion, opening a row, the group list and the
-// add-expense sheet starts no motion. The control run without it proves
-// the check sees the row's chevron turn, so it isn't vacuous.
+// Story 128: with reduced motion, nothing on the group page moves after
+// opening a row, the group list and the add-expense sheet. The control
+// run without it finds the row chevron, so the check isn't vacuous.
 test('reduced motion: the group page starts no motion; without it the chevron turns', async ({
   page,
   baseURL,
@@ -125,22 +128,32 @@ test('reduced motion: the group page starts no motion; without it the chevron tu
   await page.setViewportSize({ width: 375, height: 800 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await openJapan(page, baseURL)
-  // An activity row (the filter panel and the forms have their own details).
-  const row = 'details.group\\/row > summary'
-  await expect(page.locator(row).first()).toBeVisible()
-  const control = await animationsAfter(page, row)
-  expect(control.some((a) => a.startsWith('transition transform'))).toBe(true)
+  const castle = page.locator('summary', { hasText: 'Osaka Castle entry' })
+  await castle.click()
+  await expect(page.locator('details', { has: castle })).toHaveAttribute(
+    'open',
+    '',
+  )
+  const control = await motionSources(page)
+  expect(
+    control.some((el) => el.includes('rotate-180')),
+    'control',
+  ).toBe(true)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload()
-  await expect(page.locator(row).first()).toBeVisible()
-  expect(await animationsAfter(page, row), 'expanding a row').toEqual([])
-  expect(
-    await animationsAfter(page, 'button[aria-expanded][aria-controls]'),
-    'opening the group list',
-  ).toEqual([])
-  expect(
-    await animationsAfter(page, '#add-expense-button-mobile'),
-    'opening the add-expense sheet',
-  ).toEqual([])
+  await castle.click()
+  await expect(page.locator('details', { has: castle })).toHaveAttribute(
+    'open',
+    '',
+  )
+  expect(await motionSources(page), 'a row open').toEqual([])
+  const list = page.getByRole('button', { name: /Groups:\s*Trip to Japan/ })
+  await list.click()
+  await expect(list).toHaveAttribute('aria-expanded', 'true')
+  expect(await motionSources(page), 'the group list open').toEqual([])
+  await list.click()
+  await page.locator('#add-expense-button-mobile').click()
+  await expect(page.getByLabel('Amount')).toBeFocused()
+  expect(await motionSources(page), 'the add-expense sheet open').toEqual([])
 })
