@@ -319,7 +319,10 @@ describe('GroupNav', () => {
       'page',
       null,
       null,
+      null,
     ])
+    expect(links()[4]).toHaveAttribute('href', '/groups/new')
+    expect(links()[4]).toHaveAccessibleName('New group')
     expect(links()[0]).toHaveTextContent('you are owed +$216.46')
     expect(links()[1]).toHaveTextContent('you owe −$1.00')
     expect(links()[2]).toHaveTextContent('settled up $0.00')

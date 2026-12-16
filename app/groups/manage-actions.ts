@@ -21,6 +21,8 @@ const REVISION = /^\d+$/
 export interface ManageResult {
   group_id: string
   member_id?: string
+  /** add_member: true when the name restored a removed member. */
+  restored?: boolean
   replayed: boolean
   ledger_revision: string
 }
