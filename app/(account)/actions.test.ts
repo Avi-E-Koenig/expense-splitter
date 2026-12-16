@@ -7,6 +7,7 @@ const auth = {
   getUser: vi.fn(),
   updateUser: vi.fn(),
   reauthenticate: vi.fn(),
+  refreshSession: vi.fn(),
 }
 vi.mock('@/lib/supabase/server', () => ({
   createActionClient: async () => ({ auth }),
@@ -26,7 +27,7 @@ vi.mock('next/navigation', () => ({
   },
 }))
 
-const { signOut, updatePassword } = await import('./actions')
+const { saveGuest, signOut, updatePassword } = await import('./actions')
 
 const PASSWORD = 'a-new-password-1'
 function form(extra: Record<string, string> = {}) {
@@ -56,6 +57,7 @@ beforeEach(() => {
   })
   auth.updateUser.mockResolvedValue({ error: null })
   auth.reauthenticate.mockResolvedValue({ error: null })
+  auth.refreshSession.mockResolvedValue({ error: null })
 })
 
 describe('signOut', () => {
@@ -95,6 +97,37 @@ describe('updatePassword', () => {
   it('sets the password for the account the page showed', async () => {
     expect(await submit()).toEqual({ email: '', done: true })
     expect(auth.updateUser).toHaveBeenCalledWith({ password: PASSWORD })
+    expect(auth.refreshSession).not.toHaveBeenCalled()
+  })
+
+  it('a converted guest (#18, D6): clears password_pending in the same write, then refreshes the JWT', async () => {
+    signedIn({
+      sub: 'user-a',
+      session_id: 'session-a',
+      is_anonymous: false,
+      user_metadata: { password_pending: true },
+    })
+    expect(await submit()).toEqual({ email: '', done: true })
+    expect(auth.updateUser).toHaveBeenCalledWith({
+      password: PASSWORD,
+      data: { password_pending: null },
+    })
+    // The proxy reads the flag from the JWT: without a refresh it would
+    // keep sending them back here until the token expired.
+    expect(auth.refreshSession).toHaveBeenCalledOnce()
+  })
+
+  it('a converted guest: a failed refresh after saving still counts as done', async () => {
+    signedIn({
+      sub: 'user-a',
+      session_id: 'session-a',
+      is_anonymous: false,
+      user_metadata: { password_pending: true },
+    })
+    auth.refreshSession.mockResolvedValue({
+      error: { name: 'AuthRetryableFetchError', status: 0 },
+    })
+    expect(await submit()).toEqual({ email: '', done: true })
   })
 
   it.each([
@@ -307,5 +340,90 @@ describe('updatePassword', () => {
       /match/,
     )
     expect(auth.getClaims).not.toHaveBeenCalled()
+  })
+})
+
+describe('saveGuest (#18): a guest asks to save their demo', () => {
+  const guestForm = (extra: Record<string, string> = {}) => {
+    const data = new FormData()
+    for (const [k, v] of Object.entries({
+      email: ' new@example.com ',
+      user: 'guest-a',
+      ...extra,
+    }))
+      data.set(k, v)
+    return data
+  }
+  const asGuest = (user: Record<string, unknown> | null, error = null) =>
+    auth.getUser.mockResolvedValue({ data: { user }, error })
+
+  beforeEach(() => asGuest({ id: 'guest-a', is_anonymous: true }))
+
+  it('asks Auth for the email change, marking the password as pending in the same write', async () => {
+    expect(await saveGuest({ email: '' }, guestForm())).toEqual({
+      email: 'new@example.com',
+      sent: true,
+    })
+    expect(auth.updateUser).toHaveBeenCalledWith(
+      { email: 'new@example.com', data: { password_pending: true } },
+      { emailRedirectTo: 'http://localhost:3000/auth/callback' },
+    )
+  })
+
+  it('checks the email first', async () => {
+    const state = await saveGuest({ email: '' }, guestForm({ email: 'nope' }))
+    expect(state.fields?.email).toMatch(/name@example\.com/)
+    expect(auth.getUser).not.toHaveBeenCalled()
+  })
+
+  it('asks Auth, not the cookie, who is signed in', async () => {
+    await saveGuest({ email: '' }, guestForm())
+    expect(auth.getUser).toHaveBeenCalled()
+    expect(auth.getClaims).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'an account',
+      { id: 'guest-a', is_anonymous: false },
+      /already signed in to an account/,
+    ],
+    [
+      'another guest',
+      { id: 'guest-b', is_anonymous: true },
+      /changed since this page opened/,
+    ],
+  ])('refuses when %s is signed in by now', async (_, user, message) => {
+    asGuest(user)
+    const state = await saveGuest({ email: '' }, guestForm())
+    expect(state).toMatchObject({
+      ended: true,
+      message: expect.stringMatching(message),
+    })
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('a session that is gone says so; nothing is asked', async () => {
+    auth.getUser.mockResolvedValue({
+      data: { user: null },
+      error: { name: 'AuthSessionMissingError' },
+    })
+    const state = await saveGuest({ email: '' }, guestForm())
+    expect(state.message).toMatch(/guest session has ended/)
+    expect(auth.updateUser).not.toHaveBeenCalled()
+  })
+
+  it('an address with an account is refused (D1)', async () => {
+    auth.updateUser.mockResolvedValue({
+      error: { code: 'email_exists', status: 422 },
+    })
+    const state = await saveGuest({ email: '' }, guestForm())
+    expect(state.fields?.email).toMatch(/already has an account/)
+  })
+
+  it('a thrown error is the generic message', async () => {
+    auth.updateUser.mockRejectedValue(new Error('boom'))
+    const state = await saveGuest({ email: '' }, guestForm())
+    expect(state.message).toMatch(/went wrong on our side/)
   })
 })

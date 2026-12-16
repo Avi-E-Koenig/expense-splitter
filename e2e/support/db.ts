@@ -35,17 +35,20 @@ export async function seedRowsOf(userId: string) {
 }
 
 /**
- * Whether save_expense takes split types yet (#10's migration, L1): the
- * split specs skip until then, so this PR and the DB PR can merge in
- * either order.
+ * Links `userId` to a member row of `groupId` that has no account yet, so
+ * a second user joins someone else's group (there's no invite flow).
+ * Returns that member's name.
  */
-export async function hasSplitTypes(): Promise<boolean> {
-  const [row] = await query<{ n: number }>(
-    `select count(*)::int as n from pg_proc p
-       join pg_namespace s on s.oid = p.pronamespace
-      where s.nspname = 'public' and p.proname = 'save_expense'
-        and 'p_split_values' = any (p.proargnames)`,
-    [],
+export async function joinAsMember(groupId: string, userId: string) {
+  const [row] = await query<{ name: string }>(
+    `update public.members set user_id = $2
+      where id = (select id from public.members
+                   where group_id = $1 and user_id is null
+                     and removed_at is null
+                   order by sort_order limit 1)
+      returning display_name as name`,
+    [groupId, userId],
   )
-  return row.n === 1
+  if (!row) throw new Error('no member without an account to link')
+  return row.name
 }

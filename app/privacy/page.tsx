@@ -111,7 +111,8 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker). */}
+      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker)
+          and #18 (saving the demo: same user id, email, password). */}
       <Section id="guest" title="Guest mode">
         <p>
           <strong>Try as guest</strong> creates a guest account. No email
@@ -139,13 +140,19 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Keeping a guest&apos;s data by creating an account isn&apos;t
-          available through the app yet.
+          To keep your demo, choose <strong>Save your demo</strong>: you give an
+          email address, confirm it from the link we send, and set a password.
+          The guest account becomes your account, and everything in the demo
+          stays, under the same account. From then on, your email is stored as
+          for any account (see Accounts). An email that already has an account
+          can&apos;t be used: the two are never merged.
         </p>
       </Section>
 
       {/* Checked against #7: @supabase/ssr's sb-<ref>-auth-token cookies
-          (path /, SameSite Lax, Secure on https, 400 days). */}
+          (path /, SameSite Lax, Secure on https, 400 days). And #51:
+          last_group (httpOnly, SameSite Lax, Secure on Vercel, 180 days,
+          app/api/last-group/route.ts). */}
       <Section id="storage" title="Browser storage and cookies">
         <ul>
           <li>
@@ -156,6 +163,15 @@ export default function Privacy() {
             sign out or a new demo replaces it. Revoking a session is best
             effort: a short-lived sign-in token already issued stays valid until
             it expires (about an hour).
+          </li>
+          <li>
+            <strong>Your last-visited group</strong>: a cookie holding the id of
+            the group you opened most recently in this browser, so your next
+            sign-in opens it. Only the server can read it. It expires 180 days
+            after your last group visit, and it stays when you sign out, since
+            signing back in is when it&apos;s used. It only ever opens a group
+            the person signing in can already see; for anyone else it does
+            nothing. Clearing your cookies removes it.
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is

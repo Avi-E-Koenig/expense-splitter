@@ -1,18 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { hasSplitTypes } from './support/db'
 import { dashboardGuests, signInAs, type Guest } from './support/guest'
 
 // #10: exact, percentage and shares splits saved for real, one splitter
-// guest per test. Skipped until save_expense takes split types (L1's
-// migration). Chromium only: the other engines would write into the same
-// guests.
+// guest per test. Chromium only: the other engines would write into the
+// same guests.
 
 test.beforeEach(needsStack)
 test.beforeEach(async ({ browserName }) => {
   test.skip(browserName !== 'chromium', 'writes: one engine only')
-  test.skip(!(await hasSplitTypes()), 'save_expense has no split types yet')
 })
 
 const JAPAN = 'grp_japan_2024'

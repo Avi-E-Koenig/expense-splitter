@@ -1,20 +1,15 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { hasSplitTypes } from './support/db'
 import { dashboardGuests, signInAs } from './support/guest'
 
 // #10: the split method controls' accessibility, on the shared owner's
-// Trip to Japan. Read-only: the over-100% split never sends. Skipped until
-// save_expense takes split types (the controls are hidden before then).
+// Trip to Japan. Read-only: the over-100% split never sends.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 const SCHEMES = ['light', 'dark'] as const
 const WIDTHS = [375, 768, 1280]
 
 test.beforeEach(needsStack)
-test.beforeEach(async () => {
-  test.skip(!(await hasSplitTypes()), 'save_expense has no split types yet')
-})
 
 async function expectNoAxeViolations(page: Page, state: string) {
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()

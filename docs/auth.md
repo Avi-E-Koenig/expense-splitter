@@ -70,6 +70,17 @@ A verified link goes to `next` (made safe), and a password reset always to `/upd
 - Session cookies are `Secure` on every Vercel deployment (`lib/supabase/cookie-options.ts`), with @supabase/ssr's Path `/`, SameSite Lax and 400-day lifetime. Keep `user_metadata` small: it rides in the JWT, and around 16 KB of cookies exceeds Node's request header limit.
 - Supabase reports some failed links in the URL fragment (`/#error=…&error_code=otp_expired`); `HashError` in the root layout shows a message and drops the fragment.
 
+## A guest saves the demo (#18)
+
+The plan and decisions are in [guest-upgrade.md](guest-upgrade.md). The same user gains an email, so `auth.uid()`, membership and every row stay.
+
+- `/sign-up` for a guest asks for an email only. `saveGuest` checks the guest the page showed with `getUser()`, then calls `updateUser({ email, data: { password_pending: true } })`. There's no CAPTCHA: PUT /user isn't behind it, and the guest solved one to exist. An address that already has an account is refused, plainly, and nothing is merged (D1). This is the one place the UI says an address has an account, on purpose: only a guest, who passed the CAPTCHA, can ask, Auth rate-limits it, and a silent "check your inbox" would leave the guest waiting for an email that never comes. Auth would accept a password in the same call; the app doesn't send one.
+- The link (`email_change`, one email, to the new address only) goes through `/auth/confirm`. After `verifyOtp`, `getUser()` must name the same id; another user's session is signed out again. Then `/update-password?welcome=1`.
+- **The password is required (D6).** While `user_metadata.password_pending` is true on a non-anonymous session, the proxy (`lib/auth/password-pending.ts`) sends every page load (GET or HEAD), except `/update-password`, `/auth/*`, `/privacy` and `/api/*`, to `/update-password?welcome=1`. This is UX, not a security boundary: the flag is user-writable. Saving the password sends `password_pending: null` in the same write (Auth deletes the key) and refreshes the session, so the proxy stops at once. Verifying the link issues a fresh session, so no reauthentication code is asked, however old the guest's session was.
+- **Abandoned:** with the session still in the browser, every page leads back to the password page. Without it, password sign-in fails; its message points to "Forgot your password?", whose link finishes the save.
+- The header shows a guest "Save your demo" and no "Sign out": signing a guest out loses the demo.
+- The `email_change` template has a branch for a guest, who has no old address. Production gets it from batch D: re-run it after a template change.
+
 ## Hosted acceptance (#17)
 
 #17 is done only when these pass on production. Batch D, which Avi runs:
@@ -99,6 +110,8 @@ Results on production, 2026-12-15 (batch D applied 19:33Z; `D-verify` passed):
 - [x] Headers: HSTS `max-age=63072000`; session cookies `Secure`, `SameSite=Lax`, `Path=/`.
 
 The test user was deleted with `smoke-auth-user.mjs delete` (GET 404), and `find` reports no user.
+
+Since #75 every release repeats the account half of this on staging (sign-in refused before confirming, the confirmation and reset links, new password in and old one out, the 7-character refusal through the API) and re-checks production's redirects and HSTS read-only after the deploy. See "hosted auth acceptance" in [release.md](release.md).
 
 ## Tests
 
