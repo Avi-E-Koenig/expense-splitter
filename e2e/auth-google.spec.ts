@@ -5,22 +5,39 @@ import { identityOf, seededGuest, signInAs } from './support/guest'
 
 // Google sign-in and a guest saving with Google (#18 part B). The local
 // stack can't reach Google, so (D4) the actions and the callback's checks
-// are unit-tested with a mocked Auth client. Here: the launch flag is off,
-// so nothing Google renders; and the callback's refusal paths, driven by
-// the flow cookie the Google action would set, leave a guest as it was.
+// are unit-tested with a mocked Auth client. Here: the flag is on and this
+// build (local, against the local stack, with AUTH_FLOW_SECRET) may offer
+// Google, so the buttons and arrival notices render; and the callback's
+// refusal paths, driven by the flow cookie the Google action would set,
+// leave a guest as it was. Where Google is unavailable (a preview, no
+// secret) nothing renders: googleSignInAvailable's unit tests
+// (lib/deploy-env.test.ts, google-notices.test.tsx, privacy) cover that,
+// since an e2e build here is never a preview.
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only')
 
 const GOOGLE = /google/i
 
-test('signed out, with the flag off, sign-in and sign-up show no Google button', async ({
+test('signed out, sign-in and sign-up offer Continue with Google', async ({
   page,
 }) => {
-  for (const path of ['/sign-in', '/sign-up', '/sign-up?google=failed']) {
+  test.skip(
+    FLOW_SECRET.length < 32,
+    'needs AUTH_FLOW_SECRET on the server (CI generates one)',
+  )
+  for (const path of ['/sign-in', '/sign-up']) {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(0)
-    await expect(page.getByText(GOOGLE)).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: 'Continue with Google' }),
+    ).toBeVisible()
   }
+  // Back from Google without finishing: the notice says so and has focus.
+  await page.goto('/sign-in?google=failed')
+  const notice = page.getByText(
+    'Google sign-in didn’t finish. Nothing changed.',
+  )
+  await expect(notice).toBeVisible()
+  await expect(notice).toBeFocused()
 })
 
 const FLOW = '0123456789abcdef0123456789abcdef'
@@ -69,17 +86,25 @@ async function startedFlow(
 test.describe('a guest', () => {
   test.beforeEach(needsStack)
 
-  test('sees no "Save with Google" while the flag is off', async ({
+  test('is offered "Save with Google" next to the email form', async ({
     page,
     context,
     baseURL,
   }) => {
+    test.skip(
+      FLOW_SECRET.length < 32,
+      'needs AUTH_FLOW_SECRET on the server (CI generates one)',
+    )
     await signInAs(context, baseURL, await seededGuest())
     await page.goto('/sign-up')
     await expect(
       page.getByRole('heading', { name: 'Save your demo as an account' }),
     ).toBeVisible()
-    await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: 'Save with Google' }),
+    ).toBeVisible()
+    // Only the guest's own option: no signed-out "Continue with Google".
+    await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(1)
   })
 
   for (const [query, landing, edit] of [
