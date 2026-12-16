@@ -6,8 +6,8 @@
 -- categories are not owner-managed.
 --
 -- create_category(group, request, name, icon):
---   - name trimmed with trim_ws (JS trim's whitespace), 1..40 characters,
---     stored in NFC;
+--   - name normalized to NFC, then trimmed with trim_ws (JS trim's
+--     whitespace) and checked at 1..40 characters of that stored form;
 --   - unique against the nine predefined categories and the group's own
 --     (DUPLICATE_NAME), compared NFC then lower(). Case tables differ by
 --     Unicode version between Postgres and JS, so no SQL fold can match
@@ -78,7 +78,9 @@ begin
      or p_icon is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
-  v_name := normalize(public.clean_name(p_name, 40), NFC);
+  -- NFC first: it can expand (U+0958 → 2 code points) or contract
+  -- (e + U+0301 → é), and the 40 limit is on the stored form.
+  v_name := public.clean_name(normalize(p_name, NFC), 40);
   if not (p_icon = any (public.category_icons())) then
     raise exception 'ICON_INVALID' using errcode = '22023';
   end if;
