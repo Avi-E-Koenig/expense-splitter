@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 
 const ORDER = [
+  'fresh',
   'tests',
   'migrate-staging',
   'smoke-staging',
