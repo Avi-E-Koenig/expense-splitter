@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { DashboardSkeleton } from '../_components/dashboard-skeleton'
 import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
 import {
@@ -11,6 +12,7 @@ import {
   describeFilters,
   effectiveFilters,
   filterChips,
+  filtersToSearch,
   isFiltering,
   parseFilters,
   toChartFilters,
@@ -34,10 +36,12 @@ import { BalanceCard } from '../_components/balance-card'
 import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
+import { GroupWelcome } from '../_components/group-welcome'
 import { LedgerProblem } from '../_components/ledger-problem'
 import { MemberBalances } from '../_components/member-balances'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
+import { SettleSuggestions } from '../_components/settle/suggestions'
 import {
   PendingSettlements,
   SettleNotice,
@@ -68,10 +72,10 @@ export default function GroupPage({
   searchParams,
 }: PageProps<'/groups/[id]'>) {
   return (
-    <main>
-      <Suspense
-        fallback={<p className="text-text-secondary">Loading the group…</p>}
-      >
+    // At least a viewport tall, so the footer below starts under the fold
+    // and doesn't jump when the dashboard streams in (#95).
+    <main className="min-h-svh">
+      <Suspense fallback={<DashboardSkeleton />}>
         <Dashboard params={params} searchParams={searchParams} />
       </Suspense>
     </main>
@@ -134,6 +138,7 @@ async function Dashboard({
         activity={activity}
         action={ctx && <AddExpenseButton />}
       />
+      <GroupWelcome group={group} members={members} activity={activity} />
       {(ctx || settleCtx) && (
         <div className="mt-4 space-y-2 empty:hidden">
           {ctx && <SaveNotice />}
@@ -152,6 +157,14 @@ async function Dashboard({
                 members={members}
                 balances={balances}
               />
+              {settleCtx && (
+                <SettleSuggestions
+                  group={group}
+                  members={members}
+                  balances={balances}
+                  activity={activity}
+                />
+              )}
             </>
           ) : (
             <LedgerProblem />
@@ -194,6 +207,7 @@ async function Dashboard({
             members={members}
             activity={shown}
             emptyMessage={emptyMessage}
+            exportHref={`/groups/${id}/export.csv${filtersToSearch(filters)}`}
           />
           <GroupCharts
             group={group}

@@ -1048,4 +1048,92 @@ describe('check-prod-auth.sh', () => {
     expect(status).toBe(1)
     expect(out).toContain('prod auth: FAIL: Google OAuth is off')
   })
+
+  // #45: release.yml runs this after "Smoke production". Read-only: the
+  // public settings endpoint, never the probes that could create a user.
+  describe('--settings-only', () => {
+    const settingsOnly = (
+      routes: Record<string, Route>,
+      overrides: Record<string, string> = {},
+    ) =>
+      runScript(
+        'scripts/check-prod-auth.sh',
+        ['--settings-only'],
+        sandbox().home,
+        { ...env, ...overrides },
+        routes,
+      )
+
+    it('checks the settings and sends nothing else', () => {
+      const { status, out, calls } = settingsOnly({
+        [`GET ${PROD_URL}/auth/v1/settings`]: { status: 200, body: settings },
+      })
+      expect(status).toBe(0)
+      expect(out).toContain('prod auth: OK (settings only')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+      // -q first: no ~/.curlrc can add a request or change the method.
+      expect(calls[0].args[0]).toBe('-q')
+    })
+
+    it('names each setting that is off', () => {
+      const { status, out, calls } = settingsOnly({
+        [`GET ${PROD_URL}/auth/v1/settings`]: {
+          status: 200,
+          body: { ...settings, mailer_autoconfirm: true },
+        },
+      })
+      expect(status).toBe(1)
+      expect(out).toContain(
+        'prod auth: FAIL: email confirmation is not required',
+      )
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('fails clearly, before any call, when the key is missing', () => {
+      const { status, out, calls } = settingsOnly(
+        {},
+        { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '' },
+      )
+      expect(status).toBe(1)
+      expect(out).toContain(
+        'prod auth: FAIL: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY is not set',
+      )
+      expect(calls).toEqual([])
+    })
+  })
+
+  // Exactly no argument, or exactly one --settings-only: anything else
+  // could fall through to the probes that create users.
+  it.each([
+    [['--settings']],
+    [['']],
+    [['', '--settings-only']],
+    [['--settings-only', '']],
+    [['--settings-only', '--settings-only']],
+    [['--settings-only', 'extra']],
+  ])('refuses the arguments %j before any call', (args) => {
+    const { status, out, calls } = runScript(
+      'scripts/check-prod-auth.sh',
+      args,
+      sandbox().home,
+      env,
+      {},
+    )
+    expect(status).toBe(1)
+    expect(out).toContain('usage: scripts/check-prod-auth.sh [--settings-only]')
+    expect(calls).toEqual([])
+  })
+
+  it('reads no curl config on any call, probes included', () => {
+    const { status, calls } = check({
+      [`GET ${PROD_URL}/auth/v1/settings`]: { status: 200, body: settings },
+      [`POST ${PROD_URL}/auth/v1/signup`]: {
+        status: 400,
+        body: { error_code: 'captcha_failed' },
+      },
+    })
+    expect(status).toBe(0)
+    expect(calls.length).toBe(3)
+    for (const call of calls) expect(call.args[0]).toBe('-q')
+  })
 })

@@ -182,3 +182,10 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Smoke production
         run: scripts/smoke.sh "$CANONICAL_URL" production
+      # Read-only (#45): the public auth settings only. The CAPTCHA probes
+      # can create users, so they stay a maintainer-run check.
+      - name: Production auth settings are as decided
+        run: scripts/check-prod-auth.sh --settings-only
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}

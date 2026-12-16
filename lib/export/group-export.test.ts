@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_FILTERS } from '@/lib/dashboard/filters'
+import type { ExpenseItem, Member } from '@/lib/dashboard/rows'
+import { exportFilename, groupExpensesCsv } from './group-export'
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const member = (n: number, name: string, removed = false): Member => ({
+  id: id(n),
+  name,
+  color: '#000000',
+  sortOrder: n,
+  removed,
+  isYou: n === 1,
+})
+const expense = (over: Partial<ExpenseItem>): ExpenseItem => ({
+  kind: 'expense',
+  id: id(500),
+  description: 'Dinner',
+  payerId: id(1),
+  occurredOn: '2024-03-20',
+  createdAt: '2024-03-20T10:00:00Z',
+  amount: 3000n,
+  currency: 'USD',
+  groupAmount: 3000n,
+  fxRate: '1',
+  splitType: 'equal',
+  recurring: null,
+  notes: null,
+  category: { name: 'Food & Drink', icon: 'utensils' },
+  splits: [
+    { expenseId: id(500), memberId: id(1), share: 1500n, owed: 1500n },
+    { expenseId: id(500), memberId: id(2), share: 1500n, owed: 1500n },
+  ],
+  ...over,
+})
+
+describe('exportFilename', () => {
+  it('names the group and the date scope', () => {
+    expect(exportFilename('Trip to Japan', DEFAULT_FILTERS)).toBe(
+      'trip-to-japan.csv',
+    )
+    expect(
+      exportFilename('Trip to Japan', {
+        ...DEFAULT_FILTERS,
+        from: '2024-03-01',
+        to: '2024-03-31',
+      }),
+    ).toBe('trip-to-japan_2024-03-01_2024-03-31.csv')
+    expect(
+      exportFilename('Trip to Japan', {
+        ...DEFAULT_FILTERS,
+        from: '2024-03-01',
+      }),
+    ).toBe('trip-to-japan_from-2024-03-01.csv')
+    expect(
+      exportFilename('Trip to Japan', { ...DEFAULT_FILTERS, to: '2024-03-31' }),
+    ).toBe('trip-to-japan_to-2024-03-31.csv')
+  })
+
+  it('says _filtered when a non-date filter applies', () => {
+    expect(
+      exportFilename('Trip to Japan', {
+        ...DEFAULT_FILTERS,
+        category: 'Food & Drink',
+      }),
+    ).toBe('trip-to-japan_filtered.csv')
+    expect(
+      exportFilename('Trip to Japan', {
+        ...DEFAULT_FILTERS,
+        from: '2024-03-01',
+        member: id(2),
+      }),
+    ).toBe('trip-to-japan_from-2024-03-01_filtered.csv')
+  })
+
+  it('keeps only safe filename characters, with a fallback', () => {
+    expect(exportFilename('Café "Crème" / Ñandú', DEFAULT_FILTERS)).toBe(
+      'cafe-creme-nandu.csv',
+    )
+    expect(exportFilename('東京', DEFAULT_FILTERS)).toBe('group.csv')
+    expect(exportFilename('x'.repeat(200), DEFAULT_FILTERS)).toBe(
+      `${'x'.repeat(60)}.csv`,
+    )
+  })
+})
+
+describe('groupExpensesCsv', () => {
+  it('writes expenses only, with a column for each active member and any removed one who appears', () => {
+    const members = [
+      member(1, 'Alex'),
+      member(2, 'Ben'),
+      member(3, 'Cara', true), // removed, in no expense: no column
+      member(4, 'Dee', true), // removed, a payer: a column
+    ]
+    const csv = groupExpensesCsv(members, [
+      expense({}),
+      expense({
+        id: id(501),
+        description: '=HYPERLINK("x")',
+        payerId: id(4),
+        splitType: 'shares',
+        splits: [
+          { expenseId: id(501), memberId: id(1), share: 0n, owed: 0n },
+          { expenseId: id(501), memberId: id(4), share: 3000n, owed: 3000n },
+        ],
+      }),
+    ])
+    const lines = csv.replace(/^﻿/, '').split('\r\n')
+    expect(lines[0]).toBe(
+      'Date,Description,Amount,Currency,Category,Paid by,Split type,Alex,Ben,Dee',
+    )
+    expect(lines[1]).toBe(
+      '2024-03-20,Dinner,30.00,USD,Food & Drink,Alex,Equal,15.00,15.00,',
+    )
+    expect(lines[2]).toBe(
+      `2024-03-20,"'=HYPERLINK(""x"")",30.00,USD,Food & Drink,Dee,Shares,0.00,,30.00`,
+    )
+    expect(lines[3]).toBe('')
+  })
+})

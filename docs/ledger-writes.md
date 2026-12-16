@@ -40,6 +40,12 @@ The receipt is separate from the expense row on purpose. The row changes when th
 - Edits also carry the expense's `version` (an optimistic check, after the lock). A stale version is rejected, not merged.
 - Hash normalization: keep the documented canonical form for each operation, and bump `v` if the form changes.
 
+## Text trimming
+
+Every ledger write trims its text inputs with `public.trim_ws` before validation, hashing and storage: names, descriptions and notes. It strips exactly what JavaScript's `trim()` strips (tab, newlines, vertical tab, form feed, space, NBSP, the Unicode space separators, U+2028/2029, U+FEFF), so the database and the app's forms agree on what a text is. `btrim` strips plain spaces only, so a tab-only description passed and a tab-padded retry hashed as another request. #71 moved `save_expense` and `record_settlement` off it, and the post-migrate check refuses `btrim` in the write RPCs.
+
+That change kept the hash at `v: 1` on purpose. For input whose edge whitespace is plain spaces, which is everything the app sends since it trims first, `trim_ws` and `btrim` return the same string. The canonical request and its hash are unchanged, so every stored receipt keeps replaying across the deploy (a test recomputes the old `btrim` hash and compares it). Only input padded with other whitespace normalizes differently, and that is the bug the change fixes. Bumping `v` would have turned every retry in flight during the deploy into a conflict for no gain. The cost, accepted on purpose: a receipt stored before the change for a direct API call (not the app) whose text was padded with non-space whitespace, or was whitespace only, won't replay. A retry of it now normalizes differently and gets `IDEMPOTENCY_CONFLICT`, or a validation error such as `DESCRIPTION_INVALID`. There is no fallback to the old hash.
+
 ## Settlements: `record_settlement`
 
 `public.record_settlement(group, request_id, from_member, to_member, amount_minor, currency, occurred_on, note?)` follows every rule above, with `operation = 'record_settlement'`. It enforces the single settlement rule, the **net-position cap**: the payer's net must be negative, the recipient's positive, and the group amount must be ≤ min(|payer net|, recipient net).
@@ -65,6 +71,13 @@ The receipt is separate from the expense row on purpose. The row changes when th
   - `rename_member` refuses any name in use, so a later re-add by name is never ambiguous.
 - **Removal** needs a zero net, read after the lock (`BALANCE_NOT_ZERO`, with detail = the net). It is never the owner's own member (`OWNER_MEMBER`; ownership transfer is #28). A removed member keeps their name in history and their row in `group_balances`. A removed linked user loses access. Removed members are refused only as the payer or participants of new expenses: a settlement can still involve them (#9).
 - **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20).
+
+## Custom categories: #72
+
+`…200007_category_writes.sql` adds `create_category` and `delete_category`, the DB half of #14. Each follows the rules above. Any active member manages categories, guests included: they are not owner-managed.
+
+- **Create.** The name is trimmed with `trim_ws`, 1 to 40 characters (`NAME_INVALID`). The name is normalized to NFC **before** that check, because NFC can expand text (U+0958 becomes 2 code points) or contract it (`e` + U+0301 becomes `é`), and the limit applies to the stored form. A client that checks the length must count `name.normalize('NFC').trim()`. It is unique against the nine predefined categories and the group's own (`DUPLICATE_NAME`), compared NFC then `lower()`. Postgres and JavaScript case tables differ by Unicode version (U+A7DC lower-cases in JS but not in the database), so no SQL fold matches `toLowerCase()` exactly. The dashboard filter therefore takes the URL's exact name first, and picks nothing when the folded name matches more than one. The icon must be one of `public.category_icons()` (`ICON_INVALID`): the Lucide names the UI renders (`CATEGORY_ICONS` in `app/groups/_components/activity-list.tsx`). Adding an icon to the picker means adding it to both in one change; the post-migrate check pins the list. 50 custom categories a group, counted under the group lock (`CATEGORY_LIMIT`).
+- **Delete** takes the `ledger_revision` the member confirmed, because the confirmation names how many expenses move (`STALE_REVISION`, detail = the current one). Only the group's own custom categories can be deleted: a predefined, foreign or unknown id is `CATEGORY_NOT_FOUND`, so nothing can be probed. Its expenses move to the predefined Other **in the RPC**, each with `version + 1`, so an edit form opened before the move fails its version check instead of putting the deleted category back (#11). The reassign trigger stays as the backstop for any other delete path. The result reports `moved_count` as a decimal string.
 
 ## Replacing an RPC signature
 

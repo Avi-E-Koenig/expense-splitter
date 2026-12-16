@@ -197,6 +197,12 @@ function EntryState({
   // that answers late still settles its own storage record (settle closes
   // over its own ctx), but must not navigate or move focus.
   const live = useRef(true)
+  // The context of the latest render: a save that answers late resets
+  // the next draft from this, not from the one it was sent with.
+  const latestCtx = useRef(ctx)
+  useEffect(() => {
+    latestCtx.current = ctx
+  }, [ctx])
   useEffect(() => {
     live.current = true
     return () => {
@@ -479,7 +485,9 @@ function EntryState({
           ? `${text} The saved shares differ from the preview.`
           : text,
       )
-      setDraft({ ...defaultDraft(ctx, args.p_category_id) })
+      // The next draft starts from the page as it is NOW, not as it was
+      // when this save was sent: midnight may have passed meanwhile (#65).
+      setDraft({ ...defaultDraft(latestCtx.current, args.p_category_id) })
       dateDefaulted.current = true
       setErrors({})
       setFormMessage(null)

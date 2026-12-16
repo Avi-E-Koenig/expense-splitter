@@ -12,6 +12,7 @@ import {
   splitTypesOf,
   splitWeights,
   type SplitRow,
+  SplitError,
 } from './split-contract'
 
 const id = (n: number) =>
@@ -134,21 +135,135 @@ describe('splitTypesOf: the gate', () => {
 describe('canonicalSplit: what the request hash covers', () => {
   const [A, B, C] = [id(1), id(2), id(3)]
   it('an equivalent reordering (each value moves with its member) is the same', () => {
-    expect(canonicalSplit([C, A, B], ['3', '1', '2'])).toEqual(
-      canonicalSplit([A, B, C], ['1', '2', '3']),
+    expect(canonicalSplit('shares', [C, A, B], ['3', '1', '2'])).toEqual(
+      canonicalSplit('shares', [A, B, C], ['1', '2', '3']),
     )
-    expect(canonicalSplit([B, C, A], ['2', '3', '1'])).toEqual({
+    expect(canonicalSplit('shares', [B, C, A], ['2', '3', '1'])).toEqual({
       participants: [A, B, C],
       split_values: ['1', '2', '3'],
     })
   })
   it('moving values between members is different, even with the same multiset', () => {
-    expect(canonicalSplit([A, B, C], ['2', '1', '3'])).not.toEqual(
-      canonicalSplit([A, B, C], ['1', '2', '3']),
+    expect(canonicalSplit('shares', [A, B, C], ['2', '1', '3'])).not.toEqual(
+      canonicalSplit('shares', [A, B, C], ['1', '2', '3']),
     )
     // Reordered ids with the values left in place: a swap, not the same.
-    expect(canonicalSplit([B, A, C], ['1', '2', '3'])).not.toEqual(
-      canonicalSplit([A, B, C], ['1', '2', '3']),
+    expect(canonicalSplit('shares', [B, A, C], ['1', '2', '3'])).not.toEqual(
+      canonicalSplit('shares', [A, B, C], ['1', '2', '3']),
+    )
+  })
+  // The orchestrator's #10 decision: the hash covers each value's weight as
+  // an integer string, so a retry that only reformats a value replays.
+  it('hashes weights, not text: "33.3" and "33.30" are the same request', () => {
+    const typed = canonicalSplit(
+      'percentage',
+      [A, B, C],
+      ['33.3', '33.35', '33.35'],
+    )
+    const padded = canonicalSplit(
+      'percentage',
+      [A, B, C],
+      ['33.30', '33.35', '33.35'],
+    )
+    expect(typed).toEqual(padded)
+    expect(typed.split_values).toEqual(['3330', '3335', '3335'])
+    expect(canonicalSplit('percentage', [A, B], ['100', '0'])).toEqual(
+      canonicalSplit('percentage', [A, B], ['100.00', '0.0']),
+    )
+  })
+  it('exact is minor units and shares a count, each as its integer string', () => {
+    expect(canonicalSplit('exact', [B, A], ['1250', '0']).split_values).toEqual(
+      ['0', '1250'],
+    )
+    expect(
+      canonicalSplit('shares', [A, B], ['2', '1000']).split_values,
+    ).toEqual(['2', '1000'])
+  })
+  it('equal has no values', () => {
+    expect(canonicalSplit('equal', [B, A], ['', ''])).toEqual({
+      participants: [A, B],
+      split_values: [],
+    })
+  })
+  it('refuses a value the server would refuse, naming the member', () => {
+    expect(() =>
+      canonicalSplit('percentage', [A, B], ['50', '50.001']),
+    ).toThrow(
+      expect.objectContaining({ code: 'SPLIT_VALUES_INVALID', detail: B }),
+    )
+    expect(() => canonicalSplit('exact', [A], ['01'])).toThrow(SplitError)
+    expect(() => canonicalSplit('shares', [A], ['1001'])).toThrow(SplitError)
+  })
+})
+
+describe('canonicalSplit: GPT round 1 on #103', () => {
+  const [A, B, C] = [id(1), id(2), id(3)]
+  // Letters, so case matters: "a…" sorts after "B…" in code units.
+  const X = 'abcdef00-0000-4000-8000-000000000001'
+  const Y = 'BBCDEF00-0000-4000-8000-000000000002'
+
+  it("a percentage over 100 is the member's own bad value, not a total", () => {
+    expect(() => canonicalSplit('percentage', [A, B], ['100.01', '0'])).toThrow(
+      expect.objectContaining({ code: 'SPLIT_VALUES_INVALID', detail: A }),
+    )
+    expect(() =>
+      splitWeights('percentage', 100n, rows(['0', '100.01'])),
+    ).toThrow(
+      expect.objectContaining({ code: 'SPLIT_VALUES_INVALID', detail: id(2) }),
+    )
+  })
+
+  it('values and participants must be the same length', () => {
+    for (const values of [['1'], ['1', '2', '3']]) {
+      expect(() => canonicalSplit('shares', [A, B], values)).toThrow(
+        expect.objectContaining({
+          code: 'SPLIT_VALUES_INVALID',
+          detail: 'length',
+        }),
+      )
+    }
+  })
+
+  it('ids are compared lower-case, as Postgres prints a uuid', () => {
+    expect(canonicalSplit('shares', [Y, X], ['2', '1'])).toEqual({
+      participants: [X, Y.toLowerCase()],
+      split_values: ['1', '2'],
+    })
+    expect(canonicalSplit('shares', [Y, X], ['2', '1'])).toEqual(
+      canonicalSplit('shares', [X, Y.toLowerCase()], ['1', '2']),
+    )
+  })
+
+  it('refuses a participant listed twice, in any case', () => {
+    for (const ids of [
+      [A, A],
+      [X, X.toUpperCase()],
+    ]) {
+      expect(() => canonicalSplit('shares', ids, ['1', '1'])).toThrow(
+        expect.objectContaining({
+          code: 'PARTICIPANTS_INVALID',
+          detail: 'duplicate',
+        }),
+      )
+    }
+    // Before the split: a duplicate wins over a length mismatch.
+    expect(() => canonicalSplit('shares', [A, A], ['1'])).toThrow(
+      expect.objectContaining({ code: 'PARTICIPANTS_INVALID' }),
+    )
+    expect(() => canonicalSplit('equal', [A, A], ['', ''])).toThrow(
+      expect.objectContaining({ code: 'PARTICIPANTS_INVALID' }),
+    )
+  })
+
+  it('with several bad values, names the first in input order, as splitWeights does', () => {
+    const ids = [C, A, B]
+    const values = ['x', 'y', '1']
+    expect(() => canonicalSplit('shares', ids, values)).toThrow(
+      expect.objectContaining({ detail: C }),
+    )
+    const sameRows = ids.map((i, n) => ({ id: i, order: n, value: values[n]! }))
+    expect(() => splitWeights('shares', 0n, sameRows)).toThrow(
+      expect.objectContaining({ detail: C }),
     )
   })
 })
