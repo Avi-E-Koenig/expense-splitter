@@ -80,7 +80,8 @@ All three are marked **Sensitive** in Vercel, which means write-only: nobody can
 
 ExchangeRate-API v6, `GET https://v6.exchangerate-api.com/v6/latest/USD` with `Authorization: Bearer <CURRENCY_API_KEY>` ([docs](https://www.exchangerate-api.com/docs/authentication)).
 
-- The key goes in the header only, never in the path. Today `lib/fx/server.ts` (with `lib/fx/endpoint.mjs`) still puts it in the URL path: the **refresher PR** moves it to the Bearer header there, and `scripts/check-keys.mjs` to the header form too.
+- The key goes in the header only, never in the path. Today `lib/fx/provider.ts` (`fetchLatestRates`) builds the URL with the key in its path (`lib/fx/server.ts` only re-exports it). The **refresher PR** moves it to the Bearer header in `provider.ts`, and `scripts/check-keys.mjs` to the header form too.
+- Its test changes with it: the `provider.test.ts` assertion that the URL is `…/${KEY}/latest/USD` is replaced by two checks: the URL is exactly `…/latest/USD` and contains no credential, and the request carries exactly `Authorization: Bearer <key>`.
 - `redirect: 'error'`, `cache: 'no-store'`.
 - `lib/fx/provider.ts` keeps its strict parsing, size cap and redacted `FxError`.
 - One call a day ≈ 31 a month on the 1,500 free tier. The budget in §4 caps every trigger.
@@ -134,7 +135,8 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 - **Rejected**: a rounded rate of 0 or above 1e9 counts as no rate (`missing`), never a clamped one. Exactly 1e9 is a rate.
 - **Rate domains**, one per use, the same in every layer:
   - **Stored** (columns, `fx_pair` output): > 0, **≤ 1e9 inclusive**, ≤ 12 decimals. A server rate is never re-validated with the entry rule below: the client parses rates it receives with the stored domain. Today `lib/money/convert.ts` `parseRate` (9 integer digits) rejects exactly 1e9; the **later #12 PR** adds that stored-domain parse for server rates.
-  - **Entry** (manual rate, provider rate): > 0, **< 1e9** (at most 9 integer digits), ≤ 12 decimals, plain digits with an optional fraction (`0.5`; `.5`, `+1`, exponents and spaces are refused, as `lib/money/decimal.ts` does), at most 24 characters. The SQL validation of `p_manual_rate` (§5) applies exactly this rule, so the form and the RPC refuse the same strings.
+  - **Manual entry** (decided by Avi, 2026-12-16): > 0, **< 1e9** (at most 9 integer digits), ≤ 12 decimals, plain digits with an optional fraction (`0.5`; `.5`, `+1`, exponents and spaces are refused, as `lib/money/decimal.ts` does), at most 24 characters. The SQL validation of `p_manual_rate` (§5) applies exactly this strict rule, so the form and the RPC refuse the same strings.
+  - **Provider input** is a different grammar, raw JSON number text: `lib/fx/rate-text.ts` accepts scientific notation (`1.5e-7`) and quantizes decimals past 12, half-even. Its **normalized output** is a plain decimal in the entry domain (> 0, < 1e9, ≤ 12 decimals), and only that output reaches `fx_apply_snapshot` (which re-checks it with the column rule). The strict grammar above is for manual entry only; it is never applied to the raw provider text.
 - **Conversion**: that stored 12-decimal rate is what goes on the row (`fx_rate`) and into `money.convert(amount, rate × 10¹², 10¹², from, to)`. The rate shown, stored and used is the same number. The row keeps it as entered; after a currency rebase, group-currency figures are composed at read time (§9).
 - **Allocation**:
   - The original total is allocated by the weights (shares, original currency).
@@ -262,7 +264,9 @@ Two different "same currency" cases, kept apart:
 
 ## 6. Foreign settlements and the net cap
 
-The cap is in the group currency: `min(|payer net|, recipient net)`. A payment in another currency must fit after its half-even conversion.
+The cap is in the group currency. Balances aggregate past the transaction limit (`group_balances` nets in bigint, up to 2⁶³ − 1), so the **effective cap** is `min(|payer net|, recipient net, 999,999,999,999,999)`: one settlement is a transaction. A payment in another currency must fit after its half-even conversion.
+
+- **Settle in full** is offered only when the whole balance fits one transaction (`min(|payer net|, recipient net) ≤ 999,999,999,999,999`). Otherwise the form offers the effective cap and says more payments are needed.
 
 - **`max_original`** is the largest payment-currency minor amount `x` with `1 ≤ conv(x) ≤ cap` and `1 ≤ x ≤ 999,999,999,999,999`, where `cap ≤ 999,999,999,999,999` (group minor units) too.
   - `conv(x)` is exactly `money.convert`'s formula: `round_half_even(x × num, den)`, with the rate as `num / den` (`rate × 10¹² / 10¹²`) and the currency scales folded in (`num × 10^(exp(group) − exp(payment))`, or `den × 10^(exp(payment) − exp(group))` when negative). It is evaluated without `convert`'s range check, so a too-large `x` just doesn't fit instead of raising.
@@ -302,6 +306,7 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
 - the receipts cases (§5);
 - a rate refresh between preview and write, for both RPCs;
 - foreign settlement caps: `max_original`, `NO_PAYMENT_FITS`, concurrent settlements;
+- a regression with **accumulated debt above the transaction limit** (several maximum expenses, net > 999,999,999,999,999): the cap is the limit, a payment of exactly the limit is accepted, one more minor unit is refused, and no full-settlement offer is made;
 - the refresher:
   - lease fencing (an expired or foreign token is rejected; two claims, one winner);
   - future and out-of-order snapshots rejected;
@@ -336,7 +341,9 @@ Avi's decisions on #20 ([comment](https://github.com/Avi-E-Koenig/expense-splitt
 - **Rows are kept as entered.** An expense or settlement keeps its amount, currency, `fx_rate`, `fx_quote_ccy`, epoch and stale-at-save flag. A rebase never re-converts or rewrites them.
 - **Composed at read time.** Balances, the group snapshot, the CSV export and charts take each row's stored group amount at its epoch and compose the rebase rates of every **later** epoch.
   - The composition is an exact fraction (numerator and denominator in `numeric`), rounded **once**, half-even, to the current group currency's minor units.
-  - **Precision bounds**: each epoch's rate has `num ≤ 10²¹` over `den = 10¹²`, so after `k` epochs `num ≤ 10^(21k)` and `den = 10^(12k)`, times an amount ≤ 10¹⁵. The #20 PR sets an explicit maximum `k` (a cap on rebases per group), keeps every intermediate within that bound, and tests at it. Balances aggregate in `numeric` and are range-checked before narrowing to bigint (#6's rule).
+  - **Cap: at most 10 currency changes per group** (Avi, 2026-12-16), so `k ≤ 10`.
+  - **Precision bounds**: each epoch's rate has `num ≤ 10²¹` over `den = 10¹²`. Minor units add a scale factor per step, `10^(exp(new) − exp(old))`, between 10⁻³ and 10³ (JPY→KWD at rate 1 multiplies the minor amount by 1000; KWD→JPY divides by 1000). Over `k` changes the scales telescope to `10^(exp(current) − exp(original epoch))`, at most 3 digits either way, folded into the numerator or the denominator as `money.convert` does. So with an amount ≤ 10¹⁵ and `k ≤ 10`: numerator ≤ 10^(15 + 21·10 + 3) = 10²²⁸, denominator ≤ 10^(12·10 + 3) = 10¹²³, exact in `numeric`. The one rounding is half-even, to the current currency's minor units; the result is range-checked before narrowing. Balances aggregate in `numeric` and are range-checked before narrowing to bigint (#6's rule).
+  - **Tests**: compositions in both scale directions (0→3 decimals, e.g. JPY→…→KWD, and 3→0) across several epochs up to the 10-change cap, at the maximum amount and the extreme rates, checked against an exact BigInt reference; an 11th change is refused.
 - **Reopened balances: warn and allow.** The rebase preview lists the balances that rounding would reopen; the owner confirms anyway.
 - **Manual rebase rate**: allowed only when no **fresh** snapshot exists for the pair (freshness by the SQL twin of `policy.ts`). It is recorded as manual in the rebase's **member-visible audit history**.
 
