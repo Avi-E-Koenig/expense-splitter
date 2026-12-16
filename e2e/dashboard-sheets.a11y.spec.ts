@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { dashboardGuests, signInAs } from './support/guest'
+import { expectNoOverflow } from './support/layout'
+import { motionSources } from './support/motion'
 
 // #22 acceptance gaps (docs/acceptance.md, stories 128 and 129) on the
 // group page, as the shared owner on Trip to Japan. Read-only: nothing is
@@ -23,26 +25,6 @@ async function openJapan(page: Page, baseURL: string | undefined) {
 async function expectNoAxeViolations(page: Page, state: string) {
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
   expect(violations, state).toEqual([])
-}
-
-/** No sideways scroll, nothing past the right edge, no clipped amount. */
-async function expectNoOverflow(page: Page, state: string) {
-  const overflow = await page.evaluate(() => {
-    const root = document.documentElement
-    const wide = [...document.querySelectorAll('body *')]
-      .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1)
-      .map(
-        (el) =>
-          el.tagName +
-          (el.id ? `#${el.id}` : '') +
-          ` "${el.textContent?.slice(0, 20)}"`,
-      )
-    const clipped = [...document.querySelectorAll('.tabular-nums')]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1)
-      .map((el) => el.textContent)
-    return { scroll: root.scrollWidth - root.clientWidth, wide, clipped }
-  })
-  expect(overflow, state).toEqual({ scroll: 0, wide: [], clipped: [] })
 }
 
 // Story 129 (WCAG 1.4.4 + 1.4.10): both sheets, open with their details
@@ -84,53 +66,6 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByText(/^At most \$/)).toBeVisible()
     await expectNoOverflow(page, 'settle, with the cap error')
     await expectNoAxeViolations(page, 'settle, with the cap error')
-  })
-}
-
-/**
- * Every visible element (and its ::before/::after) whose computed style
- * carries a transition with a duration or a CSS animation, whatever the
- * property: read from computed style, not from timing, so a short
- * transition can't slip past. Colour fades count too; under reduced motion
- * nothing on the page may have any.
- */
-async function motionSources(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const timed = (durations: string) =>
-      durations.split(',').some((d) => parseFloat(d) > 0)
-    // The transitioned properties that have a duration ('none' has none,
-    // whatever transition-duration says). Durations repeat to match.
-    const transitioned = (style: CSSStyleDeclaration) => {
-      const durations = style.transitionDuration.split(',')
-      return style.transitionProperty
-        .split(',')
-        .map((p) => p.trim())
-        .filter(
-          (p, i) =>
-            p !== 'none' && parseFloat(durations[i % durations.length]) > 0,
-        )
-    }
-    const found: string[] = []
-    for (const el of document.querySelectorAll('body *')) {
-      if (!el.checkVisibility()) continue
-      for (const pseudo of [null, '::before', '::after']) {
-        const style = getComputedStyle(el, pseudo)
-        if (pseudo && style.content === 'none') continue
-        const what = [
-          transitioned(style).length > 0 &&
-            `transition ${transitioned(style).join(', ')}`,
-          style.animationName !== 'none' &&
-            timed(style.animationDuration) &&
-            `animation ${style.animationName}`,
-        ].filter(Boolean)
-        if (what.length) {
-          found.push(
-            `${what.join(', ')} on ${el.tagName}${pseudo ?? ''}.${el.getAttribute('class') ?? ''}`,
-          )
-        }
-      }
-    }
-    return found
   })
 }
 
