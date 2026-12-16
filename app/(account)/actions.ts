@@ -1,6 +1,6 @@
 'use server'
 
-import { cookies, headers } from 'next/headers'
+import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import {
   GENERIC_ERROR,
@@ -16,8 +16,9 @@ import {
   signUpOutcome,
   updatePasswordOutcome,
 } from '@/lib/auth/forms'
+import { callbackUrl } from '@/lib/auth/callback-url'
 import { passwordPending } from '@/lib/auth/password-pending'
-import { landingPath, safeNext, siteOrigin } from '@/lib/auth/redirect'
+import { landingPath, safeNext } from '@/lib/auth/redirect'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
@@ -43,20 +44,6 @@ export type FormState = {
 const text = (data: FormData, name: string) => {
   const v = data.get(name)
   return typeof v === 'string' ? v : ''
-}
-
-/**
- * Where an email link returns to with Supabase's default templates
- * (/auth/v1/verify?…&redirect_to=…). Our templates ignore it, but if batch
- * D is rolled back, the default links still reach the callback. The
- * canonical origin in production, the request's elsewhere (as siteOrigin).
- */
-async function callbackUrl() {
-  const h = await headers()
-  const proto = h.get('x-forwarded-proto') ?? 'http'
-  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost'
-  const origin = siteOrigin(new URL(`${proto}://${host}`), process.env)
-  return `${origin}/auth/callback`
 }
 
 const NO_CAPTCHA = 'Wait for the human check to finish, then try again.'
