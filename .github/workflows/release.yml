@@ -93,6 +93,25 @@ jobs:
           # Wait until the server answers at all; smoke.sh judges the answer.
           for _ in $(seq 30); do curl -s -o /dev/null localhost:3100/api/health && break; sleep 2; done
           scripts/smoke.sh http://localhost:3100 "${{ vars.SUPABASE_PROJECT_REF }}" preview
+      # #17's hosted auth acceptance, automated (#75), against the candidate
+      # started above. Same browser cache as ci.yml's e2e jobs.
+      - id: pw-version
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
+      - if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+      # The secret key is in this step only: the candidate, started in an
+      # earlier step, never sees it. One user per run, deleted on exit.
+      - name: Hosted auth acceptance on staging
+        run: scripts/hosted-acceptance.sh "r${{ github.run_id }}-${{ github.run_attempt }}"
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
 
   migrate-production:
     name: Migrate production
