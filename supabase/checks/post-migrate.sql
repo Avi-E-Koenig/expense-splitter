@@ -209,14 +209,27 @@ begin
       raise exception 'ledger: authenticated cannot read %', t;
     end if;
   end loop;
-  if has_column_privilege('authenticated', 'public.members', 'email', 'SELECT')
-     or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
-     or not has_column_privilege('authenticated', 'public.members', 'invite_pending', 'SELECT')
-     or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
+  -- members: every column but email is readable, and every column is
+  -- classified, so a new one needs a decision here. All of them are checked
+  -- before the smoke below reads members as authenticated (#119: with any
+  -- of them revoked, that smoke crashes Postgres 17.12 instead of failing).
+  select string_agg(a.attname, ', ' order by a.attname) into bad
+    from pg_catalog.pg_attribute a
+   where a.attrelid = 'public.members'::regclass and a.attnum > 0
+     and not a.attisdropped
+     and (a.attname <> all (array['account_deleted_at', 'avatar_color',
+            'created_at', 'display_name', 'email', 'group_id', 'id',
+            'invite_pending', 'removed_at', 'sort_order', 'user_id'])
+          or has_column_privilege('authenticated', 'public.members',
+               a.attname::text, 'SELECT') is distinct from (a.attname <> 'email'));
+  if bad is not null then
+    raise exception 'ledger: members column grants are wrong: %', bad;
+  end if;
+  if has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.account_deletions', 'SELECT') then
-    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts/account_deletions column grants are wrong';
+    raise exception 'ledger: guest_seeds/ledger_receipts/actor_receipts/account_deletions column grants are wrong';
   end if;
 
   -- The view runs as the caller, so the tables' RLS applies.

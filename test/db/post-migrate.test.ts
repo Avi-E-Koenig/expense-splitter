@@ -446,7 +446,8 @@ describe('post-migrate checks', () => {
     [
       'account_deleted_at unreadable',
       'revoke select (account_deleted_at) on public.members from authenticated',
-      /account_deleted_at not readable/,
+      // Caught by the members grant check (#119) before #28's own block.
+      /members column grants are wrong: account_deleted_at/,
     ],
     [
       'a group list without account_deleted',
@@ -529,6 +530,22 @@ describe('post-migrate checks', () => {
       'members.email readable',
       'grant select (email) on public.members to authenticated',
       /column grants are wrong/,
+    ],
+    // #119: every members column is checked before the smoke reads it.
+    [
+      'members.group_id not readable',
+      'revoke select (group_id) on public.members from authenticated',
+      /members column grants are wrong: group_id/,
+    ],
+    [
+      'members.created_at not readable',
+      'revoke select (created_at) on public.members from authenticated',
+      /members column grants are wrong: created_at/,
+    ],
+    [
+      'an unclassified members column',
+      'alter table public.members add column nickname text',
+      /members column grants are wrong: nickname/,
     ],
     [
       'invite_pending not readable',
