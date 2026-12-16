@@ -1,0 +1,113 @@
+'use server'
+
+import { cookies } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { isConfirmed, isRecentSignInNow } from '@/lib/account/deletion'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { createActionClient } from '@/lib/supabase/server'
+
+/** What the delete form shows after a submit. */
+export type DeleteState = {
+  message?: string
+  /** The confirm field's error. */
+  field?: string
+  /** The sign-in is too old: the form offers "Sign in again". */
+  stale?: boolean
+  /** The data is gone but the Auth user is not: a retry finishes it. */
+  partial?: boolean
+  /** The account shown isn't the one signed in any more. */
+  ended?: boolean
+}
+
+const text = (data: FormData, name: string) => {
+  const v = data.get(name)
+  return typeof v === 'string' ? v : ''
+}
+
+/**
+ * Deletes the signed-in account (#28). Two steps, each safe to repeat:
+ * 1. delete_account_data() as the user: no arguments, the database takes
+ *    the user from the JWT, transfers or deletes owned groups and makes
+ *    the user's members name-only. RLS hides everything from then on.
+ * 2. auth.admin.deleteUser with the secret key: the sign-in itself.
+ * If step 2 fails the user is still signed in with nothing left; the
+ * form says so and a retry runs both steps again (step 1 is a no-op).
+ *
+ * The identity comes from getUser() (asked of Auth, not just the JWT),
+ * and must be the one the page showed (`user`). The sign-in must be
+ * under 10 minutes old (amr), checked here, not only on the page.
+ */
+export async function deleteAccount(
+  _: DeleteState,
+  data: FormData,
+): Promise<DeleteState> {
+  if (!isConfirmed(text(data, 'confirm'))) {
+    return { field: 'Type DELETE in capitals to confirm.' }
+  }
+  const supabase = await createActionClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user || user.is_anonymous || user.id !== text(data, 'user')) {
+    return { ended: true, message: SIGNED_OUT }
+  }
+  const { data: claims } = await supabase.auth.getClaims()
+  if (!claims || !isRecentSignInNow(claims.claims)) {
+    return { stale: true }
+  }
+
+  const { error } = await supabase.rpc('delete_account_data')
+  if (error) return { message: NOTHING_DELETED }
+
+  if (!(await deleteAuthUser(user.id))) {
+    return { partial: true, message: PARTIAL }
+  }
+
+  await clearSession()
+  redirect('/account-deleted')
+}
+
+/** Signs out, then sign-in brings the user back here with a fresh amr. */
+export async function signInAgain() {
+  await clearSession()
+  redirect('/sign-in?next=%2Fsettings%2Fdelete-account')
+}
+
+/** True when the Auth user is gone (now or by an earlier attempt). */
+async function deleteAuthUser(id: string): Promise<boolean> {
+  try {
+    const { error } = await createAdminClient().auth.admin.deleteUser(id)
+    return !error || error.status === 404
+  } catch {
+    // No secret key, or not allowed here (supabaseAdminConfig).
+    return false
+  }
+}
+
+/**
+ * Local sign-out. Auth answers 401/404 for a deleted user and supabase-js
+ * still clears the session; if it errors anyway, drop the cookies here
+ * (as the header's sign-out does).
+ */
+async function clearSession() {
+  let failed = false
+  try {
+    const supabase = await createActionClient()
+    failed = !!(await supabase.auth.signOut({ scope: 'local' })).error
+  } catch {
+    failed = true
+  }
+  if (failed) {
+    const store = await cookies()
+    for (const { name } of store.getAll()) {
+      if (name.startsWith('sb-')) store.delete(name)
+    }
+  }
+}
+
+const SIGNED_OUT =
+  'You’re no longer signed in to the account shown. Reload the page.'
+const NOTHING_DELETED =
+  'We couldn’t delete your account. Nothing was deleted. Try again in a moment.'
+const PARTIAL =
+  'Your groups and data are removed, but we couldn’t finish deleting your sign-in. Try again.'

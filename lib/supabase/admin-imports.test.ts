@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
  * lib/supabase/admin.ts holds the secret key's client: pin who imports
  * it. Adding a file here is a review decision (#12's refresher is next).
  */
-const ALLOWED: string[] = []
+const ALLOWED = ['app/settings/delete-account/actions.ts']
 
 const ROOT = join(__dirname, '..', '..')
 const SKIP = new Set(['node_modules', '.next', '.git', 'test-results'])
