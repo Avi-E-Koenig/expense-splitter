@@ -46,6 +46,11 @@ describe('parseDecimal', () => {
       'TOO_MANY_DECIMALS',
     )
     expect(codeOf(() => parseDecimal('1'.repeat(41), strict))).toBe('TOO_LONG')
+    // Code points, not UTF-16 units: 21 emoji are 42 units, 21 characters.
+    expect(codeOf(() => parseDecimal('😀'.repeat(21), strict))).toBe(
+      'INVALID_DECIMAL',
+    )
+    expect(codeOf(() => parseDecimal('😀'.repeat(41), strict))).toBe('TOO_LONG')
     expect(
       codeOf(() => parseDecimal('-1', { maxScale: 2, allowNegative: false })),
     ).toBe('NEGATIVE_NOT_ALLOWED')

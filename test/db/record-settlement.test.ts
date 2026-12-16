@@ -116,6 +116,11 @@ describe('record_settlement', () => {
         currency: 'USD',
         amount_minor: '100',
         group_amount_minor: '100',
+        // The identity rate (#12): no provider, never stale.
+        fx_rate: '1',
+        fx_source: 'market',
+        fx_provider_ts: null,
+        fx_stale_at_save: false,
         from_member: pair.from,
         to_member: pair.to,
         from_net_minor: String(fromNet),
@@ -288,7 +293,7 @@ describe('record_settlement', () => {
       ['a decimal', { p_amount_minor: '1.5' }, 'INVALID_AMOUNT'],
       ['16 digits', { p_amount_minor: '1'.repeat(16) }, 'INVALID_AMOUNT'],
       [
-        'a foreign currency (until #12)',
+        'a foreign currency with no cached rate',
         { p_currency: 'JPY' },
         'FX_RATE_REQUIRED',
       ],

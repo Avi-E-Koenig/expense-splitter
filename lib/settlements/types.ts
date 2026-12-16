@@ -2,6 +2,7 @@
  * The settle form's types: who paid whom, how much and when, and
  * record_settlement's request and result (docs/ledger-writes.md).
  */
+import type { ManualRateArg, WriteFx } from '@/lib/fx/write-contract'
 import type { CurrencyCode } from '@/lib/money/currencies'
 
 /** A member as the settle form sees them: with their current net. */
@@ -39,8 +40,11 @@ export interface SettleDraft {
 
 export type SettleField = keyof SettleDraft
 
-/** record_settlement's arguments: what the user entered, nothing derived. */
-export interface RecordSettlementArgs {
+/**
+ * record_settlement's arguments: what the user entered, nothing derived.
+ * The manual rate (#12) only when one was typed.
+ */
+export interface RecordSettlementArgs extends ManualRateArg {
   p_group_id: string
   p_request_id: string
   p_from_member: string
@@ -51,8 +55,11 @@ export interface RecordSettlementArgs {
   p_note: string | null
 }
 
-/** record_settlement's result: every number a decimal string. */
-export interface RecordedSettlement {
+/**
+ * record_settlement's result: every number a decimal string. The FX
+ * fields (#12) are absent only on a replay of an older receipt.
+ */
+export interface RecordedSettlement extends Partial<WriteFx> {
   settlement_id: string
   replayed: boolean
   ledger_revision: string

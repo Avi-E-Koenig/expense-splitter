@@ -1,6 +1,6 @@
 # Exchange rates (#12): plan and contract
 
-Status: **contract**. Built so far: `lib/fx/` (#50), the cache and `fx_pair` (#125), and the refresher (§4: `fx_refresh_state`, its three RPCs, the cron route, Bearer auth). Still to build: the write RPCs (§5–6), `lib/fx/cross.ts` with its differential test (§3), then the UI (§7). Three PRs, all "Part of #12":
+Status: **contract**. Built so far: `lib/fx/` (#50), the cache and `fx_pair` (#125), the refresher (§4: `fx_refresh_state`, its three RPCs, the cron route, Bearer auth), and the write RPCs (§5–6, `20261216120000_fx_write_rpcs.sql`) with `lib/fx/cross.ts` and its differential test (§3). Still to build: the UI (§7). Three PRs, all "Part of #12":
 
 1. **DB** (the schema slot, after #114): tables, RPCs, tests. It rewrites `save_expense`, `record_settlement` and `update_expense`, whose earlier changes (#76, #10's split types, #11's edits) are already on main.
 2. **Refresher**: the route that fills the cache.

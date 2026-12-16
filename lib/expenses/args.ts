@@ -3,6 +3,7 @@
  * network, whatever the TS types say. The RPC re-validates the values
  * themselves; this only guarantees the shape (and caps the sizes).
  */
+import { manualRateArgShape } from '@/lib/fx/write-contract'
 import { splitArgsShape } from './split-contract'
 import type { SaveExpenseArgs } from './types'
 
@@ -16,7 +17,7 @@ export const isUuid = (v: unknown): v is string =>
  * save_expense's fields, `extra` more keys (an update's id + version), and
  * the split keys `splitKeys` accepts: by default a save's, none for equal
  * and both for any other split (#10). It returns how many keys they take,
- * or null for a wrong shape.
+ * or null for a wrong shape. Plus #12's optional p_manual_rate (a string).
  */
 export function isSaveArgs(
   v: unknown,
@@ -39,6 +40,7 @@ export function isSaveArgs(
     str('p_category_id') &&
     str('p_description') &&
     (a.p_notes === null || str('p_notes')) &&
-    Object.keys(a).length === 10 + extra + (splitKeys(a) ?? NaN)
+    Object.keys(a).length ===
+      10 + extra + (splitKeys(a) ?? NaN) + (manualRateArgShape(a) ?? NaN)
   )
 }

@@ -17,6 +17,7 @@ import {
   type SplitRow,
   type SplitType,
 } from '@/lib/expenses/split-contract'
+import { hasValidFx } from '@/lib/fx/write-contract'
 import {
   outcomeOfError,
   UNRECOGNISED_REFUSAL,
@@ -223,6 +224,7 @@ export function isUpdatedExpense(v: unknown): v is UpdatedExpense {
     typeof r.currency === 'string' &&
     matches(COUNT, r.amount_minor) &&
     matches(COUNT, r.group_amount_minor) &&
+    hasValidFx(r) &&
     isVersion(r.version) &&
     Array.isArray(r.shares) &&
     r.shares.length > 0 &&

@@ -25,6 +25,29 @@ function definition(name: string): string {
   if (!match) throw new Error(`no ${name} in the migration`)
   return match[0].replace(/^create function/, 'create or replace function')
 }
+// The same for #12 step 3's write RPCs and helpers.
+const writes = readFileSync(
+  fileURLToPath(
+    new URL(
+      '../../supabase/migrations/20261216120000_fx_write_rpcs.sql',
+      import.meta.url,
+    ),
+  ),
+  'utf8',
+)
+function writesDefinition(qualified: string): string {
+  const match = new RegExp(
+    `^create function ${qualified.replace('.', '\\.')}\\([\\s\\S]*?^\\$\\$;$`,
+    'm',
+  ).exec(writes)
+  if (!match) throw new Error(`no ${qualified} in the migration`)
+  return match[0].replace(/^create function/, 'create or replace function')
+}
+const SAVE = writesDefinition('public.save_expense')
+const SETTLE = writesDefinition('public.record_settlement')
+const UPDATE = writesDefinition('public.update_expense')
+const RATE_STATUS = writesDefinition('money.fx_rate_status')
+const MAX_ORIGINAL = writesDefinition('money.max_original')
 const CLAIM = definition('fx_claim_refresh')
 const FAIL = definition('fx_record_failure')
 const APPLY = definition('fx_apply_snapshot')
@@ -258,7 +281,7 @@ describe('post-migrate checks', () => {
     // #8: the ledger write contract, save_expense, get_group_snapshot.
     [
       'save_expense for anon',
-      'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[]) to anon',
+      'grant execute on function public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text) to anon',
       /definer\/EXECUTE wrong/,
     ],
     [
@@ -306,7 +329,8 @@ describe('post-migrate checks', () => {
          p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
          p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
          p_category_id uuid, p_description text, p_notes text default null,
-         p_split_type text default 'equal', p_split_values text[] default null)
+         p_split_type text default 'equal', p_split_values text[] default null,
+         p_manual_rate text default null)
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /accepted a stranger/,
@@ -342,17 +366,17 @@ describe('post-migrate checks', () => {
     // #9: record_settlement.
     [
       'record_settlement for anon',
-      'grant execute on function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) to anon',
+      'grant execute on function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text) to anon',
       /definer\/EXECUTE wrong/,
     ],
     [
       'record_settlement as an invoker',
-      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) security invoker',
+      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text) security invoker',
       /definer\/EXECUTE wrong/,
     ],
     [
       'a STABLE record_settlement',
-      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text) stable',
+      'alter function public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text) stable',
       /volatility or security mode changed/,
     ],
     [
@@ -367,7 +391,8 @@ describe('post-migrate checks', () => {
       `create or replace function public.record_settlement(
          p_group_id uuid, p_request_id uuid, p_from_member uuid,
          p_to_member uuid, p_amount_minor text, p_currency text,
-         p_occurred_on date, p_note text default null)
+         p_occurred_on date, p_note text default null,
+         p_manual_rate text default null)
        returns jsonb language sql volatile security definer
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /record_settlement accepted a stranger/,
@@ -436,7 +461,8 @@ describe('post-migrate checks', () => {
          p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
          p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
          p_category_id uuid, p_description text, p_notes text default null,
-         p_split_type text default 'equal', p_split_values text[] default null)
+         p_split_type text default 'equal', p_split_values text[] default null,
+         p_manual_rate text default null)
        returns jsonb language plpgsql volatile security definer
        set search_path = '' as $$ begin
          if btrim(p_description) = '' then return null; end if;
@@ -680,7 +706,7 @@ describe('post-migrate checks', () => {
          p_payer_member_id uuid, p_participant_ids uuid[],
          p_occurred_on date, p_category_id uuid, p_description text,
          p_notes text default null, p_split_type text default null,
-         p_split_values text[] default null)
+         p_split_values text[] default null, p_manual_rate text default null)
        returns jsonb language plpgsql volatile security definer
        set search_path = '' as $$ begin
          if btrim(p_description) = '' then return null; end if;
@@ -1037,6 +1063,83 @@ describe('post-migrate checks', () => {
       'a breaker code dropped',
       FAIL.replace("'MISSING_KEY', ", ''),
       /the breaker codes changed/,
+    ],
+    // #12 step 3: foreign currencies in the write RPCs.
+    [
+      'a stale flag allowed without a market provider time',
+      'alter table public.settlements drop constraint settlements_fx_stale_at_save_market',
+      /stale-at-save constraints differ/,
+    ],
+    [
+      'a stale-at-save check left NOT VALID',
+      `alter table public.expenses drop constraint expenses_fx_stale_at_save_market;
+       alter table public.expenses add constraint expenses_fx_stale_at_save_market
+         check (not fx_stale_at_save
+                or (fx_source = 'market' and fx_provider_ts is not null)) not valid`,
+      // The definition pin sees it first (Postgres prints "NOT VALID").
+      /stale-at-save constraints differ: .*NOT VALID/,
+    ],
+    [
+      'update_expense repricing a row saved against another group currency',
+      UPDATE.replace(
+        "and cur.fx_quote_ccy <> grp.default_currency then\n    raise exception 'FX_RATE_REQUIRED'",
+        "and false then\n    raise exception 'FX_RATE_REQUIRED'",
+      ),
+      /update_expense lost the cross-epoch FX_RATE_REQUIRED guard/,
+    ],
+    [
+      'a nullable stale flag',
+      'alter table public.expenses alter column fx_stale_at_save drop not null',
+      /fx_stale_at_save is not boolean NOT NULL DEFAULT false/,
+    ],
+    [
+      'fx_write_rate callable by authenticated',
+      'grant execute on function public.fx_write_rate(text, text, numeric, timestamptz) to authenticated',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'fx_rate_status with a 1 h grace',
+      RATE_STATUS.replace("interval '3 hours'", "interval '1 hours'"),
+      /fx_rate_status is not policy\.ts/,
+    ],
+    [
+      'fx_rate_status trusting a provider time 50 minutes ahead',
+      RATE_STATUS.replace(
+        "at + interval '5 minutes'",
+        "at + interval '50 minutes'",
+      ),
+      /fx_rate_status is not policy\.ts/,
+    ],
+    [
+      'max_original without its step bound',
+      MAX_ORIGINAL.replace('if steps > 50 then', 'if steps > 5000 then'),
+      /max_original lost its step bound/,
+    ],
+    [
+      'save_expense without the zero rule',
+      SAVE.replace(
+        "raise exception 'AMOUNT_CONVERTS_TO_ZERO'",
+        "raise exception 'X'",
+      ),
+      /save_expense.* lost the manual-rate parse/,
+    ],
+    [
+      'save_expense hashing no manual rate',
+      SAVE.replace(
+        "jsonb_build_object('manual_rate', manual::text)",
+        "'{}'::jsonb",
+      ),
+      /save_expense.* lost the manual-rate parse/,
+    ],
+    [
+      'a settlement cap past the transaction limit',
+      SETTLE.replace('to_net::numeric, 999999999999999);', 'to_net::numeric);'),
+      /record_settlement lost the transaction-capped cap/,
+    ],
+    [
+      "a refusal's detail in the group currency",
+      SETTLE.replace('detail = max_x::text;', 'detail = cap::text;'),
+      /record_settlement lost the transaction-capped cap or the max_original search/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()

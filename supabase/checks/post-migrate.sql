@@ -24,7 +24,9 @@ begin read only;
 -- A hung check fails instead of holding the release job.
 set local statement_timeout = '30s';
 
--- #6: schema money (allocate, convert and helpers; #12's cross_rate).
+-- #6: schema money (allocate, convert and helpers; #12's cross_rate, and
+-- its write helpers: convert_exact, fx_rate_status, max_original,
+-- parse_manual_rate).
 -- Owner: the role that ran the migrations, i.e. the role running this
 -- check through the same connection (current_user). Locally that is
 -- postgres; on hosted it is the role behind the pooler's postgres.<ref>
@@ -32,7 +34,8 @@ set local statement_timeout = '30s';
 do $$
 declare
   fns constant text[] := array[
-    'allocate', 'check_range', 'convert', 'cross_rate', 'minor_units',
+    'allocate', 'check_range', 'convert', 'convert_exact', 'cross_rate',
+    'fx_rate_status', 'max_original', 'minor_units', 'parse_manual_rate',
     'require_integer', 'round_half_even'
   ];
   found text[];
@@ -101,7 +104,7 @@ begin
     raise exception 'money: allocate gave %, expected 33,33,34', amounts;
   end if;
 
-  raise notice 'money: 7 functions, owner %, owner-only, smoke OK', current_user;
+  raise notice 'money: 11 functions, owner %, owner-only, smoke OK', current_user;
 end
 $$;
 
@@ -296,8 +299,8 @@ begin
      and (p.prosecdef is distinct from (p.oid in (
             'public.is_group_member(uuid)'::regprocedure,
             'public.seed_guest()'::regprocedure,
-            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
-            'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
+            'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+            'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure,
             'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
             'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
             'public.delete_group(uuid, uuid, text)'::regprocedure,
@@ -309,7 +312,7 @@ begin
             'public.remove_member(uuid, uuid, uuid)'::regprocedure,
             'public.create_category(uuid, uuid, text, text)'::regprocedure,
             'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
+            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
             'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
             'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
             'public.set_preferences(text, text, text)'::regprocedure,
@@ -324,8 +327,8 @@ begin
                'public.is_group_member(uuid)'::regprocedure,
                'public.seed_guest()'::regprocedure,
                'public.ledger_amount(numeric)'::regprocedure,
-               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
-               'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)'::regprocedure,
+               'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+               'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure,
                'public.create_group(uuid, text, text, text, text, text)'::regprocedure,
                'public.update_group(uuid, uuid, text, text, text)'::regprocedure,
                'public.delete_group(uuid, uuid, text)'::regprocedure,
@@ -337,7 +340,7 @@ begin
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
                'public.create_category(uuid, uuid, text, text)'::regprocedure,
                'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
+               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
                'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
                'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
                'public.set_preferences(text, text, text)'::regprocedure,
@@ -417,12 +420,12 @@ $$;
 do $$
 declare
   save constant regprocedure :=
-    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])';
+    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)';
   snap constant regprocedure := 'public.get_group_snapshot(uuid)';
   list constant regprocedure := 'public.get_group_list()';
   lock_fn constant regprocedure := 'public.lock_group_ledger(uuid)';
   settle constant regprocedure :=
-    'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text)';
+    'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)';
   n integer;
 begin
   -- Exactly one save_expense and one get_group_snapshot: a replacement
@@ -1118,6 +1121,122 @@ begin
 end
 $$;
 reset role;
+
+-- #12 step 3: foreign currencies in the write RPCs (docs/fx.md §5–6).
+-- EXECUTE and the definer flags are in the ledger block above (the
+-- resolver fx_write_rate is internal: nobody). This pins the stale-at-save
+-- columns and their constraint, the resolver's one stable invoker, that
+-- each RPC parses p_manual_rate, resolves the rate AFTER its receipt
+-- lookup and refuses a conversion to 0, the settlement's capped search,
+-- and the policy constants and search results by smoke. After the
+-- stranger smoke, so a stubbed RPC fails there first, by name.
+do $$
+declare
+  want constant text[] := array[
+    'public.expenses|expenses_fx_stale_at_save_market|CHECK (((NOT fx_stale_at_save) OR ((fx_source = ''market''::text) AND (fx_provider_ts IS NOT NULL))))',
+    'public.settlements|settlements_fx_stale_at_save_market|CHECK (((NOT fx_stale_at_save) OR ((fx_source = ''market''::text) AND (fx_provider_ts IS NOT NULL))))'
+  ];
+  found text[];
+  n integer;
+  src text;
+  fn regprocedure;
+  t0 constant timestamptz := '2026-12-16 00:00:00+00';
+begin
+  select array_agg(format('%s|%s|%s', k.conrelid::regclass::text,
+                          k.conname, pg_catalog.pg_get_constraintdef(k.oid))
+                   order by k.conrelid::regclass::text)
+    into found
+    from pg_catalog.pg_constraint k
+   where k.conrelid in ('public.expenses'::regclass, 'public.settlements'::regclass)
+     and k.conname like '%fx_stale_at_save%';
+  if found is distinct from want then
+    raise exception 'fx writes: stale-at-save constraints differ: %', found;
+  end if;
+  -- Added NOT VALID, then validated by 20261216120001 (GPT review of
+  -- #137): both must be validated, so existing rows are proven too.
+  if exists (select 1 from pg_catalog.pg_constraint k
+              where k.conrelid in ('public.expenses'::regclass, 'public.settlements'::regclass)
+                and k.conname like '%fx_stale_at_save%' and not k.convalidated) then
+    raise exception 'fx writes: a stale-at-save constraint is NOT VALID';
+  end if;
+  select count(*) into n from pg_catalog.pg_attribute a
+   where a.attrelid in ('public.expenses'::regclass, 'public.settlements'::regclass)
+     and a.attname = 'fx_stale_at_save' and not a.attisdropped
+     and a.atttypid = 'boolean'::regtype and a.attnotnull
+     and pg_catalog.pg_get_expr(
+           (select d.adbin from pg_catalog.pg_attrdef d
+             where d.adrelid = a.attrelid and d.adnum = a.attnum),
+           a.attrelid) = 'false';
+  if n <> 2 then
+    raise exception 'fx writes: fx_stale_at_save is not boolean NOT NULL DEFAULT false on both tables';
+  end if;
+
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = 'fx_write_rate';
+  if n <> 1
+     or (select p.provolatile <> 's' or p.prosecdef from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_write_rate(text, text, numeric, timestamptz)'::regprocedure)
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_write_rate(text, text, numeric, timestamptz)'::regprocedure)
+        not like '%v_pair := public.fx_pair(p_from, p_to);%' then
+    raise exception 'fx writes: fx_write_rate is not one stable invoker reading fx_pair';
+  end if;
+
+  foreach fn in array array[
+    'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+    'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+    'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure]
+  loop
+    src := (select p.prosrc from pg_catalog.pg_proc p where p.oid = fn);
+    if src not like '%manual := money.parse_manual_rate(p_manual_rate);%perform public.lock_group_ledger(p_group_id);%'
+       or (src not like '%from public.ledger_receipts r%fx_write_rate(p_currency, grp.default_currency, manual,%clock_timestamp())%'
+           and src not like '%public.group_receipt(%fx_write_rate(p_currency, grp.default_currency, manual,%clock_timestamp())%')
+       or src not like '%raise exception ''AMOUNT_CONVERTS_TO_ZERO''%'
+       or src not like '%''manual_rate'', manual::text%' then
+      raise exception 'fx writes: % lost the manual-rate parse, the resolve-after-receipt order, the zero rule or the hash key', fn;
+    end if;
+  end loop;
+  -- An unchanged currency saved against another group currency is still
+  -- refused (until #20 defines cross-epoch edits), before any resolution.
+  if (select p.prosrc from pg_catalog.pg_proc p
+       where p.oid = 'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure)
+     not like '%if p_currency = cur.currency
+     and cur.fx_quote_ccy <> grp.default_currency then
+    raise exception ''FX_RATE_REQUIRED''%' then
+    raise exception 'fx writes: update_expense lost the cross-epoch FX_RATE_REQUIRED guard';
+  end if;
+  src := (select p.prosrc from pg_catalog.pg_proc p
+           where p.oid = 'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure);
+  if src not like '%cap := least(-(from_net::numeric), to_net::numeric, 999999999999999);%'
+     or src not like '%max_x := money.max_original(cap,%raise exception ''NO_PAYMENT_FITS''%raise exception ''AMOUNT_EXCEEDS_BALANCE''%detail = max_x::text;%' then
+    raise exception 'fx writes: record_settlement lost the transaction-capped cap or the max_original search';
+  end if;
+  if (select p.prosrc from pg_catalog.pg_proc p
+       where p.oid = 'money.max_original(bigint, numeric, numeric, text, text)'::regprocedure)
+     not like '%if steps > 50 then%' then
+    raise exception 'fx writes: max_original lost its step bound';
+  end if;
+
+  -- Smoke. policy.ts: 3 h grace, 25 h cap, 5 min skew.
+  if money.fx_rate_status(null, null, t0) is distinct from 'missing'
+     or money.fx_rate_status(t0, t0 + interval '24 hours',
+                             t0 + interval '27 hours' - interval '1 microsecond') is distinct from 'fresh'
+     or money.fx_rate_status(t0, t0 + interval '24 hours', t0 + interval '27 hours') is distinct from 'stale'
+     or money.fx_rate_status(t0, t0 + interval '99 hours', t0 + interval '28 hours') is distinct from 'stale'
+     or money.fx_rate_status(t0 + interval '5 minutes 1 microsecond',
+                             t0 + interval '6 hours', t0) is distinct from 'stale'
+     or money.fx_rate_status(t0 + interval '5 minutes', t0 + interval '6 hours', t0) is distinct from 'fresh' then
+    raise exception 'fx writes: fx_rate_status is not policy.ts (grace, cap or skew changed)';
+  end if;
+  -- fx.md §6's example: rate 0.01, cap 2 → 250 (half-even), not 200.
+  if money.max_original(2, 10000000000, 1000000000000, 'USD', 'USD') is distinct from 250
+     or money.parse_manual_rate('0.50')::text is distinct from '0.5'
+     or money.parse_manual_rate('007')::text is distinct from '7' then
+    raise exception 'fx writes: max_original or parse_manual_rate smoke failed';
+  end if;
+  raise notice 'fx writes: stale-at-save columns, resolver, 3 RPCs, capped search, policy twin OK';
+end
+$$;
 
 select 'post-migrate checks: OK' as result;
 rollback;
