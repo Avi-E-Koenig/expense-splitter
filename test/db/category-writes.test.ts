@@ -129,6 +129,29 @@ describe('category writes', () => {
       expect((await create(guest, 'Visa fees')).status).toBe(200)
     })
 
+    describe('the 40-character limit counts the NFC form', () => {
+      // U+0958 has a singleton decomposition: NFC expands it to 2 code
+      // points. "e" + U+0301 composes to 1. The limit is checked after NFC.
+      const qa = '\u0958'
+      const eAcute = 'e\u0301'
+      it.each([
+        ['at the limit only after expansion', qa.repeat(20), 40],
+        ['at the limit only after contraction', eAcute.repeat(40), 40],
+        ['under the limit only after contraction', eAcute + 'a'.repeat(39), 40],
+      ])('%s', async (_l, name, length) => {
+        const id = await newCategory(name)
+        const { rows } = await pool.query(
+          `select char_length(name) as n from public.categories where id = $1`,
+          [id],
+        )
+        expect(rows[0].n).toBe(length)
+      })
+
+      it('NAME_INVALID when over it only after expansion', async () => {
+        expectError(await create(owner, qa.repeat(21)), '22023', 'NAME_INVALID')
+      })
+    })
+
     it('stores the name in NFC', async () => {
       const id = await newCategory('Cre\u0300me')
       const { rows } = await pool.query(
