@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ThemeSync } from '@/components/theme-sync'
 import {
@@ -300,7 +300,7 @@ describe('pendingChanges and reconcile', () => {
 })
 
 describe('ThemeSync', () => {
-  it("applies the account's saved theme once per session, then saves toggles", () => {
+  it("applies the account's saved theme on every fresh read, and saves toggles", async () => {
     action.savePreferencesAction.mockResolvedValue(saved({}))
     const { unmount } = render(<ThemeSync userId="u1" theme="dark" />)
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
@@ -311,11 +311,34 @@ describe('ThemeSync', () => {
       p_number_format: null,
       p_theme: 'light',
     })
+    await act(async () => {}) // the save is answered
     unmount()
 
-    // Same session and account: the device's own choice (light) stands.
+    // A reload (same tab, same session) whose read says dark: another
+    // device changed it, so it applies here too.
     render(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+  })
+
+  it("a read that arrives while a toggle is still saving doesn't undo it", async () => {
+    let answer!: (v: unknown) => void
+    action.savePreferencesAction.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const { rerender } = render(<ThemeSync userId="u1" theme="dark" />)
+    chooseTheme('light')
+    // An older read (still dark) re-renders the layout mid-save.
+    rerender(<ThemeSync userId="u1" theme={null} />)
+    rerender(<ThemeSync userId="u1" theme="dark" />)
     expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+
+    // Answered: the next fresh read is reconciled again.
+    await act(async () => answer(saved({ theme: 'light' })))
+    rerender(<ThemeSync userId="u1" theme="light" />)
+    rerender(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 
   it('A → B → A in one session: each switch reapplies that account’s theme', () => {

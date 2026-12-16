@@ -9,19 +9,18 @@ import {
   savedTheme,
 } from '@/lib/theme'
 
-/**
- * The account whose theme this tab last synced. One value, not a marker
- * per account: switching A → B → A syncs again each time.
- */
-export const SYNCED_ACCOUNT_KEY = 'theme-synced-account'
+/** Toggle saves this tab has sent and not yet heard back from. */
+let pendingWrites = 0
 
 /**
  * The theme preference (#27) on a signed-in page whose profile could be
  * read:
- * - Once per browser session, and again whenever the signed-in account
- *   changes, a theme the account has saved is applied on this device if
- *   it differs (a new device, or a change made elsewhere). With nothing saved yet (no row), the device's own
- *   choice stands. A new device shows its own default for a moment
+ * - Every fresh read of the profile is reconciled with this device: a
+ *   theme the account saved is applied here if it differs (a new device,
+ *   a change made on another device, or another account signing in).
+ *   The one exception is a toggle this tab is still saving: an older
+ *   read must not undo it. With nothing saved yet (no row), the device's
+ *   own choice stands. A new device shows its own default for a moment
  *   first: the inline script only knows localStorage.
  * - While mounted, the header's toggle saves its choice to this account's
  *   profile; the action refuses it if the session is someone else's now.
@@ -35,24 +34,22 @@ export function ThemeSync({
   theme: ThemePreference | null
 }) {
   useEffect(() => {
-    let synced = false
-    try {
-      synced = sessionStorage.getItem(SYNCED_ACCOUNT_KEY) === userId
-      sessionStorage.setItem(SYNCED_ACCOUNT_KEY, userId)
-    } catch {
-      // No storage: sync on every load instead.
-    }
-    if (!synced && theme !== null && savedTheme() !== theme) {
+    if (theme !== null && pendingWrites === 0 && savedTheme() !== theme) {
       applyThemePreference(theme)
     }
     return registerThemeSaver((t) => {
+      pendingWrites += 1
       void savePreferencesAction(userId, {
         p_default_currency: null,
         p_number_format: null,
         p_theme: t,
-      }).catch(() => {
-        // Best effort: the choice is already saved on this device.
       })
+        .catch(() => {
+          // Best effort: the choice is already saved on this device.
+        })
+        .finally(() => {
+          pendingWrites -= 1
+        })
     })
   }, [userId, theme])
   return null

@@ -59,8 +59,8 @@ async function Nav() {
   ])
   return (
     <>
-      {/* The profile's theme (#27), applied once per session; the header's
-          toggle saves to it while a group page is open. */}
+      {/* The profile's theme (#27), reconciled on every fresh read; the
+          header's toggle saves to it while a group page is open. */}
       {userId && read.status === 'ok' && (
         <ThemeSync
           userId={userId}
