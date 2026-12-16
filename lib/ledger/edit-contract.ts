@@ -188,9 +188,8 @@ export function isDeletedSettlement(v: unknown): v is DeletedSettlement {
   )
 }
 
-/** The snapshot's expenses[].version; null until the DB side ships it. */
-export function snapshotVersion(row: Record<string, unknown>): number | null {
-  if (!('version' in row)) return null
+/** The snapshot's expenses[].version (#101): what an edit or delete expects. */
+export function snapshotVersion(row: Record<string, unknown>): number {
   if (!isVersion(row.version))
     throw new Error('Unexpected dashboard row: version')
   return row.version

@@ -226,7 +226,7 @@ export function LedgerEditProvider({
         ? {
             p_group_id: ctx.groupId,
             p_expense_id: t.item.id,
-            p_expected_version: t.item.version ?? 0,
+            p_expected_version: t.item.version,
             p_request_id: newId(),
           }
         : {
@@ -470,7 +470,7 @@ function DeleteDialog({
 /** Edit / Delete for one expense, in its expanded row. */
 export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()
-  if (!api || !api.ready || item.version === null) return null
+  if (!api || !api.ready) return null
   const block = editBlock(item, api.ctx)
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">

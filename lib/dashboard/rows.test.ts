@@ -26,6 +26,7 @@ const expenseRow = {
   recurring_badge: null,
   notes: null,
   category: { name: 'Accommodation', icon: 'bed' },
+  version: 3,
 }
 
 const settlementRow = {
@@ -91,7 +92,14 @@ describe('amounts arrive as text', () => {
       groupAmount: 56280n,
       fxRate: '0.0067',
       category: { name: 'Accommodation', icon: 'bed' },
+      version: 3,
     })
+  })
+
+  it('refuses an expense without its version (#11)', () => {
+    const old: Record<string, unknown> = { ...expenseRow }
+    delete old.version
+    expect(() => parseExpenseRow(old)).toThrow(/version/)
   })
 
   it('parses a settlement', () => {

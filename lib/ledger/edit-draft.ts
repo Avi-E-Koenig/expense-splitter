@@ -20,7 +20,6 @@ export function editBlock(
   item: ExpenseItem,
   ctx: Pick<EntryContext, 'currency'>,
 ): string | null {
-  if (item.version === null) return 'Editing is not available yet.'
   if (item.currency !== ctx.currency) {
     return `This expense is in ${item.currency}; editing other currencies comes with multi-currency support.`
   }

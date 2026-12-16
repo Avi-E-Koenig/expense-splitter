@@ -109,7 +109,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   // was made from. A restored unconfirmed request brings its own, so
   // changes saved since it was sent are never silently overwritten; it
   // moves on only when the user resolves a conflict.
-  const [expected, setExpected] = useState(item.version!)
+  const [expected, setExpected] = useState(item.version)
   const ctx = editContext(api.ctx, base)
   const [draft, setDraft] = useState<Draft>(() =>
     draftFromExpense(item, api.ctx),
@@ -165,7 +165,6 @@ function EditForm({ item }: { item: ExpenseItem }) {
   const refreshed =
     conflict?.kind === 'changed' &&
     latest !== undefined &&
-    latest.version !== null &&
     latest.version >= conflict.needs
 
   const focusField = useCallback((field: DraftField) => {
@@ -308,7 +307,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   function saveMineAnyway() {
     if (!refreshed || !latest || inFlight.current) return
     setBase(latest)
-    setExpected(latest.version!)
+    setExpected(latest.version)
     const found = validateDraft(draft, ctx)
     const first = firstErrorField(found)
     if (first) {
@@ -317,13 +316,13 @@ function EditForm({ item }: { item: ExpenseItem }) {
       focusField(first)
       return
     }
-    void send(build(newId(), latest.version!), false)
+    void send(build(newId(), latest.version), false)
   }
 
   function useTheirs() {
     if (!refreshed || !latest) return
     setBase(latest)
-    setExpected(latest.version!)
+    setExpected(latest.version)
     setDraft(draftFromExpense(latest, api.ctx))
     setErrors({})
     setConflict(null)

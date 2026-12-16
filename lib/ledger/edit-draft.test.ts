@@ -54,7 +54,6 @@ describe('editBlock', () => {
     expect(editBlock(item, ctx)).toBeNull()
   })
   it.each([
-    ['no version yet', { version: null }, /not available yet/],
     ['another currency', { currency: 'JPY' as const }, /in JPY/],
     ['an unequal split', { splitType: 'exact' as const }, /unequal split/],
   ])('blocks %s', (_, patch, reason) => {

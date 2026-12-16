@@ -66,11 +66,8 @@ export interface ExpenseItem {
   notes: string | null
   category: { name: string; icon: string }
   splits: Split[]
-  /**
-   * For optimistic edits (#11): the version an update or delete expects.
-   * Null until the snapshot carries it (lib/ledger/edit-contract.ts).
-   */
-  version: number | null
+  /** For optimistic edits (#11): the version an update or delete expects. */
+  version: number
 }
 
 export interface SettlementItem {

@@ -121,12 +121,12 @@ describe('result validators', () => {
 })
 
 describe('snapshotVersion', () => {
-  it('is null while the snapshot has no version, and reads it once it does', () => {
-    expect(snapshotVersion({})).toBeNull()
+  it('reads the version', () => {
     expect(snapshotVersion({ version: 2 })).toBe(2)
   })
 
-  it('throws on a malformed version', () => {
+  it('throws on a missing or malformed version', () => {
+    expect(() => snapshotVersion({})).toThrow()
     expect(() => snapshotVersion({ version: '2' })).toThrow()
     expect(() => snapshotVersion({ version: 0 })).toThrow()
   })
