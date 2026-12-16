@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
-import { currentUserId, loadGroupList } from '@/lib/dashboard/queries'
+import { currentUserId } from '@/lib/dashboard/queries'
 import { SUPPORTED_CURRENCIES } from '@/lib/money/currencies'
 import { NewGroupForm } from '../_components/manage/new-group-form'
 
@@ -28,15 +28,11 @@ async function Form() {
   const userId = await currentUserId()
   // The proxy sends a signed-out visitor to sign in first.
   if (!userId) notFound()
-  const groups = await loadGroupList()
+  // The 20-owned-groups limit is create_group's (GROUP_LIMIT): the
+  // sidebar's list also holds groups you joined, so it can't be counted
+  // here.
   return (
     <>
-      {groups.length >= 20 && (
-        <p className="rounded-md border border-warning p-3 text-sm">
-          You can be in up to 20 groups you own. Delete one you no longer need
-          before creating another.
-        </p>
-      )}
       <NewGroupForm
         userId={userId}
         currencies={SUPPORTED_CURRENCIES}
