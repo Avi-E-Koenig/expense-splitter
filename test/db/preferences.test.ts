@@ -1,0 +1,204 @@
+// Preferences (#27) as real users through the API: public.profiles, one
+// row per user, read through RLS (own row only), written only through
+// set_preferences (SECURITY DEFINER, the caller's row). NULL leaves a
+// field unchanged; '' clears the default currency; the first save takes
+// the column defaults for NULL fields. docs/preferences.md.
+import { anonymousUser, permanentUser, rest, type User } from './api'
+import { expectError, rpc } from './groups'
+import { pool } from './pool'
+
+type Prefs = {
+  default_currency: string | null
+  number_format: string
+  theme: string
+  updated_at: string
+}
+
+const set = (
+  who: User | null,
+  args: {
+    p_default_currency?: string | null
+    p_number_format?: string | null
+    p_theme?: string | null
+  },
+) =>
+  rpc(who, 'set_preferences', {
+    p_default_currency: null,
+    p_number_format: null,
+    p_theme: null,
+    ...args,
+  })
+
+async function saved(who: User, args: Parameters<typeof set>[1]) {
+  const res = await set(who, args)
+  expect(res.status).toBe(200)
+  return res.body as Prefs
+}
+
+const readOwn = (who: User | null) =>
+  rest(who, 'profiles?select=user_id,default_currency,number_format,theme')
+
+describe('preferences', () => {
+  it('the first save creates the row, NULL fields taking the defaults', async () => {
+    const u = await permanentUser()
+    const r = await saved(u, { p_theme: 'dark' })
+    expect(r).toEqual({
+      default_currency: null,
+      number_format: 'auto',
+      theme: 'dark',
+      updated_at: expect.any(String),
+    })
+    expect((await readOwn(u)).body).toEqual([
+      {
+        user_id: u.id,
+        default_currency: null,
+        number_format: 'auto',
+        theme: 'dark',
+      },
+    ])
+  })
+
+  it('each NULL argument leaves its field unchanged', async () => {
+    const u = await permanentUser()
+    await saved(u, {
+      p_default_currency: 'EUR',
+      p_number_format: '1.234,56',
+      p_theme: 'light',
+    })
+    expect(await saved(u, { p_theme: 'dark' })).toMatchObject({
+      default_currency: 'EUR',
+      number_format: '1.234,56',
+      theme: 'dark',
+    })
+    expect(await saved(u, { p_number_format: "1'234.56" })).toMatchObject({
+      default_currency: 'EUR',
+      number_format: "1'234.56",
+      theme: 'dark',
+    })
+    expect(await saved(u, { p_default_currency: 'JPY' })).toMatchObject({
+      default_currency: 'JPY',
+      number_format: "1'234.56",
+      theme: 'dark',
+    })
+    expect(await saved(u, {})).toMatchObject({
+      default_currency: 'JPY',
+      number_format: "1'234.56",
+      theme: 'dark',
+    })
+  })
+
+  it("'' clears the default currency to NULL, and only that field", async () => {
+    const u = await permanentUser()
+    await saved(u, { p_default_currency: 'GBP', p_theme: 'light' })
+    expect(await saved(u, { p_default_currency: '' })).toMatchObject({
+      default_currency: null,
+      theme: 'light',
+    })
+  })
+
+  it.each([
+    ['UNSUPPORTED_CURRENCY', { p_default_currency: 'XYZ' }],
+    ['UNSUPPORTED_CURRENCY', { p_default_currency: 'eur' }],
+    ['NUMBER_FORMAT_INVALID', { p_number_format: '' }],
+    ['NUMBER_FORMAT_INVALID', { p_number_format: 'en-US' }],
+    ['THEME_INVALID', { p_theme: '' }],
+    ['THEME_INVALID', { p_theme: 'Dark' }],
+  ])('%s for %j, and nothing is stored', async (message, args) => {
+    const u = await permanentUser()
+    expectError(await set(u, args), '22023', message)
+    expect((await readOwn(u)).body).toEqual([])
+  })
+
+  it('NOT_AUTHENTICATED without a session (anon cannot even call it)', async () => {
+    const res = await set(null, { p_theme: 'dark' })
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(
+      await pool.query(`select 1 from public.profiles where theme = 'never'`),
+    ).toMatchObject({ rowCount: 0 })
+  })
+
+  it('updated_at advances on each save', async () => {
+    const u = await permanentUser()
+    const first = await saved(u, { p_theme: 'dark' })
+    await new Promise((r) => setTimeout(r, 20))
+    const second = await saved(u, { p_theme: 'light' })
+    expect(new Date(second.updated_at).getTime()).toBeGreaterThan(
+      new Date(first.updated_at).getTime(),
+    )
+  })
+
+  it('a guest saves and reads their own row', async () => {
+    const guest = await anonymousUser()
+    await saved(guest, { p_default_currency: 'CAD' })
+    expect((await readOwn(guest)).body).toEqual([
+      {
+        user_id: guest.id,
+        default_currency: 'CAD',
+        number_format: 'auto',
+        theme: 'system',
+      },
+    ])
+  })
+
+  describe('RLS and grants', () => {
+    let alice: User
+    let bob: User
+
+    beforeAll(async () => {
+      ;[alice, bob] = await Promise.all([permanentUser(), permanentUser()])
+      await saved(alice, { p_theme: 'dark' })
+      await saved(bob, { p_theme: 'light' })
+    })
+
+    it('a user reads only their own row; anon reads nothing', async () => {
+      const mine = (await readOwn(alice)).body as { user_id: string }[]
+      expect(mine.map((r) => r.user_id)).toEqual([alice.id])
+      const anon = await readOwn(null)
+      expect(anon.status === 200 ? anon.body : []).toEqual([])
+    })
+
+    it('authenticated cannot insert, update or delete profiles directly', async () => {
+      const insert = await rest(alice, 'profiles', {
+        method: 'POST',
+        body: { user_id: alice.id, theme: 'light' },
+      })
+      expect(insert.status).toBeGreaterThanOrEqual(400)
+      const update = await rest(alice, `profiles?user_id=eq.${alice.id}`, {
+        method: 'PATCH',
+        body: { theme: 'light' },
+      })
+      expect(update.status).toBeGreaterThanOrEqual(400)
+      const del = await rest(alice, `profiles?user_id=eq.${bob.id}`, {
+        method: 'DELETE',
+      })
+      expect(del.status).toBeGreaterThanOrEqual(400)
+      const { rows } = await pool.query<{ user_id: string; theme: string }>(
+        `select user_id, theme from public.profiles where user_id = any ($1)`,
+        [[alice.id, bob.id]],
+      )
+      expect(Object.fromEntries(rows.map((r) => [r.user_id, r.theme]))).toEqual(
+        { [alice.id]: 'dark', [bob.id]: 'light' },
+      )
+    })
+
+    it("set_preferences only ever touches the caller's row", async () => {
+      await saved(alice, { p_theme: 'system' })
+      const { rows } = await pool.query<{ theme: string }>(
+        `select theme from public.profiles where user_id = $1`,
+        [bob.id],
+      )
+      expect(rows[0]!.theme).toBe('light')
+    })
+  })
+
+  it('deleting the user deletes the row', async () => {
+    const u = await permanentUser()
+    await saved(u, { p_theme: 'dark' })
+    await pool.query(`delete from auth.users where id = $1`, [u.id])
+    const { rowCount } = await pool.query(
+      `select 1 from public.profiles where user_id = $1`,
+      [u.id],
+    )
+    expect(rowCount).toBe(0)
+  })
+})
