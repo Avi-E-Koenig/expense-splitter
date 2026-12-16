@@ -14,6 +14,27 @@ test.beforeEach(needsStack)
 const region = (page: Page) =>
   page.getByRole('region', { name: 'Suggested settlements' })
 
+/**
+ * The celebration box's own transition: the properties that have a
+ * nonzero duration (the box is the parent of its "All settled up!" line).
+ * Scoped to it, so another element's motion (the charts) can't stand in.
+ */
+async function celebrationTransition(page: Page): Promise<string[]> {
+  return region(page)
+    .getByText('All settled up!', { exact: true })
+    .evaluate((line) => {
+      const style = getComputedStyle(line.parentElement!)
+      const durations = style.transitionDuration.split(',')
+      return style.transitionProperty
+        .split(',')
+        .map((p) => p.trim())
+        .filter(
+          (p, i) =>
+            p !== 'none' && parseFloat(durations[i % durations.length]) > 0,
+        )
+    })
+}
+
 /** Records the one suggestion and waits for the celebration. */
 async function settleBirthday(page: Page, baseURL: string | undefined) {
   const guest = await seededGuest()
@@ -45,11 +66,9 @@ test('without reduced motion the celebration pops in (control)', async ({
   test.skip(browserName !== 'chromium', 'writes: one engine only')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await settleBirthday(page, baseURL)
-  const sources = await motionSources(page)
-  expect(
-    sources.some((s) => s.includes('motion-safe:transition')),
-    sources.join('\n'),
-  ).toBe(true)
+  const moving = await celebrationTransition(page)
+  expect(moving, 'the celebration box transitions').not.toEqual([])
+  expect(moving.join(',')).toMatch(/all|opacity|scale|transform/)
 })
 
 test('with reduced motion it appears without any motion, and is still announced', async ({
@@ -60,5 +79,7 @@ test('with reduced motion it appears without any motion, and is still announced'
   test.skip(browserName !== 'chromium', 'writes: one engine only')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await settleBirthday(page, baseURL)
+  // The box itself, and then nothing anywhere on the page.
+  expect(await celebrationTransition(page)).toEqual([])
   expect(await motionSources(page)).toEqual([])
 })
