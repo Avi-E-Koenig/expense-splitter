@@ -58,6 +58,58 @@ test('a guest is pointed to the privacy page, with no form', async ({
   await expect(page.getByRole('button', { name: /delete/i })).toHaveCount(0)
 })
 
+test('Settings links here: by keyboard, accessible at 375 and 1280px', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const a = await signedInAccount('del-link')
+  await useCookies(context, baseURL!, a.cookies)
+  await page.goto('/settings')
+  await expect(
+    page.getByRole('button', { name: 'Save settings' }),
+  ).toBeEnabled()
+  const section = page.getByRole('region', { name: 'Delete account' })
+  await expect(
+    section.getByRole('heading', { level: 2, name: 'Delete account' }),
+  ).toBeVisible()
+  const link = section.getByRole('link', { name: 'Delete account' })
+  await expect(link).toHaveAttribute('href', PAGE)
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expectAccessible(page, `settings, ${colorScheme}, ${width}px`)
+      await expectNoOverflow(page, `settings, ${colorScheme}, ${width}px`)
+    }
+  }
+
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`${PAGE}$`))
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Delete your account' }),
+  ).toBeVisible()
+})
+
+test('Settings points a guest to the privacy page instead', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const guest = await guestSession()
+  await useCookies(context, baseURL!, guest.cookies)
+  await page.goto('/settings')
+  const section = page.getByRole('region', { name: 'Delete account' })
+  await expect(section.getByText(/guest demo/i)).toBeVisible()
+  await expect(
+    section.getByRole('link', { name: /how to ask us to delete it/i }),
+  ).toHaveAttribute('href', '/privacy#delete')
+  await expect(
+    section.getByRole('link', { name: 'Delete account' }),
+  ).toHaveCount(0)
+})
+
 test('an old sign-in must sign in again; the refreshed token keeps its age', async ({
   page,
   context,

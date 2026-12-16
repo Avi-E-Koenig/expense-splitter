@@ -717,6 +717,121 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ select btrim(t) $$`,
       /trim_ws no longer strips/,
     ],
+    // #12: the FX cache.
+    [
+      'RLS off on fx_snapshots',
+      'alter table public.fx_snapshots disable row level security',
+      /RLS off: fx_snapshots/,
+    ],
+    [
+      'a write grant on fx_snapshot_rates',
+      'grant insert on public.fx_snapshot_rates to authenticated',
+      /authenticated has INSERT on fx_snapshot_rates/,
+    ],
+    [
+      'a service_role write grant on fx_snapshots',
+      'grant update on public.fx_snapshots to service_role',
+      /service_role has UPDATE on fx_snapshots/,
+    ],
+    [
+      'fx_snapshots readable by anon',
+      'grant select on public.fx_snapshots to anon',
+      /anon can read fx_snapshots/,
+    ],
+    [
+      'an fx policy for anon',
+      'alter policy fx_snapshot_rates_select on public.fx_snapshot_rates to anon, authenticated',
+      /unexpected policies/,
+    ],
+    [
+      'fx_pair for anon',
+      'grant execute on function public.fx_pair(text, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'fx_pair as an invoker',
+      'alter function public.fx_pair(text, text) security invoker',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'fx_pair volatile',
+      'alter function public.fx_pair(text, text) volatile',
+      /fx_pair is not a stable definer/,
+    ],
+    [
+      'a second fx_pair',
+      `create function public.fx_pair(p_from text) returns jsonb
+       language sql stable security invoker set search_path = ''
+       as $$ select null::jsonb $$;
+       revoke all on function public.fx_pair(text)
+         from public, anon, authenticated, service_role`,
+      /fx_pair overloads/,
+    ],
+    [
+      'the rate check without NaN and the decimal limit',
+      `alter table public.fx_snapshot_rates
+         drop constraint fx_snapshot_rates_rate_check;
+       alter table public.fx_snapshot_rates
+         add constraint fx_snapshot_rates_rate_check
+         check (rate > 0 and rate <= 1000000000)`,
+      /fx: constraints differ/,
+    ],
+    // NOT NULL is no pg_constraint row on PG17: pinned per column.
+    [
+      'fx_snapshot_rates.rate nullable',
+      'alter table public.fx_snapshot_rates alter column rate drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.provider_updated_at nullable',
+      'alter table public.fx_snapshots alter column provider_updated_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.next_update_at nullable',
+      'alter table public.fx_snapshots alter column next_update_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'fx_snapshots.fetched_at nullable',
+      'alter table public.fx_snapshots alter column fetched_at drop not null',
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'quote under the default collation',
+      `alter table public.fx_snapshot_rates
+         alter column quote type text collate "default"`,
+      /fx: columns, NOT NULL or collation differ/,
+    ],
+    [
+      'no cap on next_update_at',
+      'alter table public.fx_snapshots drop constraint fx_snapshots_check',
+      /fx: constraints differ/,
+    ],
+    [
+      'infinite update times allowed',
+      'alter table public.fx_snapshots drop constraint fx_snapshots_provider_updated_at_check',
+      /fx: constraints differ/,
+    ],
+    [
+      'cross_rate callable by authenticated',
+      'grant execute on function money.cross_rate(numeric, numeric) to authenticated',
+      /authenticated has a privilege/,
+    ],
+    [
+      'cross_rate with round() instead of half-even',
+      `create or replace function money.cross_rate(from_usd numeric, to_usd numeric)
+       returns numeric language sql immutable security invoker
+       set search_path = '' as $$ select trim_scale(round(to_usd / from_usd, 12)) $$`,
+      /cross_rate is not rounding/,
+    ],
+    [
+      'fx_pair(USD, USD) not the identity',
+      `create or replace function public.fx_pair(p_from text, p_to text)
+       returns jsonb language sql stable security definer
+       set search_path = '' as $$ select null::jsonb $$`,
+      /fx_pair\(USD, USD\) is not the identity/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {

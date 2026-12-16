@@ -273,8 +273,10 @@ test('while an edit is held in flight, the editor stays and the row waits', asyn
   await expect(sheet).toBeVisible()
   expect(new URL(page.url()).searchParams.get('add')).toBeNull()
   await expect(
-    page.locator('p[aria-live="polite"][aria-atomic="true"]'),
-  ).toHaveText('Wait until the open edit has saved.')
+    page.locator('p[aria-live="polite"]', {
+      hasText: 'Wait until the open edit has saved.',
+    }),
+  ).toHaveCount(1)
   await activity(page)
     .locator('summary', { hasText: 'Izakaya dinner in Dotonbori' })
     .focus()

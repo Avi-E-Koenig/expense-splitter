@@ -82,9 +82,27 @@ jobs:
           path: e2e/.output/report/
           retention-days: 14
 
+  # Three shards, each on its own fresh stack, so the e2e parts run side by
+  # side: the slowest job was this one (about 8 min, mostly e2e). The
+  # migrations and database tests run in the auth shard only.
   supabase:
-    name: Local Supabase stack, migrations, Mailpit
+    name: Local Supabase stack, migrations, Mailpit (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: auth
+            specs: auth- account-
+            db-tests: true
+          # The dashboard specs, split in half by Playwright (--shard): they
+          # took up to 10 min as one job.
+          - shard: dashboard-1
+            specs: dashboard --shard=1/2
+            db-tests: false
+          - shard: dashboard-2
+            specs: dashboard --shard=2/2
+            db-tests: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +126,7 @@ jobs:
           echo "Supabase API and Mailpit are up"
       # TS vs SQL parity for the money functions (#6), rejections included.
       - name: Database tests
+        if: matrix.db-tests
         run: npm run test:db
       # Auth flows against this stack (#17): Chromium only, production build.
       # Same browser cache key as the e2e job.
@@ -139,12 +158,13 @@ jobs:
           # admin client (#28). supabaseAdminConfig accepts it only with a
           # local Supabase URL.
           export SUPABASE_SECRET_KEY="$SECRET_KEY"
-          # Auth flows (#17), the group dashboard (#25), account deletion (#28).
-          npx playwright test auth- dashboard account- --project=chromium
+          # Auth flows (#17) and account deletion (#28) in one shard, the
+          # group dashboard (#25) in the other.
+          npx playwright test ${{ matrix.specs }} --project=chromium
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: playwright-auth-report
+          name: playwright-${{ matrix.shard }}-report
           path: e2e/.output/report/
           retention-days: 14
       - if: always()

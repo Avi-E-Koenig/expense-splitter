@@ -33,6 +33,9 @@ const member = (id: string, name: string, extra: Partial<Member> = {}) => ({
   sortOrder: 0,
   removed: false,
   isYou: false,
+  linked: false,
+  accountDeleted: false,
+  invitePending: false,
   ...extra,
 })
 

@@ -88,6 +88,9 @@ const members: Member[] = [
     sortOrder: 0,
     removed: false,
     isYou: true,
+    linked: true,
+    accountDeleted: false,
+    invitePending: false,
   },
   {
     id: BEN,
@@ -96,6 +99,9 @@ const members: Member[] = [
     sortOrder: 1,
     removed: false,
     isYou: false,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
   },
 ]
 const ctx: EntryContext = {

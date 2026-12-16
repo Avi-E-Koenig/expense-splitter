@@ -27,6 +27,15 @@ export interface Member {
   removed: boolean
   /** This member is the signed-in user. */
   isYou: boolean
+  /** The member belongs to an account (anyone's). */
+  linked: boolean
+  /** Their account was deleted (#28): the row is name-only for good. */
+  accountDeleted: boolean
+  /**
+   * An email waits for its account to sign in (#19). The address itself
+   * is never readable (docs/members-email.md, D3).
+   */
+  invitePending: boolean
 }
 
 /** One member's line of the group_balances view, in group minor units. */
@@ -117,6 +126,12 @@ function optionalText(row: Row, field: string): string | null {
   return value
 }
 
+function flag(row: Row, field: string): boolean {
+  const value = row[field]
+  if (typeof value !== 'boolean') fail(field)
+  return value
+}
+
 function int(row: Row, field: string): number {
   const value = row[field]
   if (!Number.isSafeInteger(value)) fail(field)
@@ -152,6 +167,9 @@ export function parseMemberRow(value: unknown, userId: string): Member {
     sortOrder: int(row, 'sort_order'),
     removed: optionalText(row, 'removed_at') !== null,
     isYou: optionalText(row, 'user_id') === userId,
+    linked: optionalText(row, 'user_id') !== null,
+    accountDeleted: flag(row, 'account_deleted'),
+    invitePending: flag(row, 'invite_pending'),
   }
 }
 

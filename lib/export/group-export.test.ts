@@ -12,6 +12,9 @@ const member = (n: number, name: string, removed = false): Member => ({
   sortOrder: n,
   removed,
   isYou: n === 1,
+  linked: false,
+  accountDeleted: false,
+  invitePending: false,
 })
 const expense = (over: Partial<ExpenseItem>): ExpenseItem => ({
   kind: 'expense',

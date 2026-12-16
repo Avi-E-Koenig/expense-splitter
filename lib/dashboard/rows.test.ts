@@ -133,6 +133,8 @@ describe('amounts arrive as text', () => {
           avatar_color: '#6366F1',
           sort_order: 0,
           removed_at: null,
+          account_deleted: false,
+          invite_pending: false,
         },
         'u1',
       ),
@@ -143,7 +145,40 @@ describe('amounts arrive as text', () => {
       sortOrder: 0,
       removed: false,
       isYou: true,
+      linked: true,
+      accountDeleted: false,
+      invitePending: false,
     })
+    // An unlinked member with an invite (#19): only the flag, no address.
+    expect(
+      parseMemberRow(
+        {
+          id: 'm2',
+          user_id: null,
+          display_name: 'Sam',
+          avatar_color: '#14B8A6',
+          sort_order: 1,
+          removed_at: null,
+          account_deleted: false,
+          invite_pending: true,
+        },
+        'u1',
+      ),
+    ).toMatchObject({ isYou: false, linked: false, invitePending: true })
+    // A missing or mistyped flag is an error, never a guess.
+    const base = {
+      id: 'm3',
+      user_id: null,
+      display_name: 'Kai',
+      avatar_color: '#14B8A6',
+      sort_order: 2,
+      removed_at: null,
+      account_deleted: false,
+    }
+    expect(() => parseMemberRow(base, 'u1')).toThrow('invite_pending')
+    expect(() =>
+      parseMemberRow({ ...base, invite_pending: 'true' }, 'u1'),
+    ).toThrow('invite_pending')
     expect(
       parseGroupRow({
         id: 'g1',
@@ -191,6 +226,9 @@ describe('buildActivity', () => {
       sortOrder,
       removed: false,
       isYou: false,
+      linked: false,
+      accountDeleted: false,
+      invitePending: false,
     })
     const split = (expenseId: string, memberId: string) => ({
       expenseId,
@@ -224,6 +262,9 @@ describe('balancesByMember', () => {
     sortOrder: 0,
     removed: false,
     isYou: false,
+    linked: false,
+    accountDeleted: false,
+    invitePending: false,
   })
   // A reconciled pair: paid - owed + settled out - settled in = net.
   const bal = (memberId: string, net: bigint) => ({

@@ -24,7 +24,7 @@ begin read only;
 -- A hung check fails instead of holding the release job.
 set local statement_timeout = '30s';
 
--- #6: schema money (allocate, convert and helpers).
+-- #6: schema money (allocate, convert and helpers; #12's cross_rate).
 -- Owner: the role that ran the migrations, i.e. the role running this
 -- check through the same connection (current_user). Locally that is
 -- postgres; on hosted it is the role behind the pooler's postgres.<ref>
@@ -32,8 +32,8 @@ set local statement_timeout = '30s';
 do $$
 declare
   fns constant text[] := array[
-    'allocate', 'check_range', 'convert', 'minor_units', 'require_integer',
-    'round_half_even'
+    'allocate', 'check_range', 'convert', 'cross_rate', 'minor_units',
+    'require_integer', 'round_half_even'
   ];
   found text[];
   bad text;
@@ -101,7 +101,7 @@ begin
     raise exception 'money: allocate gave %, expected 33,33,34', amounts;
   end if;
 
-  raise notice 'money: 6 functions, owner %, owner-only, smoke OK', current_user;
+  raise notice 'money: 7 functions, owner %, owner-only, smoke OK', current_user;
 end
 $$;
 
@@ -113,17 +113,19 @@ do $$
 declare
   tables constant text[] := array[
     'account_deletions', 'actor_receipts', 'categories', 'expense_splits',
-    'expenses', 'groups', 'guest_seeds', 'ledger_receipts', 'members',
-    'profiles', 'settlements'
+    'expenses', 'fx_snapshot_rates', 'fx_snapshots', 'groups', 'guest_seeds',
+    'ledger_receipts', 'members', 'profiles', 'settlements'
   ];
   readable constant text[] := array[
-    'categories', 'expense_splits', 'expenses', 'groups', 'profiles',
-    'settlements'
+    'categories', 'expense_splits', 'expenses', 'fx_snapshot_rates',
+    'fx_snapshots', 'groups', 'profiles', 'settlements'
   ];
   policies constant text[] := array[
     'categories|categories_select|r|{authenticated}|t|((group_id IS NULL) OR public.is_group_member(group_id))',
     'expense_splits|expense_splits_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'expenses|expenses_select|r|{authenticated}|t|public.is_group_member(group_id)',
+    'fx_snapshot_rates|fx_snapshot_rates_select|r|{authenticated}|t|true',
+    'fx_snapshots|fx_snapshots_select|r|{authenticated}|t|true',
     'groups|groups_select|r|{authenticated}|t|public.is_group_member(id)',
     'members|members_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'profiles|profiles_select|r|{authenticated}|t|(user_id = ( SELECT auth.uid() AS uid))',
@@ -262,8 +264,8 @@ begin
 
   -- Functions: owned by the migrating role, search_path pinned. The
   -- definers (is_group_member, seed_guest, save_expense,
-  -- record_settlement, and #16's create/update/delete_group and
-  -- add/restore/rename/remove_member), ledger_amount
+  -- record_settlement, #16's create/update/delete_group and
+  -- add/restore/rename/remove_member, #12's fx_pair), ledger_amount
   -- (the view calls it as the caller), get_group_snapshot and
   -- get_group_list (invokers):
   -- EXECUTE for authenticated only. Trigger, seed and lock internals
@@ -301,7 +303,8 @@ begin
             'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
             'public.set_preferences(text, text, text)'::regprocedure,
             'public.account_deletion_preview()'::regprocedure,
-            'public.delete_account_data(text)'::regprocedure))
+            'public.delete_account_data(text)'::regprocedure,
+            'public.fx_pair(text, text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -326,6 +329,7 @@ begin
                'public.set_preferences(text, text, text)'::regprocedure,
                'public.account_deletion_preview()'::regprocedure,
                'public.delete_account_data(text)'::regprocedure,
+               'public.fx_pair(text, text)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -381,7 +385,7 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 10 tables, 7 policies, 10 triggers, view, seed locked down, smoke OK';
+  raise notice 'ledger: 13 tables, 9 policies, 10 triggers, view, seed locked down, smoke OK';
 end
 $$;
 
@@ -766,6 +770,85 @@ begin
 end
 $$;
 
+-- #12: the FX cache (docs/fx.md §2–3). Tables, RLS, the policies, grants
+-- and fx_pair's EXECUTE are in the ledger block above; this pins the
+-- tables' constraints word for word (finite times, the 25 h cap, the rate
+-- bounds with NaN by name, no stored USD, the FK), fx_pair as one stable
+-- definer, and cross_rate's half-even rounding.
+do $$
+declare
+  want constant text[] := array[
+    'fx_snapshot_rates|fx_snapshot_rates_pkey|PRIMARY KEY (snapshot_id, quote)',
+    'fx_snapshot_rates|fx_snapshot_rates_quote_check|CHECK (((quote <> ''USD''::text) AND (money.minor_units(quote) >= 0)))',
+    'fx_snapshot_rates|fx_snapshot_rates_rate_check|CHECK (((rate <> ''NaN''::numeric) AND (rate > (0)::numeric) AND (rate <= (1000000000)::numeric) AND (scale(rate) <= 12)))',
+    'fx_snapshot_rates|fx_snapshot_rates_snapshot_id_fkey|FOREIGN KEY (snapshot_id) REFERENCES public.fx_snapshots(id)',
+    'fx_snapshots|fx_snapshots_check|CHECK (((next_update_at >= provider_updated_at) AND (next_update_at <= (provider_updated_at + ''25:00:00''::interval))))',
+    'fx_snapshots|fx_snapshots_fetched_at_check|CHECK (isfinite(fetched_at))',
+    'fx_snapshots|fx_snapshots_next_update_at_check|CHECK (isfinite(next_update_at))',
+    'fx_snapshots|fx_snapshots_pkey|PRIMARY KEY (id)',
+    'fx_snapshots|fx_snapshots_provider_updated_at_check|CHECK (isfinite(provider_updated_at))',
+    'fx_snapshots|fx_snapshots_provider_updated_at_key|UNIQUE (provider_updated_at)'
+  ];
+  found text[];
+  n integer;
+begin
+  select array_agg(format('%s|%s|%s', c.relname, k.conname,
+                          pg_catalog.pg_get_constraintdef(k.oid))
+                   order by c.relname, k.conname)
+    into found
+    from pg_catalog.pg_constraint k
+    join pg_catalog.pg_class c on c.oid = k.conrelid
+   where c.oid in ('public.fx_snapshots'::regclass,
+                   'public.fx_snapshot_rates'::regclass);
+  if found is distinct from want then
+    raise exception 'fx: constraints differ: %', found;
+  end if;
+  -- NOT NULL is no pg_constraint row on PG17, so it is pinned here: every
+  -- column of both tables is required (a CHECK accepts NULL), and quote
+  -- compares byte-wise (COLLATE "C", what fx_pair's lookups use).
+  select array_agg(format('%s.%s|%s|%s', c.relname, a.attname, a.attnotnull,
+                          a.attcollation::regcollation)
+                   order by c.relname, a.attname)
+    into found
+    from pg_catalog.pg_attribute a
+    join pg_catalog.pg_class c on c.oid = a.attrelid
+   where c.oid in ('public.fx_snapshots'::regclass,
+                   'public.fx_snapshot_rates'::regclass)
+     and a.attnum > 0 and not a.attisdropped;
+  if found is distinct from array[
+       'fx_snapshot_rates.quote|t|"C"',
+       'fx_snapshot_rates.rate|t|-',
+       'fx_snapshot_rates.snapshot_id|t|-',
+       'fx_snapshots.fetched_at|t|-',
+       'fx_snapshots.id|t|-',
+       'fx_snapshots.next_update_at|t|-',
+       'fx_snapshots.provider_updated_at|t|-'] then
+    raise exception 'fx: columns, NOT NULL or collation differ: %', found;
+  end if;
+
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = 'fx_pair';
+  if n <> 1 then
+    raise exception 'fx: % fx_pair overloads, expected 1', n;
+  end if;
+  if not exists (select 1 from pg_catalog.pg_proc p
+                  where p.oid = 'public.fx_pair(text, text)'::regprocedure
+                    and p.provolatile = 's' and p.prosecdef) then
+    raise exception 'fx: fx_pair is not a stable definer';
+  end if;
+
+  -- Ties at the 12th decimal go to the even neighbour: 1.5e-12 and
+  -- 2.5e-12 both round to 2e-12 (round() would give 3e-12 for the second).
+  if money.cross_rate(8, 0.000000000012) is distinct from 0.000000000002
+     or money.cross_rate(8, 0.00000000002) is distinct from 0.000000000002
+     or money.cross_rate(1, 0.5) is distinct from 0.5
+     or money.cross_rate(3, 1)::text is distinct from '0.333333333333' then
+    raise exception 'fx: cross_rate is not rounding once, half-even, to 12 decimals';
+  end if;
+  raise notice 'fx: 2 tables, constraints, fx_pair, cross_rate smoke OK';
+end
+$$;
+
 -- #7 behavioural smoke, as a real API caller would run it: role
 -- authenticated with a JWT for a user who exists nowhere. They must not be
 -- a member of an existing group, and every RLS'd table and the balance
@@ -875,6 +958,11 @@ begin
       end if;
     end;
   end;
+  -- #12: market rates are readable by any signed-in user.
+  if public.fx_pair('USD', 'USD') is distinct from
+     '{"rate": "1", "snapshot_id": null, "next_update_at": null, "provider_updated_at": null}'::jsonb then
+    raise exception 'ledger smoke: fx_pair(USD, USD) is not the identity rate';
+  end if;
   raise notice 'ledger smoke: a stranger sees nothing and writes nothing';
 end
 $$;

@@ -198,12 +198,15 @@ Every one of them settles its request, so the app may drop the request id. In th
 
 ## App side (PR 3, W18)
 
-- **Claim:** `claimMemberLinks` in `lib/dashboard/queries.ts`, wrapped in React `cache()` so it runs once per request. **Every `/groups` loader in that file awaits it before it reads:** `loadGroupList` (the sidebar), `loadDashboard` (the group page), `loadGroupCategories` (the settings page and the expense form) and `isGroupOwner`. A unit test fails if a loader that reads group data doesn't await it. The layout and the page render independently, so a direct link to a newly invited group can't 404 before the sidebar claims. The sidebar announces the claimed groups in a polite live region.
+- **Claim:** `claimMemberLinks` in `lib/dashboard/loaders.ts` (re-exported by `lib/dashboard/queries.ts`, which keeps the `server-only` guard; vitest can't resolve that import, so the loaders and their test live beside it), wrapped in React `cache()` so it runs once per request. **Every `/groups` loader in that file awaits it before it reads:** `loadGroupList` (the sidebar), `loadDashboard` (the group page), `loadGroupCategories` (the settings page and the expense form) and `isGroupOwner`. A unit test fails if a loader that reads group data doesn't await it. The layout and the page render independently, so a direct link to a newly invited group can't 404 before the sidebar claims. The sidebar announces the claimed groups in a polite live region.
 - **Members manager:**
   - an optional "Email" field when adding a member;
   - per row: "Add email", or "Invite pending" with "Change email" and "Cancel invite";
   - guests see an explanation and a sign-up link instead;
-  - the form checks `normalizeMemberEmail` before sending.
+  - the form checks `normalizeMemberEmail` before sending, and sends the normalized address;
+  - `add_member` always gets `p_email`: null when the field is blank, which hashes as a v1 name-only request.
+- **A failed claim** is logged and treated as no links: the page renders as before, and the next request claims again.
+- **Order guard:** `lib/dashboard/loaders.test.ts` holds every read until the claim resolves. Locally, the e2e direct-link tests still passed with the page-side claims removed, because the layout's claim happened to finish first, so the unit test is the real guard.
 - **e2e** (`e2e/dashboard-members-email.spec.ts`, local stack):
   - the owner adds an email;
   - a second browser context signs up and confirms through Mailpit;
