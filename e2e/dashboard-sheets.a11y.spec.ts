@@ -88,35 +88,45 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 /**
- * The visible elements that would move: those with a transform or an
- * animation class whose computed style still carries a transition of a
- * transform property, or a running CSS animation. Read from computed
- * style, not from timing, so it can't miss a short transition.
+ * Every visible element (and its ::before/::after) whose computed style
+ * carries a transition with a duration or a CSS animation, whatever the
+ * property: read from computed style, not from timing, so a short
+ * transition can't slip past. Colour fades count too; under reduced motion
+ * nothing on the page may have any.
  */
 async function motionSources(page: Page): Promise<string[]> {
   return page.evaluate(() => {
-    const MOVING = /(^|,\s*)(all|transform|translate|rotate|scale)(\s*,|$)/
-    return [
-      ...document.querySelectorAll<HTMLElement | SVGElement>(
-        '[class*="rotate-"], [class*="scale-"], [class*="translate-"], [class*="animate-"]',
-      ),
-    ]
-      .filter((el) => el.checkVisibility())
-      .filter((el) => {
-        const style = getComputedStyle(el)
-        const moves =
-          MOVING.test(style.transitionProperty) &&
-          style.transitionDuration.split(',').some((d) => parseFloat(d) > 0)
-        return moves || style.animationName !== 'none'
-      })
-      .map((el) => `${el.tagName}.${String(el.getAttribute('class'))}`)
+    const timed = (durations: string) =>
+      durations.split(',').some((d) => parseFloat(d) > 0)
+    const found: string[] = []
+    for (const el of document.querySelectorAll('body *')) {
+      if (!el.checkVisibility()) continue
+      for (const pseudo of [null, '::before', '::after']) {
+        const style = getComputedStyle(el, pseudo)
+        if (pseudo && style.content === 'none') continue
+        const what = [
+          timed(style.transitionDuration) &&
+            `transition ${style.transitionProperty}`,
+          style.animationName !== 'none' &&
+            timed(style.animationDuration) &&
+            `animation ${style.animationName}`,
+        ].filter(Boolean)
+        if (what.length) {
+          found.push(
+            `${what.join(', ')} on ${el.tagName}${pseudo ?? ''}.${el.getAttribute('class') ?? ''}`,
+          )
+        }
+      }
+    }
+    return found
   })
 }
 
-// Story 128: with reduced motion, nothing on the group page moves after
-// opening a row, the group list and the add-expense sheet. The control
-// run without it finds the row chevron, so the check isn't vacuous.
-test('reduced motion: the group page starts no motion; without it the chevron turns', async ({
+// Story 128: with reduced motion, no visible element on the group page has
+// a transition or an animation, after opening a row, the group list and
+// the add-expense sheet. Two controls without it keep the check honest:
+// it finds the row chevron's turn, and an injected opacity fade.
+test('reduced motion: nothing on the group page transitions or animates; the controls do', async ({
   page,
   baseURL,
   browserName,
@@ -134,8 +144,19 @@ test('reduced motion: the group page starts no motion; without it the chevron tu
   const control = await motionSources(page)
   expect(
     control.some((el) => el.includes('rotate-180')),
-    'control',
+    'control: the row chevron turns',
   ).toBe(true)
+  // A second control, not a transform: the detector sees an opacity fade.
+  await page.evaluate(() => {
+    const el = document.createElement('div')
+    el.id = 'motion-probe'
+    el.textContent = 'probe'
+    el.style.transition = 'opacity 200ms'
+    document.body.append(el)
+  })
+  expect(await motionSources(page), 'control: an opacity fade').toContainEqual(
+    expect.stringMatching(/^transition opacity on DIV/),
+  )
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload()
