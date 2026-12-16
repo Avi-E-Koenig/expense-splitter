@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import Privacy from './page'
 
 import { LAST_GROUP_MAX_AGE } from '@/lib/auth/last-group'
@@ -51,20 +51,35 @@ it('names the operator and gives a private contact address', () => {
   expect(screen.queryByRole('link', { name: /github/i })).toBeNull()
 })
 
-it('marks account deletion as planned, not live', () => {
-  render(<Privacy />)
-  expect(section(/deleting your account/i)).toHaveTextContent(/planned/i)
-})
-
-// The schema can't yet guarantee an outcome (non-null FKs to auth.users):
-// deletion is on request and handled by hand until #28.
-it('makes deletion on request, with no promised outcome', () => {
+// #28: deletion is self-service for accounts; the page says what goes,
+// what stays in other people's groups and why, and what guests can do.
+it('describes self-service deletion from settings', () => {
   render(<Privacy />)
   const del = section(/deleting your account/i)
+  expect(del).not.toHaveTextContent(/planned/i)
+  expect(del).toHaveTextContent(/settings/i)
+  expect(
+    within(del).getByRole('link', { name: /delete your account/i }),
+  ).toHaveAttribute('href', '/settings/delete-account')
+  expect(del).toHaveTextContent(/sign in again/i)
+})
+
+it('says what deletion removes and what it keeps, and why', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/email address/i)
+  expect(del).toHaveTextContent(/your name stays/i)
+  expect(del).toHaveTextContent(/still add up/i)
+  expect(del).toHaveTextContent(/passes to/i)
+  expect(del).toHaveTextContent(/even if.*not settled/i)
+})
+
+it('keeps guest deletion on request', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/guest/i)
   expect(del).toHaveTextContent(/on request/i)
-  expect(del).toHaveTextContent(/by hand/i)
   expect(del).toHaveTextContent(CONTACT)
-  expect(del).not.toHaveTextContent(/stay in the group/i)
 })
 
 // GDPR Art. 13: legal bases, retention, rights, complaint.
