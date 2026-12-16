@@ -367,22 +367,58 @@ describe('failures', () => {
   })
 
   it.each([
-    ['SNAPSHOT_NOT_NEWER', 'SNAPSHOT_NOT_NEWER'],
-    ['INVALID_RATE', 'INVALID_RATE'],
-    ['NO_RATES', 'NO_RATES'],
-    ['something else', 'APPLY_FAILED'],
-    [undefined, 'APPLY_FAILED'],
-  ])('apply refused with %s: recorded as %s', async (message, code) => {
+    'SNAPSHOT_NOT_NEWER',
+    'SNAPSHOT_IN_FUTURE',
+    'INVALID_TIMES',
+    'INVALID_RATES',
+    'INVALID_RATE',
+    'NO_RATES',
+  ])('a snapshot refused with %s: 502, recorded by name', async (message) => {
     const { d, calls } = deps({
       answers: { fx_apply_snapshot: { data: null, error: { message } } },
     })
     expect(await handleRefresh(authorised, d)).toEqual({
       status: 502,
-      body: { result: 'failed', code, breaker: false },
+      body: { result: 'failed', code: message, breaker: false },
     })
     expect(calls.at(-1)).toEqual({
       name: 'fx_record_failure',
-      args: { p_token: TOKEN, p_code: code },
+      args: { p_token: TOKEN, p_code: message },
+    })
+  })
+
+  it.each([
+    ['another message', 'permission denied for function fx_apply_snapshot'],
+    ['no message', undefined],
+    ['a non-string message', { text: 'x' }],
+  ])(
+    'an unexpected apply error (%s): recorded as APPLY_FAILED, 500 step apply',
+    async (_, message) => {
+      const { d, calls, lines } = deps({
+        answers: { fx_apply_snapshot: { data: null, error: { message } } },
+      })
+      expect(await handleRefresh(authorised, d)).toEqual({
+        status: 500,
+        body: { result: 'error', step: 'apply' },
+      })
+      expect(calls.at(-1)).toEqual({
+        name: 'fx_record_failure',
+        args: { p_token: TOKEN, p_code: 'APPLY_FAILED' },
+      })
+      expect(lines.join('\n')).not.toContain('permission denied')
+    },
+  )
+
+  it('an unexpected apply error whose recording fails: 500 step record', async () => {
+    const { d } = deps({
+      answers: {
+        fx_apply_snapshot: { data: null, error: { message: 'boom' } },
+        fx_record_failure: { data: null, error: { message: 'x' } },
+      },
+    })
+    expect(await handleRefresh(authorised, d)).toEqual({
+      status: 500,
+      body: { result: 'error', step: 'record' },
     })
   })
 

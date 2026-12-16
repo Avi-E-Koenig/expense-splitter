@@ -16,7 +16,10 @@
  * 6. fx_claim_refresh: NULL → 200 `skipped` (not due, cooling down,
  *    breaker open, lease held or budget spent: the DB decides).
  * 7. Fetch USD; on any failure fx_record_failure(token, code) → 502.
- * 8. fx_apply_snapshot; a refusal is recorded the same way → 502.
+ * 8. fx_apply_snapshot. A known snapshot refusal (APPLY_CODES) is
+ *    recorded the same way → 502. Any other apply error is recorded as
+ *    APPLY_FAILED (transient) → 500 `error`, step `apply`: a DB call
+ *    failed, which docs/release.md keeps apart from a refused snapshot.
  *    Success → 200 `refreshed`.
  *
  * The failure code sent to the DB is ours (an FxError code, a known
@@ -168,7 +171,8 @@ export async function handleRefresh(
       log('fx-refresh: lease lost before apply')
       return { status: 409, body: { result: 'lease-lost' } }
     }
-    return recordFailure(rpc, token, applyCode(applied.error.message), log)
+    const code = applyCode(applied.error.message)
+    return recordFailure(rpc, token, code, log, code === 'APPLY_FAILED')
   }
   const quotes = (applied.data as { quotes?: unknown } | null)?.quotes
   if (typeof quotes !== 'number' || !Number.isSafeInteger(quotes)) {
@@ -184,6 +188,8 @@ async function recordFailure(
   token: string,
   code: string,
   log: (line: string) => void,
+  /** An unexpected apply error: recorded, but answered as a DB failure. */
+  applyError = false,
 ): Promise<RefreshResponse> {
   const recorded = await rpc('fx_record_failure', {
     p_token: token,
@@ -199,6 +205,10 @@ async function recordFailure(
   }
   // fx_record_failure returns breaker_until, or null when it is closed.
   const breaker = recorded.data !== null
+  if (applyError) {
+    log(`fx-refresh: apply failed, recorded ${code}`)
+    return { status: 500, body: { result: 'error', step: 'apply' } }
+  }
   log(`fx-refresh: failed ${code}${breaker ? ', breaker open' : ''}`)
   return { status: 502, body: { result: 'failed', code, breaker } }
 }
