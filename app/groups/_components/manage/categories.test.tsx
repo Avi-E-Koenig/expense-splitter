@@ -366,4 +366,29 @@ describe('CategoriesManager: deleting', () => {
     fireEvent(screen.getByRole('dialog'), next)
     expect(next.defaultPrevented).toBe(false)
   })
+
+  it('a revision change while a delete is pending neither closes it nor lets another open', async () => {
+    let answer: (v: unknown) => void = () => {}
+    action.deleteCategoryAction.mockReturnValue(
+      new Promise((resolve) => (answer = resolve)),
+    )
+    const { rerender } = render(<CategoriesManager {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Taxi' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Delete category' }),
+    )
+    // Someone else's change refreshes the page mid-flight.
+    rerender(<CategoriesManager {...props} ledgerRevision="18" />)
+    expect(screen.getByRole('dialog', { name: 'Delete “Taxi”?' })).toBeVisible()
+    // A modal dialog makes the rows inert; even so, no second confirm.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Gear' }))
+    expect(screen.getByRole('dialog', { name: 'Delete “Taxi”?' })).toBeVisible()
+    expect(action.deleteCategoryAction).toHaveBeenCalledTimes(1)
+
+    answer(saved({ category_id: TAXI, deleted: true, moved_count: '3' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(
+      screen.getByText('Deleted “Taxi”. 3 expenses moved to Other.'),
+    ).toHaveFocus()
+  })
 })

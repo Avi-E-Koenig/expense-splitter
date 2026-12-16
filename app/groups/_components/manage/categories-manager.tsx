@@ -78,7 +78,14 @@ export function CategoriesManager({
 
   // The group changed while the confirm was open: its count may be stale,
   // so drop it (adjusting state while rendering, as DeleteGroup does).
-  if (confirming !== null && confirming.revision !== ledgerRevision) {
+  // Not while its delete is in flight: the answer belongs to this
+  // confirm, and the RPC's revision check (STALE_REVISION) already guards
+  // the count. Once answered, this runs again if still needed.
+  if (
+    confirming !== null &&
+    confirming.revision !== ledgerRevision &&
+    !remove.pending
+  ) {
     setConfirming(null)
     setSaid({ text: CHANGED, focus: true })
   }
@@ -91,6 +98,8 @@ export function CategoriesManager({
   }, [confirming, said])
 
   function open(c: GroupCategory) {
+    // One confirm at a time, and none while a delete awaits its answer.
+    if (remove.pending || confirming !== null) return
     remove.reset()
     setSaid({ text: '', focus: false })
     setConfirming({
