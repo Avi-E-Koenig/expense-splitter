@@ -3,10 +3,14 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { continueWithGoogle } from '@/app/(account)/google-actions'
+import { GoogleButton, OrDivider } from '@/components/auth/google-button'
 import { GuestNotice, Notice } from '@/components/auth/notices'
 import { SignInForm } from '@/components/auth/sign-in-form'
+import { googleMessage, googleOutcomeOf } from '@/lib/auth/google-flow'
 import { landingPath, safeNext } from '@/lib/auth/redirect'
 import { currentClaims } from '@/lib/auth/session'
+import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
 
 export const metadata: Metadata = { title: 'Sign in · Expense Splitter' }
 
@@ -26,7 +30,8 @@ async function SignIn({
 }: Pick<PageProps<'/sign-in'>, 'searchParams'>) {
   // Per request: it reads the session and the query.
   await connection()
-  const { next: rawNext, error } = await searchParams
+  const { next: rawNext, error, google: rawGoogle } = await searchParams
+  const google = GOOGLE_SIGN_IN_LIVE ? googleOutcomeOf(rawGoogle) : null
   // "" when absent: the action then uses landingPath().
   const next = typeof rawNext === 'string' ? safeNext(rawNext) : ''
   const claims = await currentClaims()
@@ -77,7 +82,20 @@ async function SignIn({
           with that email to set a password and finish.
         </Notice>
       )}
+      {google && <Notice>{googleMessage(google, false)}</Notice>}
       {claims?.is_anonymous && <GuestNotice action="Signing in" />}
+      {GOOGLE_SIGN_IN_LIVE && (
+        <>
+          <div className="mt-6">
+            <GoogleButton
+              action={continueWithGoogle}
+              label="Continue with Google"
+              fields={{ next }}
+            />
+          </div>
+          <OrDivider />
+        </>
+      )}
       <SignInForm next={next} />
       <p className="mt-6 flex flex-col gap-2 text-sm text-text-secondary">
         <Link href="/forgot-password" className="text-accent underline">
