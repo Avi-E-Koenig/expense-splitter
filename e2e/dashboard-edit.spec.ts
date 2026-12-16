@@ -1,31 +1,44 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { hasEditRpcs } from './support/edits'
 import { dashboardGuests, signInAs, type Guest } from './support/guest'
 
 // #11: edit and delete expenses, delete settlements, as the editor guests
 // dashboard.setup.ts made (one per test: these write for real). Chromium
-// only. Skipped until the stack has the #11 RPCs.
+// only.
 
 test.beforeEach(needsStack)
 test.beforeEach(async ({ browserName }) => {
   test.skip(browserName !== 'chromium', 'writes: one engine only')
-  test.skip(!(await hasEditRpcs()), 'the #11 RPCs are not migrated yet')
 })
 
 const JAPAN = 'grp_japan_2024'
 const editor = (i: number): Guest => dashboardGuests().editors[i]!
 
-async function openJapan(
+async function openGroup(
   page: Page,
   baseURL: string | undefined,
   guest: Guest,
+  group: string,
+  name: string,
 ) {
   await signInAs(page.context(), baseURL, guest)
-  await page.goto(`/groups/${guest.groups[JAPAN]}`)
-  await expect(
-    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
-  ).toBeVisible()
+  await page.goto(`/groups/${guest.groups[group]}`)
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+}
+
+const openJapan = (page: Page, baseURL: string | undefined, guest: Guest) =>
+  openGroup(page, baseURL, guest, JAPAN, 'Trip to Japan')
+
+/** Server Action POSTs (the edit and delete calls) go through `handler`. */
+function onAction(page: Page, handler: (route: Route) => Promise<void>) {
+  return page.route('**/groups/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'POST' && request.headers()['next-action']) {
+      await handler(route)
+    } else {
+      await route.fallback()
+    }
+  })
 }
 
 const activity = (page: Page) => page.getByRole('region', { name: 'Activity' })
@@ -47,7 +60,7 @@ test('edit: the row and the balance change at once and persist', async ({
   await expand(page, 'JR Pass (7-day)')
   await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
   const sheet = editSheet(page)
-  const amount = sheet.getByLabel('Amount')
+  const amount = sheet.getByLabel('Amount', { exact: true })
   await expect(amount).toHaveValue('236.50')
   await expect(amount).toBeFocused()
   await amount.fill('300')
@@ -120,7 +133,7 @@ test('conflict: the second save sees the first, keeps its draft, and can overwri
   await openJapan(page, baseURL, guest)
   await expand(page, 'JR Pass (7-day)')
   await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
-  await editSheet(page).getByLabel('Amount').fill('250')
+  await editSheet(page).getByLabel('Amount', { exact: true }).fill('250')
 
   // Meanwhile, the same expense is renamed in another tab.
   const other = await browser.newContext()
@@ -143,7 +156,9 @@ test('conflict: the second save sees the first, keeps its draft, and can overwri
   await expect(table.getByRole('row', { name: /Amount/ })).toContainText(
     '$236.50',
   )
-  await expect(editSheet(page).getByLabel('Amount')).toHaveValue('250')
+  await expect(
+    editSheet(page).getByLabel('Amount', { exact: true }),
+  ).toHaveValue('250')
 
   await panel.getByRole('button', { name: 'Save mine anyway' }).click()
   await expect(editSheet(page)).toBeHidden()
@@ -152,4 +167,98 @@ test('conflict: the second save sees the first, keeps its draft, and can overwri
   await expect(activity(page)).toContainText('JR Pass (7-day)')
   await expect(activity(page)).toContainText('$250.00')
   await expect(activity(page)).not.toContainText('JR Pass (renamed)')
+})
+
+test('a seeded percentage split opens with its percentages and saves an edit', async ({
+  page,
+  baseURL,
+}) => {
+  await openGroup(
+    page,
+    baseURL,
+    editor(4),
+    'grp_office_lunch',
+    'Office Lunch Crew',
+  )
+  await expand(page, 'Sushi lunch')
+  await page.getByRole('button', { name: 'Edit Sushi lunch' }).click()
+  const sheet = editSheet(page)
+  await expect(sheet.getByLabel('Amount', { exact: true })).toHaveValue('89.20')
+  await sheet.getByRole('button', { name: 'Split by percentages' }).click()
+  const pct = (name: string) =>
+    sheet.getByRole('textbox', { name: `${name} percentage`, exact: true })
+  await expect(pct('Mia Torres')).toHaveValue('30')
+  await expect(pct('Noah Williams')).toHaveValue('20')
+  await pct('Mia Torres').fill('40')
+  await pct('Noah Williams').fill('10')
+  await sheet.getByRole('button', { name: 'Save changes' }).click()
+  await expect(sheet).toBeHidden()
+  await page.reload()
+  await expand(page, 'Sushi lunch')
+  await page.getByRole('button', { name: 'Edit Sushi lunch' }).click()
+  await editSheet(page)
+    .getByRole('button', { name: 'Split by percentages' })
+    .click()
+  await expect(pct('Mia Torres')).toHaveValue('40')
+  await expect(pct('Noah Williams')).toHaveValue('10')
+})
+
+test('a seeded exact split is deleted with its shares', async ({
+  page,
+  baseURL,
+}) => {
+  await openGroup(page, baseURL, editor(5), 'grp_apt_4b', 'Apartment 4B')
+  const before = await yourBalance(page).textContent()
+  await expand(page, 'January rent')
+  await page.getByRole('button', { name: 'Delete January rent' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delete this expense?' })
+  await expect(dialog).toContainText('January rent, $3,600.00')
+  await dialog.getByRole('button', { name: 'Delete expense' }).click()
+  await expect(
+    activity(page).getByText('January rent', { exact: true }),
+  ).toHaveCount(0)
+  const optimistic = await yourBalance(page).textContent()
+  expect(optimistic).not.toBe(before)
+  await page.reload()
+  await expect(
+    activity(page).getByText('January rent', { exact: true }),
+  ).toHaveCount(0)
+  await expect(yourBalance(page)).toHaveText(optimistic!)
+})
+
+test('while an edit is held in flight, the row can be neither edited nor deleted again', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL, editor(6))
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  await onAction(page, async (route) => {
+    await held
+    await route.continue()
+  })
+  await expand(page, 'JR Pass (7-day)')
+  await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
+  await editSheet(page).getByLabel('Amount', { exact: true }).fill('210')
+  await editSheet(page).getByRole('button', { name: 'Save changes' }).click()
+  // Closed while the POST is held: the optimistic row shows the new amount.
+  await page.keyboard.press('Escape')
+  await expect(editSheet(page)).toBeHidden()
+  await expect(activity(page)).toContainText('$210.00')
+  const edit = page.getByRole('button', { name: 'Edit JR Pass (7-day)' })
+  const del = page.getByRole('button', { name: 'Delete JR Pass (7-day)' })
+  if (!(await edit.isVisible())) await expand(page, 'JR Pass (7-day)')
+  for (const button of [edit, del]) {
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAccessibleDescription(
+      'Saving changes to this expense…',
+    )
+  }
+  release()
+  // Answered: both come back.
+  await expect(edit).toBeEnabled()
+  await expect(del).toBeEnabled()
+  await page.unroute('**/groups/**')
+  await page.reload()
+  await expect(activity(page)).toContainText('$210.00')
 })

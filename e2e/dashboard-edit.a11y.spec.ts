@@ -1,17 +1,13 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { hasEditRpcs } from './support/edits'
 import { dashboardGuests, signInAs } from './support/guest'
 
 // #11: the edit sheet and the delete dialog, open, with axe and the
 // 320px / 200% text reflow check. Read-only (nothing is saved): the
-// owner guest. Skipped until the stack has the #11 RPCs.
+// owner guest.
 
 test.beforeEach(needsStack)
-test.beforeEach(async () => {
-  test.skip(!(await hasEditRpcs()), 'the #11 RPCs are not migrated yet')
-})
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
@@ -30,7 +26,9 @@ async function noOverflow(page: Page) {
 
 for (const scheme of ['light', 'dark'] as const) {
   for (const [width, text] of [
-    [1440, '100%'],
+    [375, '100%'],
+    [768, '100%'],
+    [1280, '100%'],
     [320, '200%'],
   ] as const) {
     test(`edit sheet and delete dialog (${scheme}, ${width}px, ${text} text)`, async ({
@@ -42,6 +40,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 800 })
       await page.emulateMedia({ colorScheme: scheme })
       await page.goto(`/groups/${owner.groups.grp_japan_2024}`)
+      // The title streams in with the page's metadata: axe's
+      // document-title check must not run before it.
+      await expect(page).toHaveTitle(/Trip to Japan/)
       const activity = page.getByRole('region', { name: 'Activity' })
       await activity.getByText('JR Pass (7-day)', { exact: true }).click()
       if (text === '200%') {
@@ -57,7 +58,10 @@ for (const scheme of ['light', 'dark'] as const) {
       if (width === 320) {
         // Keyboard traversal with the sheet open: Tab never reaches the
         // covered sticky Add, and whatever it reaches behind the sheet is
-        // scrolled above it (the page reserves the sheet's height).
+        // scrolled up into the strip above it (the page reserves the
+        // sheet's height). WCAG 2.4.11 (AA): never ENTIRELY hidden. At
+        // 320px with 200% text that strip is ~72px, shorter than an 88px
+        // button, so a tall control may be partly covered.
         const sticky = page.locator('#add-expense-button-mobile')
         for (let i = 0; i < 40; i++) {
           await page.keyboard.press('Tab')
@@ -70,7 +74,7 @@ for (const scheme of ['light', 'dark'] as const) {
             }
             const r = el.getBoundingClientRect()
             const top = sheet.getBoundingClientRect().top
-            return r.bottom > top + 1 ? el.outerHTML.slice(0, 80) : null
+            return r.top >= top - 1 ? el.outerHTML.slice(0, 80) : null
           })
           expect(obscured).toBeNull()
         }
@@ -79,11 +83,41 @@ for (const scheme of ['light', 'dark'] as const) {
         .withTags(TAGS)
         .analyze()
       expect(violations).toEqual([])
-      await page.keyboard.press('Escape')
+      // (Escape closes it only from inside: the Tab walk may have left.)
+      await page
+        .getByRole('button', { name: 'Close the edit expense form' })
+        .click()
+      await expect(
+        page.getByRole('region', { name: 'Edit expense' }),
+      ).toBeHidden()
 
-      await activity.getByText('JR Pass (7-day)', { exact: true }).click()
+      // The row is still expanded.
       await page.getByRole('button', { name: 'Delete JR Pass (7-day)' }).click()
       await expect(page.getByRole('dialog')).toBeVisible()
+      await noOverflow(page)
+      ;({ violations } = await new AxeBuilder({ page })
+        .withTags(TAGS)
+        .analyze())
+      expect(violations).toEqual([])
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toBeHidden()
+
+      // A row that can't be edited here: Edit disabled, with its reason.
+      // (Its summary, not its text: at 320px/200% the long converted
+      // amount squeezes the description's column to 0 width.)
+      await activity
+        .locator('summary', { hasText: 'Izakaya dinner in Dotonbori' })
+        .click()
+      const edit = page.getByRole('button', {
+        name: 'Edit Izakaya dinner in Dotonbori',
+      })
+      await expect(edit).toBeDisabled()
+      await expect(edit).toHaveAccessibleDescription(/in JPY/)
+      await expect(
+        page.getByRole('button', {
+          name: 'Delete Izakaya dinner in Dotonbori',
+        }),
+      ).toBeEnabled()
       await noOverflow(page)
       ;({ violations } = await new AxeBuilder({ page })
         .withTags(TAGS)
