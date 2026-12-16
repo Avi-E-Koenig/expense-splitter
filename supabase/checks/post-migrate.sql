@@ -112,8 +112,9 @@ $$;
 do $$
 declare
   tables constant text[] := array[
-    'actor_receipts', 'categories', 'expense_splits', 'expenses', 'groups',
-    'guest_seeds', 'ledger_receipts', 'members', 'profiles', 'settlements'
+    'account_deletions', 'actor_receipts', 'categories', 'expense_splits',
+    'expenses', 'groups', 'guest_seeds', 'ledger_receipts', 'members',
+    'profiles', 'settlements'
   ];
   readable constant text[] := array[
     'categories', 'expense_splits', 'expenses', 'groups', 'profiles',
@@ -212,8 +213,9 @@ begin
      or not has_column_privilege('authenticated', 'public.members', 'display_name', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.guest_seeds', 'SELECT')
      or has_any_column_privilege('authenticated', 'public.ledger_receipts', 'SELECT')
-     or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT') then
-    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts column grants are wrong';
+     or has_any_column_privilege('authenticated', 'public.actor_receipts', 'SELECT')
+     or has_any_column_privilege('authenticated', 'public.account_deletions', 'SELECT') then
+    raise exception 'ledger: members/guest_seeds/ledger_receipts/actor_receipts/account_deletions column grants are wrong';
   end if;
 
   -- The view runs as the caller, so the tables' RLS applies.
@@ -281,7 +283,9 @@ begin
             'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[])'::regprocedure,
             'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
             'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
-            'public.set_preferences(text, text, text)'::regprocedure))
+            'public.set_preferences(text, text, text)'::regprocedure,
+            'public.account_deletion_preview()'::regprocedure,
+            'public.delete_account_data(text)'::regprocedure))
           or has_function_privilege('authenticated', p.oid, 'execute')
              is distinct from (p.oid in (
                'public.is_group_member(uuid)'::regprocedure,
@@ -302,6 +306,8 @@ begin
                'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
                'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
                'public.set_preferences(text, text, text)'::regprocedure,
+               'public.account_deletion_preview()'::regprocedure,
+               'public.delete_account_data(text)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -539,6 +545,69 @@ begin
     raise exception 'preferences: profiles does not cascade from auth.users';
   end if;
   raise notice 'preferences: set_preferences, profiles cascade OK';
+end
+$$;
+
+-- #28: deleting an account. Definers with no target argument (the plan
+-- hash is not one); the deletion marker internal;
+-- the FK safety net so the Auth delete succeeds after them, except
+-- groups.owner_id (RESTRICT on purpose); account_deleted_at readable and in
+-- the snapshot.
+do $$
+declare
+  want constant text[] := array[
+    'public.account_deletions.account_deletions_user_id_fkey=c',
+    'public.actor_receipts.actor_receipts_actor_fkey=c',
+    'public.expenses.expenses_created_by_fkey=n',
+    'public.groups.groups_owner_id_fkey=a',
+    'public.guest_seeds.guest_seeds_user_id_fkey=c',
+    'public.ledger_receipts.ledger_receipts_created_by_fkey=c',
+    'public.members.members_user_id_fkey=n',
+    'public.profiles.profiles_user_id_fkey=c',
+    'public.settlements.settlements_created_by_fkey=n'
+  ];
+  found text[];
+begin
+  select array_agg(format('%s.%s=%s', c.conrelid::regclass::text
+                          , c.conname, c.confdeltype)
+                   order by c.conrelid::regclass::text, c.conname)
+    into found
+    from pg_catalog.pg_constraint c
+   where c.contype = 'f' and c.confrelid = 'auth.users'::regclass
+     and c.connamespace = 'public'::regnamespace;
+  if found is distinct from want then
+    raise exception 'delete account: auth.users foreign keys differ: %', found;
+  end if;
+  if (select count(*) from pg_catalog.pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and p.proname in ('account_deletion_preview', 'delete_account_data',
+                           'account_deletion_plan', 'account_deletion_caller',
+                           'account_deletion_fresh',
+                           'account_deletion_plan_hash',
+                           'account_deletion_plan_rows',
+                           'account_deletion_outcomes')) <> 8
+     or exists (select 1 from pg_catalog.pg_proc p
+                 where p.pronamespace = 'public'::regnamespace
+                   and p.proname in ('account_deletion_preview', 'delete_account_data')
+                   and (p.pronargs <> (p.proname = 'delete_account_data')::int
+                        or not p.prosecdef)) then
+    raise exception 'delete account: an overload, an argument or the security mode changed';
+  end if;
+  -- Only sign-in amr methods date a sign-in; the app's SIGN_IN_METHODS
+  -- (lib/account/deletion.ts) is the same list.
+  if pg_catalog.pg_get_functiondef('public.account_deletion_fresh()'::regprocedure)
+     not like '%e ->> ''method'' in (''password'', ''otp'', ''oauth'', ''recovery'')%' then
+    raise exception 'delete account: the sign-in methods changed';
+  end if;
+  if not has_column_privilege('authenticated', 'public.members',
+                              'account_deleted_at', 'SELECT')
+     or pg_catalog.pg_get_functiondef('public.get_group_snapshot(uuid)'::regprocedure)
+        not like '%''account_deleted'', m.account_deleted_at is not null%'
+     or pg_catalog.pg_get_functiondef('public.get_group_list()'::regprocedure)
+        not like '%''account_deleted'', m.account_deleted_at is not null%' then
+    raise exception 'delete account: account_deleted_at not readable or not in the snapshot/list';
+  end if;
+  raise notice 'delete account: no-argument definers, FK safety net, snapshot OK';
 end
 $$;
 
