@@ -107,6 +107,14 @@ export async function emailLink(to: string, part: string) {
   return url
 }
 
+/** How many emails Mailpit holds for `to`. */
+export async function emailCount(to: string) {
+  const res = await localFetch(
+    `${mailpitOrigin()}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`,
+  )
+  return ((await res.json()).messages ?? []).length as number
+}
+
 /** The token hash in the newest email to `to`, whatever the link's form. */
 export async function emailTokenHash(to: string) {
   const url = await emailLink(to, 'token')
