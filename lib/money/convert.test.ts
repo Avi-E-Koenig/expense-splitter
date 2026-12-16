@@ -61,6 +61,10 @@ describe('parseRate', () => {
     ['0.0000000000001', 'TOO_MANY_DECIMALS'],
     ['1234567890', 'TOO_LONG'],
     ['1'.repeat(25), 'TOO_LONG'],
+    // Characters are code points: 13 emoji are 26 UTF-16 units but 13
+    // characters, so they are not a decimal rather than too long.
+    ['😀'.repeat(13), 'INVALID_DECIMAL'],
+    ['😀'.repeat(25), 'TOO_LONG'],
   ])('rejects %j (%s)', (input, code) => {
     expect(codeOf(() => parseRate(input))).toBe(code)
   })

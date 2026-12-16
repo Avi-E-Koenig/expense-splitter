@@ -14,7 +14,7 @@
  * before converting, so no intermediate result is ever rounded.
  */
 import { minorUnits, type CurrencyCode } from './currencies'
-import { checkRange, parseDecimal } from './decimal'
+import { checkRange, exceedsLength, parseDecimal } from './decimal'
 import { MoneyInputError } from './errors'
 
 /**
@@ -55,7 +55,10 @@ function rational(num: bigint, den: bigint): Rational {
  */
 export function parseRate(input: unknown): Rational {
   if (typeof input !== 'string') throw new MoneyInputError('NOT_A_STRING')
-  if (input.length > MAX_RATE_LENGTH) throw new MoneyInputError('TOO_LONG')
+  // Code points, as SQL's char_length counts (money.parse_manual_rate).
+  if (exceedsLength(input, MAX_RATE_LENGTH)) {
+    throw new MoneyInputError('TOO_LONG')
+  }
   const { coefficient, scale } = parseDecimal(input, {
     maxScale: MAX_RATE_DECIMALS,
     allowNegative: false,

@@ -44,6 +44,23 @@ const LIMITS: Record<AmountScope, bigint> = {
 const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/
 
 /**
+ * Whether `input` has more than `max` characters, counted as code points,
+ * as PostgreSQL's char_length counts them, never as UTF-16 units: an emoji
+ * is one character, not two. The SQL twins of these checks
+ * (money.parse_manual_rate) must refuse the same strings with the same
+ * code. Stops counting past `max`, so a huge string costs nothing extra.
+ */
+export function exceedsLength(input: string, max: number): boolean {
+  if (input.length <= max) return false // code points <= UTF-16 units
+  let n = 0
+  for (const _ of input) {
+    void _
+    if (++n > max) return true
+  }
+  return false
+}
+
+/**
  * Parse a plain decimal string: optional "-", digits, optional "." and
  * digits. No "+", exponent, spaces, grouping, or bare "." forms like ".5".
  *
@@ -58,7 +75,9 @@ export function parseDecimal(
   options: { maxScale: number; allowNegative: boolean },
 ): Decimal {
   if (typeof input !== 'string') throw new MoneyInputError('NOT_A_STRING')
-  if (input.length > MAX_DECIMAL_LENGTH) throw new MoneyInputError('TOO_LONG')
+  if (exceedsLength(input, MAX_DECIMAL_LENGTH)) {
+    throw new MoneyInputError('TOO_LONG')
+  }
   const match = DECIMAL.exec(input)
   if (!match)
     throw new MoneyInputError('INVALID_DECIMAL', `not a decimal: ${input}`)
