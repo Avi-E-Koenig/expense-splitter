@@ -107,23 +107,33 @@ export function splitArgsShape(a: Record<string, unknown>): 0 | 2 | null {
  * units, percentage as basis points, shares as the count (#10, the
  * orchestrator's decision). So "33.3" and "33.30" are the same request and
  * a reformatted retry replays; input_value still stores what was typed.
- * Equal has no values. A value the server would refuse throws, as
- * splitWeights does (SPLIT_VALUES_INVALID, naming the member).
+ * Equal has no values. Ids are lower-cased first (Postgres prints a uuid
+ * that way). Refusals, in order: values not one per participant
+ * (SPLIT_VALUES_INVALID "length"), a participant twice
+ * (PARTICIPANTS_INVALID "duplicate"), then the first bad value in input
+ * order (SPLIT_VALUES_INVALID, naming the member, as splitWeights does).
  */
 export function canonicalSplit(
   type: SplitType,
   participantIds: readonly string[],
   values: readonly string[],
 ): { participants: string[]; split_values: string[] } {
-  const pairs = participantIds
-    .map((id, i) => [id, values[i]!] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  // In save_expense's order: shape, then duplicates, then each value in
+  // input order (the first bad member is the one splitWeights names).
+  if (type !== 'equal' && values.length !== participantIds.length)
+    throw new SplitError('SPLIT_VALUES_INVALID', 'length')
+  const ids = participantIds.map((id) => id.toLowerCase())
+  if (new Set(ids).size !== ids.length)
+    throw new SplitError('PARTICIPANTS_INVALID', 'duplicate')
+  const pairs = ids
+    .map((id, i) => ({
+      id,
+      weight: type === 'equal' ? '' : String(valueWeight(type, id, values[i]!)),
+    }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return {
-    participants: pairs.map(([id]) => id),
-    split_values:
-      type === 'equal'
-        ? []
-        : pairs.map(([id, value]) => String(valueWeight(type, id, value))),
+    participants: pairs.map((p) => p.id),
+    split_values: type === 'equal' ? [] : pairs.map((p) => p.weight),
   }
 }
 
@@ -139,7 +149,8 @@ export type SplitErrorCode = (typeof SPLIT_ERRORS)[number]
 
 export class SplitError extends Error {
   constructor(
-    readonly code: SplitErrorCode,
+    /** PARTICIPANTS_INVALID: canonicalSplit's duplicate check. */
+    readonly code: SplitErrorCode | 'PARTICIPANTS_INVALID',
     readonly detail?: string,
   ) {
     super(code)
@@ -149,7 +160,8 @@ export class SplitError extends Error {
 
 /**
  * One value's weight, or SPLIT_VALUES_INVALID naming the member: exact
- * minor units, percentage basis points, shares 0..SHARES_MAX.
+ * minor units, percentage basis points (at most 10000), shares
+ * 0..SHARES_MAX.
  */
 function valueWeight(
   type: Exclude<SplitType, 'equal'>,
@@ -161,7 +173,11 @@ function valueWeight(
       if (EXACT_PATTERN.test(value)) return BigInt(value)
       break
     case 'percentage':
-      if (PERCENT_PATTERN.test(value)) return percentToBasisPoints(value)
+      if (PERCENT_PATTERN.test(value)) {
+        // One value over 100% is that member's error, not a total's.
+        const bp = percentToBasisPoints(value)
+        if (bp <= 10000n) return bp
+      }
       break
     case 'shares':
       if (SHARES_PATTERN.test(value) && BigInt(value) <= SHARES_MAX)
