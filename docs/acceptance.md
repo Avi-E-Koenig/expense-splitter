@@ -21,9 +21,9 @@ Every story that isn't Met names the ticket that owns what's missing. A gap with
 
 | status  | stories |
 | ------- | ------- |
-| Met     | 84      |
+| Met     | 85      |
 | Partial | 15      |
-| Gap     | 36      |
+| Gap     | 35      |
 
 ## Landing, guest and onboarding
 
@@ -89,7 +89,7 @@ Every story that isn't Met names the ticket that owns what's missing. A gap with
 | 48  | Header shows total spent and expense count               | Met    | `dashboard.test.tsx › "shows the total spent and the count of expenses only (spec 48)"`, `› "one expense reads in the singular"`                                                                                                                                                                                                                                                                                               |
 | 49  | Sidebar or mobile menu with my net per group             | Met    | `dashboard.test.tsx › "marks the open group with aria-current and states each net in words"`; `e2e/dashboard.spec.ts › "the group list folds behind a button on mobile"`                                                                                                                                                                                                                                                       |
 | 50  | Current group shown in the nav and the page title        | Met    | The same unit test (aria-current); `e2e/dashboard.spec.ts › "Trip to Japan: title, position first, activity"`                                                                                                                                                                                                                                                                                                                  |
-| 51  | Sign-in lands on the last-visited group                  | Gap    | **#51** (needs triage)                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 51  | Sign-in lands on the last-visited group                  | Met    | Per device, an httpOnly cookie (Avi's decision on #51). `e2e/auth-landing.spec.ts › "sign-in lands on the last group visited on this device"`, `› "a deleted group falls back to "/""`, `› "someone who isn't a member falls back to "/", on the same device"`, `› "a next parameter still wins over the last group"`; `lib/auth/last-group.test.ts`, `app/api/last-group/route.test.ts`                                       |
 | 52  | Balances scale to 8–20 members                           | Met    | `e2e/dashboard-scale.a11y.spec.ts › "20 members: every balance readable at each width (…)"`: 20 members with non-zero balances and long names, at 320/375/768/1280 px in light and dark. No sideways scroll or clipped amount, no axe violations. It found #94 (the header avatars), fixed in #96. The suggestions graph at 20: `suggestions.test.tsx › "20 members: circles apart, every arrow pointing from payer to payee"` |
 
 ## Expense entry
