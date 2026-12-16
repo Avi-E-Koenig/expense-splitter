@@ -172,8 +172,8 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
   // A throttled load is slow by design.
   test.setTimeout(120_000)
   await page.addInitScript(observeVitals)
-  // LCP can land on the skeleton, which the dashboard then replaces, so
-  // also time the dashboard itself: the Member balances heading rendered
+  // LCP is whichever element paints largest, so also time the dashboard
+  // itself: the Member balances heading rendered
   // and visible (not just inserted, which streaming does inside a hidden
   // Suspense boundary). Checked every frame; recorded after that frame's
   // paint (a task queued from rAF runs once the frame is presented).

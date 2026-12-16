@@ -84,15 +84,15 @@ Spec 130 asks for the group page in under 3 s. `e2e/dashboard-perf.spec.ts › "
 - The CPU is slowed 4×.
 - The viewport is 375 × 800, and the test runs with retries off.
 
-**Dashboard** is the frame after the Member balances heading enters the DOM. It's measured because LCP can land on the skeleton, which the dashboard then replaces: LCP equalled FCP in every run, and the LCP element was gone by the time it was read. The dashboard is in the first paint, so it shows a little before FCP is recorded.
+**Dashboard** is the first frame in which the Member balances heading is rendered and visible (a non-zero box and `checkVisibility()`), recorded after that frame has painted. Inserting it isn't enough: streaming inserts it inside a hidden Suspense boundary first. It's timed alongside LCP because LCP is only whichever element paints largest. In every run that was the group's description line in the header ("Two weeks in Tokyo, Kyoto, and…"), real content that stayed in the page.
 
-| run (#108) | LCP     | dashboard | FCP     | TTFB   | CLS    |
-| ---------- | ------- | --------- | ------- | ------ | ------ |
-| 1          | 1668 ms | 1529 ms   | 1668 ms | 564 ms | 0.0342 |
-| 2          | 1680 ms | 1511 ms   | 1680 ms | 564 ms | 0.0342 |
-| 3          | 1672 ms | 1529 ms   | 1672 ms | 564 ms | 0.0342 |
+| run (#108, 5179f94) | LCP     | dashboard | FCP     | TTFB   | CLS    |
+| ------------------- | ------- | --------- | ------- | ------ | ------ |
+| 1                   | 1716 ms | 1778 ms   | 1716 ms | 563 ms | 0.0342 |
+| 2                   | 2036 ms | 2022 ms   | 1604 ms | 564 ms | 0.0032 |
+| 3                   | 1672 ms | 1729 ms   | 1672 ms | 564 ms | 0.0342 |
 
-**Under 3 s in every run, with about 1.3 s to spare.** This is a CI runner with simulated throttling, not a phone, so it's indicative. TTFB is one throttled round trip on a local server: a hosted deployment adds its own server time. The throttled CLS (0.0342) is under 0.1; the unthrottled test above remains the layout-shift guard.
+**Under 3 s in every run, with about 1 s to spare.** This is a CI runner with simulated throttling, not a phone, so it's indicative. TTFB is one throttled round trip on a local server: a hosted deployment adds its own server time. The throttled CLS (0.0342) is under 0.1; the unthrottled test above remains the layout-shift guard.
 
 ## Bundle size
 
