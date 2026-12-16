@@ -74,7 +74,8 @@ export async function updateSession(
   // UX enforcement only: see password-pending.ts.
   if (
     passwordPending(data?.claims) &&
-    gatesPath(request.method, request.nextUrl.pathname)
+    gatesPath(request.method, request.nextUrl.pathname) &&
+    (await stillPending(supabase))
   ) {
     const origin = siteOrigin(request.nextUrl, process.env)
     return cookies.apply(
@@ -83,4 +84,18 @@ export async function updateSession(
   }
   // Built after getClaims(), so the page sees the refreshed cookies.
   return cookies.apply(NextResponse.next({ request }))
+}
+
+/**
+ * The JWT says a password is pending; does Auth still? After the password
+ * is saved, the action refreshes the JWT, but if that refresh failed the
+ * old token would keep the gate shut until it expired. Auth's answer wins:
+ * a cleared flag refreshes the session (the new cookies go out with this
+ * response). If Auth can't answer, the gate holds: it's only UX.
+ */
+async function stillPending(supabase: ReturnType<typeof createSessionClient>) {
+  const { data, error } = await supabase.auth.getUser()
+  if (error || !data.user || passwordPending(data.user)) return true
+  await supabase.auth.refreshSession()
+  return false
 }

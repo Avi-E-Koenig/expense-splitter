@@ -8,12 +8,14 @@ type SetAll = (
 ) => void
 
 const getClaims = vi.fn()
+const getUser = vi.fn()
+const refreshSession = vi.fn()
 let setAll: SetAll | undefined
 vi.mock('@supabase/ssr', () => ({
   createServerClient: vi.fn(
     (_url: string, _key: string, opts: { cookies: { setAll: SetAll } }) => {
       setAll = opts.cookies.setAll
-      return { auth: { getClaims } }
+      return { auth: { getClaims, getUser, refreshSession } }
     },
   ),
 }))
@@ -35,6 +37,12 @@ function request(path: string, cookie?: string) {
 
 beforeEach(() => {
   setAll = undefined
+  // Auth agrees with the JWT unless a test says otherwise.
+  getUser.mockReset().mockImplementation(async () => {
+    const claims = (await getClaims.mock.results.at(-1)?.value)?.data?.claims
+    return { data: { user: claims ?? null }, error: null }
+  })
+  refreshSession.mockReset().mockResolvedValue({ error: null })
   for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v)
 })
 
@@ -189,6 +197,41 @@ describe('updateSession', () => {
       getClaims.mockResolvedValue({ data: { claims: claims({}) }, error: null })
       const res = await updateSession(signedIn('/groups/a', 'POST'), PROTECTED)
       expect(res.status).toBe(200)
+    })
+
+    it('a stale JWT (the password is saved, Auth says no flag): refreshes and lets through', async () => {
+      getClaims.mockResolvedValue({ data: { claims: claims({}) }, error: null })
+      getUser.mockResolvedValue({
+        data: { user: { id: 'u1', is_anonymous: false, user_metadata: {} } },
+        error: null,
+      })
+      refreshSession.mockImplementation(async () => {
+        setAll!([{ name: 'sb-x-auth-token', value: 'fresh', options: {} }], {})
+        return { error: null }
+      })
+      const res = await updateSession(signedIn('/groups/a'), PROTECTED)
+      expect(res.status).toBe(200)
+      expect(res.cookies.get('sb-x-auth-token')?.value).toBe('fresh')
+    })
+
+    it('Auth unreachable checking the flag: the gate holds', async () => {
+      getClaims.mockResolvedValue({ data: { claims: claims({}) }, error: null })
+      getUser.mockResolvedValue({
+        data: { user: null },
+        error: { name: 'AuthRetryableFetchError', status: 0 },
+      })
+      const res = await updateSession(signedIn('/groups/a'), PROTECTED)
+      expect(res.status).toBe(307)
+      expect(refreshSession).not.toHaveBeenCalled()
+    })
+
+    it('only asks Auth when the JWT carries the flag', async () => {
+      getClaims.mockResolvedValue({
+        data: { claims: claims({ user_metadata: {} }) },
+        error: null,
+      })
+      await updateSession(signedIn('/groups/a'), PROTECTED)
+      expect(getUser).not.toHaveBeenCalled()
     })
 
     it.each([
