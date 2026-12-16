@@ -143,12 +143,22 @@ describe('deleteAccount', () => {
     expect(deleteUser).toHaveBeenCalledTimes(2)
   })
 
-  it('counts an already deleted Auth user as done', async () => {
+  it('counts only Auth’s user_not_found as already deleted (GPT #5)', async () => {
     deleteUser.mockResolvedValue({
       data: null,
       error: { status: 404, code: 'user_not_found' },
     })
     await expect(submit()).rejects.toThrow('REDIRECT /account-deleted')
+  })
+
+  it('a bare 404 (a routing failure) is not success', async () => {
+    deleteUser.mockResolvedValue({ data: null, error: { status: 404 } })
+    expect((await submit()).partial).toBe(true)
+    deleteUser.mockResolvedValue({
+      data: null,
+      error: { status: 404, code: 'not_found' },
+    })
+    expect((await submit()).partial).toBe(true)
   })
 
   it('clears the session cookies itself when sign-out fails', async () => {

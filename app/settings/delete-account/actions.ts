@@ -89,7 +89,8 @@ async function deleteAuthUser(
 ): Promise<boolean> {
   try {
     const { error } = await admin.auth.admin.deleteUser(id)
-    return !error || error.status === 404
+    // Gone already (an earlier attempt): Auth's own code, not any 404.
+    return !error || error.code === 'user_not_found'
   } catch {
     return false
   }
