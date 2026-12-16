@@ -4,26 +4,26 @@ import { seededGuest, signInAs, type Guest } from './support/guest'
 
 // #27: the settings page. Each test is a fresh seeded guest: saving
 // changes that user's profile, which every page they open then follows.
-// Until the profiles migration lands the page says it can't save yet, and
-// only that test runs. Chromium only: these write.
+// The profiles schema (#109) is required: no test skips without it. The
+// "can't be saved yet" fallback is a server-side read, which page.route
+// can't reach; it is unit-tested (lib/preferences/read.test.ts and the
+// form's disabled state). Chromium only: these write.
 
 test.beforeEach(needsStack)
 test.beforeEach(({ browserName }) => {
   test.skip(browserName !== 'chromium', 'writes: one engine only')
 })
 
-const NOT_YET = /can.t be saved yet/
-
 async function openSettings(page: Page, baseURL: string | undefined) {
   const guest = await seededGuest()
   await signInAs(page.context(), baseURL, guest)
   await page.goto('/settings')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Settings')
+  // The schema is there: the form can save.
+  await expect(
+    page.getByRole('button', { name: 'Save settings' }),
+  ).toBeEnabled()
   return guest
-}
-
-async function available(page: Page) {
-  return !(await page.getByText(NOT_YET).isVisible())
 }
 
 async function save(page: Page) {
@@ -52,25 +52,11 @@ test('is reached from the group sidebar, and signed out it asks to sign in', asy
   await expect(page).toHaveTitle('Settings · Expense Splitter')
 })
 
-test('before the migration: says so, and nothing can be saved', async ({
-  page,
-  baseURL,
-}) => {
-  await openSettings(page, baseURL)
-  test.skip(await available(page), 'the profiles schema exists')
-  await expect(page.getByText(NOT_YET)).toBeVisible()
-  await expect(
-    page.getByRole('button', { name: 'Save settings' }),
-  ).toBeDisabled()
-  await expect(page.getByLabel('Default currency')).toBeDisabled()
-})
-
 test('a number format applies to every amount, server and client', async ({
   page,
   baseURL,
 }) => {
   const guest = await openSettings(page, baseURL)
-  test.skip(!(await available(page)), 'no profiles schema yet')
   // Each choice shows a sample of itself.
   const german = page.getByRole('radio', { name: /^1\.234,56/ })
   await expect(german.locator('xpath=..')).toContainText(/1\.234,56\s\$/)
@@ -97,7 +83,6 @@ test('the default currency preselects new groups; it can be cleared', async ({
   baseURL,
 }) => {
   await openSettings(page, baseURL)
-  test.skip(!(await available(page)), 'no profiles schema yet')
   await page.getByLabel('Default currency').selectOption('EUR')
   await save(page)
   await page.goto('/groups/new')
@@ -116,7 +101,6 @@ test('the theme is saved to the profile and follows to a new device', async ({
   browser,
 }) => {
   const guest = await openSettings(page, baseURL)
-  test.skip(!(await available(page)), 'no profiles schema yet')
   await page.getByRole('radio', { name: 'Dark' }).check()
   await save(page)
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
@@ -132,19 +116,72 @@ test('the theme is saved to the profile and follows to a new device', async ({
   // session picks it up.
   await second.getByRole('button', { name: 'Dark theme' }).click()
   await expect(second.locator('html')).toHaveAttribute('data-theme', 'light')
+  // An ordinary reload there (same tab, storage untouched) picks it up.
   await expect
     .poll(async () => {
-      await page.evaluate(() => sessionStorage.clear())
-      await page.goto(japan(guest))
+      await page.reload()
       return page.locator('html').getAttribute('data-theme')
     })
     .toBe('light')
   await other.close()
 })
 
+test("no profile yet: the form shows this device's theme, and saving keeps it", async ({
+  page,
+  baseURL,
+}) => {
+  const guest = await seededGuest()
+  await signInAs(page.context(), baseURL, guest)
+  // Chosen on this device before any profile row exists.
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('theme', 'dark'))
+  await page.goto('/settings')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  // Only the currency is edited: the first save keeps Dark.
+  await page.getByLabel('Default currency').selectOption('EUR')
+  await save(page)
+  await page.reload()
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  // And a new device gets it from the profile.
+  await page.context().clearCookies()
+  await page.evaluate(() => localStorage.clear())
+  await signInAs(page.context(), baseURL, guest)
+  await page.goto(japan(guest))
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test("a refused value is announced and focuses that field's control", async ({
+  page,
+  baseURL,
+}) => {
+  await openSettings(page, baseURL)
+  await page.getByRole('radio', { name: 'Dark' }).check()
+  // Forge the server action's argument: the real server refuses it.
+  await page.route('**/settings', async (route) => {
+    const body = route.request().postData()
+    if (route.request().method() !== 'POST' || !body?.includes('"p_theme"')) {
+      return route.fallback()
+    }
+    await route.continue({
+      postData: body.replace('"p_theme":"dark"', '"p_theme":"neon"'),
+    })
+  })
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.locator('form').getByRole('alert')).toHaveText(
+    "That theme isn't one of the choices.",
+  )
+  const dark = page.getByRole('radio', { name: 'Dark' })
+  await expect(dark).toBeEnabled()
+  await expect(dark).toBeFocused()
+  await expect(dark).toHaveAccessibleDescription(
+    /theme isn.t one of the choices/,
+  )
+})
+
 test('works from the keyboard alone', async ({ page, baseURL }) => {
   await openSettings(page, baseURL)
-  test.skip(!(await available(page)), 'no profiles schema yet')
   await page.getByLabel('Default currency').focus()
   // Into the number formats: arrows move the choice.
   await page.keyboard.press('Tab')

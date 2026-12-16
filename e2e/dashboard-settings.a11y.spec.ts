@@ -3,8 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { seededGuest, signInAs } from './support/guest'
 
-// #27: the settings page's accessibility, before and after a save (or,
-// before the migration, in its "can't be saved yet" state). Chromium only
+// #27: the settings page's accessibility, before and after a save. Chromium only
 // (the config ignores *a11y.spec* elsewhere).
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
@@ -29,14 +28,13 @@ for (const scheme of ['light', 'dark'] as const) {
       await expectNoAxeViolations(page, 'settings: loaded')
 
       const save = page.getByRole('button', { name: 'Save settings' })
-      if (await save.isEnabled()) {
-        await page.getByRole('radio', { name: /^1 234,56/ }).check()
-        await save.click()
-        await expect(page.locator('form').getByRole('status')).toHaveText(
-          'Settings saved.',
-        )
-        await expectNoAxeViolations(page, 'settings: saved')
-      }
+      await expect(save).toBeEnabled()
+      await page.getByRole('radio', { name: /^1 234,56/ }).check()
+      await save.click()
+      await expect(page.locator('form').getByRole('status')).toHaveText(
+        'Settings saved.',
+      )
+      await expectNoAxeViolations(page, 'settings: saved')
     })
   }
 }
