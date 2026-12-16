@@ -41,9 +41,15 @@ const query = (google: string) =>
 beforeEach(() => {
   googleLive = true
   claims = null
+  // Where Google can run (googleSignInAvailable): Vercel production with
+  // the secret. A throwaway test value, not a real secret.
+  vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('VERCEL_ENV', 'production')
+  vi.stubEnv('AUTH_FLOW_SECRET', 'test-auth-flow-secret-0123456789abcdef')
 })
 afterEach(() => {
   googleLive = true
+  vi.unstubAllEnvs()
 })
 
 describe('a guest back on /sign-up', () => {
@@ -98,6 +104,22 @@ describe('?google=unfinished on /sign-in', () => {
       screen.getByRole('button', { name: 'Continue with Google' }),
     ).toBeInTheDocument()
   })
+})
+
+// Review round 3: a preview can't hold AUTH_FLOW_SECRET, so with the flag
+// on it still shows no Google button and no Google notice.
+it('with the flag on in a preview, no notice and no button', async () => {
+  vi.stubEnv('VERCEL_ENV', 'preview')
+  vi.stubEnv('AUTH_FLOW_SECRET', '')
+  claims = GUEST
+  const { unmount } = render(await SignUpContent(query('failed')))
+  expect(screen.queryByRole('button', { name: /google/i })).toBeNull()
+  expect(screen.queryByText(/Saving with Google/)).toBeNull()
+  unmount()
+  claims = null
+  render(await SignInContent(query('unfinished')))
+  expect(screen.queryByRole('button', { name: /google/i })).toBeNull()
+  expect(screen.queryByText(/may have worked/)).toBeNull()
 })
 
 it('with the flag off, no notice and no button', async () => {

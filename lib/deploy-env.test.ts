@@ -16,6 +16,7 @@ const {
   hasAdminConfig,
   authFlowSecretOf,
   deployEnvProblems,
+  googleSignInAvailable,
   health,
   publicCredentialNames,
   supabasePublicConfig,
@@ -541,6 +542,46 @@ describe('deployEnvProblems', () => {
       expect(authFlowSecretOf({ AUTH_FLOW_SECRET: short })).toBeNull()
       expect(authFlowSecretOf({ AUTH_FLOW_SECRET: SECRET })).toBe(SECRET)
       expect(authFlowSecretOf({})).toBeNull()
+    })
+
+    // Review round 3: one check for the pages, the privacy copy and the
+    // actions. A preview never advertises Google, flag on or not.
+    it('googleSignInAvailable: flag, secret, and production or a local stack', () => {
+      const secret = { AUTH_FLOW_SECRET: SECRET }
+      expect(googleSignInAvailable({ ...prod, ...secret }, true)).toBe(true)
+      expect(googleSignInAvailable({ ...prod, ...secret }, false)).toBe(false)
+      expect(googleSignInAvailable(prod, true)).toBe(false)
+      expect(
+        googleSignInAvailable(
+          { ...prod, AUTH_FLOW_SECRET: 'b'.repeat(31) },
+          true,
+        ),
+      ).toBe(false)
+      for (const VERCEL_ENV of ['preview', 'development', 'other'])
+        expect(
+          googleSignInAvailable(
+            {
+              VERCEL: '1',
+              VERCEL_ENV,
+              NEXT_PUBLIC_SUPABASE_URL: STAGING_URL,
+              ...secret,
+            },
+            true,
+          ),
+        ).toBe(false)
+      const local = {
+        NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+        ...secret,
+      }
+      expect(googleSignInAvailable(local, true)).toBe(true)
+      expect(
+        googleSignInAvailable(
+          { ...local, NEXT_PUBLIC_SUPABASE_URL: PROD_URL },
+          true,
+        ),
+      ).toBe(false)
+      // The shipped flag is off.
+      expect(googleSignInAvailable({ ...prod, ...secret })).toBe(false)
     })
 
     it('stays a credential a preview may not hold', () => {

@@ -9,7 +9,7 @@ import { SignInForm } from '@/components/auth/sign-in-form'
 import { googleMessage, googleOutcomeOf } from '@/lib/auth/google-flow'
 import { landingPath, safeNext } from '@/lib/auth/redirect'
 import { currentClaims } from '@/lib/auth/session'
-import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
+import { googleSignInAvailable } from '@/lib/deploy-env'
 
 /** The /sign-in page's body, per request (#18 tests render it directly). */
 export async function SignInContent({
@@ -18,7 +18,9 @@ export async function SignInContent({
   // Per request: it reads the session and the query.
   await connection()
   const { next: rawNext, error, google: rawGoogle } = await searchParams
-  const google = GOOGLE_SIGN_IN_LIVE ? googleOutcomeOf(rawGoogle) : null
+  // Flag, secret and environment (deploy-env): never on a preview.
+  const googleOn = googleSignInAvailable(process.env)
+  const google = googleOn ? googleOutcomeOf(rawGoogle) : null
   // "" when absent: the action then uses landingPath().
   const next = typeof rawNext === 'string' ? safeNext(rawNext) : ''
   const claims = await currentClaims()
@@ -71,7 +73,7 @@ export async function SignInContent({
       )}
       {google && <ArrivalNotice>{googleMessage(google, false)}</ArrivalNotice>}
       {claims?.is_anonymous && <GuestNotice action="Signing in" />}
-      {GOOGLE_SIGN_IN_LIVE && (
+      {googleOn && (
         <>
           <div className="mt-6">
             <GoogleButton

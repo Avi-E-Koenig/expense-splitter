@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
 import { sharing } from '@/lib/seo'
+import { googleSignInAvailable } from '@/lib/deploy-env'
 
 const TITLE = 'Privacy · Expense Splitter'
 const DESCRIPTION =
@@ -70,6 +70,8 @@ function External({ href, children }: { href: string; children: ReactNode }) {
 }
 
 export default function Privacy() {
+  // Offered only where it can run: never on a preview (deploy-env).
+  const googleOn = googleSignInAvailable(process.env)
   return (
     <main className="mx-auto max-w-content px-4 pt-12 pb-20 sm:px-6">
       <h1 className="text-2xl font-extrabold">Privacy</h1>
@@ -147,7 +149,7 @@ export default function Privacy() {
           stays, under the same account. From then on, your email is stored as
           for any account (see Accounts). An email that already has an account
           can&apos;t be used: the two are never merged.
-          {GOOGLE_SIGN_IN_LIVE &&
+          {googleOn &&
             ' You can also save it with Google instead (see Google sign-in).'}
         </p>
       </Section>
@@ -191,10 +193,10 @@ export default function Privacy() {
       </Section>
 
       {/* Provider on in prod (docs/m0-checklist.md batch B, check 3). The
-          button and guest linking ship behind GOOGLE_SIGN_IN_LIVE (#18 part
+          button and guest linking ship behind googleSignInAvailable (#18 part
           B); the scopes stay email + profile (Supabase's defaults). */}
       <Section id="google" title="Google sign-in">
-        {GOOGLE_SIGN_IN_LIVE ? (
+        {googleOn ? (
           <p>
             You can sign in with Google, using our sign-in provider, Supabase.
             We ask Google only for your email address and basic profile. Google
@@ -216,7 +218,7 @@ export default function Privacy() {
             to anything else in your Google account.
           </p>
         )}
-        {GOOGLE_SIGN_IN_LIVE ? (
+        {googleOn ? (
           <p>
             As a guest, <strong>Save with Google</strong> adds your Google
             account to the guest account: everything in the demo stays, under

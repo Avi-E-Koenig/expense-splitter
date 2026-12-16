@@ -12,7 +12,7 @@ import { SignUpForm } from '@/components/auth/sign-up-form'
 import { googleMessage, googleOutcomeOf } from '@/lib/auth/google-flow'
 import { landingPath } from '@/lib/auth/redirect'
 import { currentClaims } from '@/lib/auth/session'
-import { GOOGLE_SIGN_IN_LIVE } from '@/lib/features'
+import { googleSignInAvailable } from '@/lib/deploy-env'
 
 /** The /sign-up page's body, per request (#18 tests render it directly). */
 export async function SignUpContent({
@@ -21,7 +21,9 @@ export async function SignUpContent({
   await connection()
   const { google: rawGoogle } = await searchParams
   // After a Google round trip that didn't finish (#18).
-  const google = GOOGLE_SIGN_IN_LIVE ? googleOutcomeOf(rawGoogle) : null
+  // Flag, secret and environment (deploy-env): never on a preview.
+  const googleOn = googleSignInAvailable(process.env)
+  const google = googleOn ? googleOutcomeOf(rawGoogle) : null
   const claims = await currentClaims()
   if (claims && !claims.is_anonymous) redirect(await landingPath())
   if (claims?.is_anonymous) {
@@ -33,12 +35,12 @@ export async function SignUpContent({
         </h1>
         <p className="mt-2 text-text-secondary">
           Everything you’ve changed stays, under the same account.{' '}
-          {GOOGLE_SIGN_IN_LIVE
+          {googleOn
             ? 'Save it with your Google account, or with an email: we’ll email you a link to confirm the address, then you’ll set a password.'
             : 'We’ll email you a link to confirm the address; then you’ll set a password.'}
         </p>
         {google && <ArrivalNotice>{googleMessage(google, true)}</ArrivalNotice>}
-        {GOOGLE_SIGN_IN_LIVE && (
+        {googleOn && (
           <>
             <div className="mt-6">
               <GoogleButton
@@ -64,7 +66,7 @@ export async function SignUpContent({
     <>
       <h1 className="text-2xl font-extrabold">Create an account</h1>
       {google && <ArrivalNotice>{googleMessage(google, false)}</ArrivalNotice>}
-      {GOOGLE_SIGN_IN_LIVE && (
+      {googleOn && (
         <>
           <div className="mt-6">
             <GoogleButton

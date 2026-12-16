@@ -12,7 +12,15 @@ vi.mock('@/lib/features', async (original) => ({
 }))
 afterEach(() => {
   googleLive = false
+  vi.unstubAllEnvs()
 })
+// Where Google can run: Vercel production with the secret (deploy-env's
+// googleSignInAvailable). A throwaway test value, not a real secret.
+const inProduction = () => {
+  vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('VERCEL_ENV', 'production')
+  vi.stubEnv('AUTH_FLOW_SECRET', 'test-auth-flow-secret-0123456789abcdef')
+}
 
 import { LAST_GROUP_MAX_AGE } from '@/lib/auth/last-group'
 
@@ -256,6 +264,7 @@ it('says how a guest keeps the demo (#18), and that Google linking is not in the
 // a guest's link do, and that a taken Google account is never merged.
 it('with Google live, describes sign-in and saving a demo with Google', () => {
   googleLive = true
+  inProduction()
   render(<Privacy />)
   const google = section(/google sign-in/i)
   expect(google).not.toHaveTextContent(/isn.t in the app yet/i)
@@ -267,6 +276,27 @@ it('with Google live, describes sign-in and saving a demo with Google', () => {
   expect(google).toHaveTextContent(/never merged/i)
   expect(section(/guest mode/i)).toHaveTextContent(/save it with google/i)
 })
+
+// Review round 3: a preview holds no AUTH_FLOW_SECRET, so it never
+// advertises Google, flag on or not.
+it.each([
+  ['a preview', { VERCEL: '1', VERCEL_ENV: 'preview' }],
+  [
+    'production without the secret',
+    { VERCEL: '1', VERCEL_ENV: 'production', AUTH_FLOW_SECRET: '' },
+  ],
+])(
+  'with the flag on but on %s, Google is described as not in the app yet',
+  (_n, env) => {
+    googleLive = true
+    inProduction()
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    render(<Privacy />)
+    const google = section(/google sign-in/i)
+    expect(google).toHaveTextContent(/through the app yet/i)
+    expect(google).not.toHaveTextContent(/Save with Google/)
+  },
+)
 
 it('keeps guest records until deleted after a verified request', () => {
   render(<Privacy />)

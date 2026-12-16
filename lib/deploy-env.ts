@@ -248,10 +248,6 @@ function publicConfigProblems(env: Env): string[] {
   return [...publicLeakProblems(env), ...(problem ? [problem] : [])]
 }
 
-/**
- * Build-time guard (next.config.ts): a hosted build with the wrong project
- * or a credential where none belongs fails instead of deploying.
- */
 /** AUTH_FLOW_SECRET's minimum: 32 bytes (e.g. `openssl rand -base64 32`). */
 export const AUTH_FLOW_SECRET_MIN_BYTES = 32
 
@@ -266,6 +262,27 @@ export function authFlowSecretOf(env: Env): string | null {
     : null
 }
 
+/**
+ * Whether Google sign-in is offered and may start, here: the flag is on,
+ * AUTH_FLOW_SECRET is set, and this is Vercel production or a local
+ * build against a local stack (to try it). A preview (or anything else)
+ * may hold no credential, so it never advertises Google. The pages, the
+ * privacy copy and the actions all ask this one function.
+ */
+export function googleSignInAvailable(
+  env: Env,
+  live: boolean = GOOGLE_SIGN_IN_LIVE,
+): boolean {
+  if (!live || !authFlowSecretOf(env)) return false
+  const vercelEnv = vercelEnvOf(env)
+  if (vercelEnv === 'production') return true
+  return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
+}
+
+/**
+ * Build-time guard (next.config.ts): a hosted build with the wrong project
+ * or a credential where none belongs fails instead of deploying.
+ */
 export function deployEnvProblems(
   env: Env,
   features: { googleSignInLive: boolean } = {
