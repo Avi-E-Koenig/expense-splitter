@@ -178,11 +178,19 @@ export function toRequest(
  * same fingerprint are the same save. Used to tell "retry" from "changed".
  */
 export function fingerprint(args: SaveExpenseArgs): string {
-  // The same canonical form as the server's hash: pairs sorted together.
-  const split = canonicalSplit(
-    args.p_participant_ids,
-    args.p_split_values ?? args.p_participant_ids.map(() => ''),
-  )
+  // The server's hash: uuid-sorted pairs, each value as its integer weight
+  // (#10), so "33.3" and "33.30" are the same save.
+  let split: ReturnType<typeof canonicalSplit>
+  try {
+    split = canonicalSplit(
+      args.p_split_type ?? 'equal',
+      args.p_participant_ids,
+      args.p_split_values ?? [],
+    )
+  } catch {
+    // A request the server would refuse matches only itself.
+    return JSON.stringify({ ...args, p_request_id: null })
+  }
   return JSON.stringify({
     ...args,
     p_request_id: null,
