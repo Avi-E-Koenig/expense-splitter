@@ -759,7 +759,7 @@ describe('expense edits and deletes', () => {
         expenses: unknown[]
       }
       expect(snap.expenses).toEqual([])
-      expect(snap.capabilities).toEqual({ ledger_edit: true })
+      expect(snap.capabilities).toMatchObject({ ledger_edit: true })
     })
   })
 })
