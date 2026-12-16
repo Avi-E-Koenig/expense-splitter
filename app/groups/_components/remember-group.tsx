@@ -18,8 +18,10 @@ export function createRememberer(post: (groupId: string) => Promise<boolean>) {
       while (wanted !== null && wanted !== stored) {
         const id = wanted
         const ok = await post(id).catch(() => false)
-        if (!ok) break // the hint is lost; the next visit retries
-        stored = id
+        if (ok) stored = id
+        // A failed write is retried only by the next visit; a group asked
+        // for meanwhile is still sent.
+        else if (wanted === id) break
       }
     } finally {
       running = false
