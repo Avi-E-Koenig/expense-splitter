@@ -7,7 +7,7 @@ import { manageOutcomeOfError, type ManageOutcome } from '@/lib/groups/manage'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
- * Group, member and category management (#16, #14): one server action per RPC, each one
+ * Group, member and category management (#16, #14, #19): one server action per RPC, each one
  * call as the signed-in user. Ownership, limits and names are the
  * database's to check (docs/ledger-writes.md, "Groups and members");
  * `expectedUserId` only guards against a stale page signed in as someone
@@ -25,6 +25,8 @@ export interface ManageResult {
   member_id?: string
   /** add_member: true when the name restored a removed member. */
   restored?: boolean
+  /** set_member_email (#19): whether an email now waits for its account. */
+  invite_pending?: boolean
   /** create_category, delete_category. */
   category_id?: string
   /** delete_category: how many expenses moved to Other (decimal string). */
@@ -58,6 +60,8 @@ export interface AddMemberArgs {
   p_request_id: string
   p_name: string
   p_avatar_color: string
+  /** #19: null adds by name only (and hashes as before the email existed). */
+  p_email: string | null
 }
 export interface MemberArgs {
   p_group_id: string
@@ -66,6 +70,10 @@ export interface MemberArgs {
 }
 export interface RenameMemberArgs extends MemberArgs {
   p_name: string
+}
+/** #19: null removes the email (cancels the invite). */
+export interface SetMemberEmailArgs extends MemberArgs {
+  p_email: string | null
 }
 
 export interface CreateCategoryArgs {
@@ -109,6 +117,7 @@ const SHAPES = {
     p_request_id: 'uuid',
     p_name: 'text',
     p_avatar_color: 'text',
+    p_email: 'text?',
   },
   restore_member: {
     p_group_id: 'uuid',
@@ -125,6 +134,12 @@ const SHAPES = {
     p_group_id: 'uuid',
     p_request_id: 'uuid',
     p_member_id: 'uuid',
+  },
+  set_member_email: {
+    p_group_id: 'uuid',
+    p_request_id: 'uuid',
+    p_member_id: 'uuid',
+    p_email: 'text?',
   },
   create_category: {
     p_group_id: 'uuid',
@@ -162,7 +177,10 @@ function fits(shape: Shape, v: unknown): boolean {
 function isResult(rpc: Rpc, v: unknown): v is ManageResult {
   if (!v || typeof v !== 'object') return false
   const r = v as Record<string, unknown>
-  const memberOp = rpc.endsWith('_member') || rpc === 'create_group'
+  const memberOp =
+    rpc.endsWith('_member') ||
+    rpc === 'create_group' ||
+    rpc === 'set_member_email'
   const categoryOp = rpc.endsWith('_category')
   return (
     typeof r.group_id === 'string' &&
@@ -174,6 +192,7 @@ function isResult(rpc: Rpc, v: unknown): v is ManageResult {
       (typeof r.member_id === 'string' && UUID.test(r.member_id))) &&
     (!categoryOp ||
       (typeof r.category_id === 'string' && UUID.test(r.category_id))) &&
+    (rpc !== 'set_member_email' || typeof r.invite_pending === 'boolean') &&
     (rpc !== 'delete_category' ||
       (typeof r.moved_count === 'string' && REVISION.test(r.moved_count)))
   )
@@ -275,6 +294,13 @@ export async function removeMemberAction(
   args: MemberArgs,
 ) {
   return run('remove_member', expectedUserId, args)
+}
+
+export async function setMemberEmailAction(
+  expectedUserId: string,
+  args: SetMemberEmailArgs,
+) {
+  return run('set_member_email', expectedUserId, args)
 }
 
 export async function createCategoryAction(
