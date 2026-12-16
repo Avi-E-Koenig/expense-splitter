@@ -20,6 +20,9 @@
 --   - removed members: one already on the stored expense (payer or
 --     participant) stays allowed in either role; one who wasn't is refused
 --     (PAYER_NOT_MEMBER / PARTICIPANTS_INVALID), as in a new expense;
+--   - split type: only an equal expense can be edited until #10 adds the
+--     split arguments (SPLIT_TYPE_NOT_EDITABLE, detail = its type); any
+--     expense can be deleted;
 --   - the rate: the same currency keeps the stored snapshot (rate, source,
 --     provider time, epoch); a change to the group's currency takes the
 --     identity rate; a change to any other currency is FX_RATE_REQUIRED
@@ -149,6 +152,12 @@ begin
   if cur.version <> p_expected_version then
     raise exception 'VERSION_CONFLICT' using errcode = 'PT409',
       detail = cur.version::text;
+  end if;
+  -- Equal splits only until #10: rewriting an exact/percentage/shares
+  -- expense as equal would silently change who owes what.
+  if cur.split_type <> 'equal' then
+    raise exception 'SPLIT_TYPE_NOT_EDITABLE' using errcode = '22023',
+      detail = cur.split_type;
   end if;
 
   -- 6. Checks that read the group.
