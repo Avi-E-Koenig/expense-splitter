@@ -61,23 +61,33 @@ for (const scheme of ['light', 'dark'] as const) {
         // scrolled up into the strip above it (the page reserves the
         // sheet's height). WCAG 2.4.11 (AA): never ENTIRELY hidden. At
         // 320px with 200% text that strip is ~72px, shorter than an 88px
-        // button, so a tall control may be partly covered.
+        // button, so a tall control may be partly covered, but some of it
+        // must show in the strip between the viewport top and the sheet.
         const sticky = page.locator('#add-expense-button-mobile')
+        let behind = 0
         for (let i = 0; i < 40; i++) {
           await page.keyboard.press('Tab')
           await expect(sticky).not.toBeFocused()
-          const obscured = await page.evaluate(() => {
+          const focus = await page.evaluate(() => {
             const sheet = document.querySelector('[data-sheet="edit"]')
             const el = document.activeElement as HTMLElement | null
             if (!sheet || !el || sheet.contains(el) || el === document.body) {
               return null
             }
             const r = el.getBoundingClientRect()
-            const top = sheet.getBoundingClientRect().top
-            return r.top >= top - 1 ? el.outerHTML.slice(0, 80) : null
+            const strip = Math.min(
+              sheet.getBoundingClientRect().top,
+              window.innerHeight,
+            )
+            const shown = Math.min(r.bottom, strip) - Math.max(r.top, 0)
+            return { html: el.outerHTML.slice(0, 80), shown }
           })
-          expect(obscured).toBeNull()
+          if (focus === null) continue
+          behind++
+          expect(focus.shown, focus.html).toBeGreaterThan(0)
         }
+        // The walk really left the sheet: the check above ran.
+        expect(behind).toBeGreaterThan(0)
       }
       let { violations } = await new AxeBuilder({ page })
         .withTags(TAGS)

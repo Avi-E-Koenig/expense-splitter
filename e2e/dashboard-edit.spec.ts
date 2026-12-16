@@ -226,39 +226,83 @@ test('a seeded exact split is deleted with its shares', async ({
   await expect(yourBalance(page)).toHaveText(optimistic!)
 })
 
-test('while an edit is held in flight, the row can be neither edited nor deleted again', async ({
+test('while an edit is held in flight, the editor stays and the row waits', async ({
   page,
   baseURL,
 }) => {
   await openJapan(page, baseURL, editor(6))
   let release!: () => void
   const held = new Promise<void>((r) => (release = r))
+  let posts = 0
   await onAction(page, async (route) => {
+    posts++
     await held
     await route.continue()
   })
   await expand(page, 'JR Pass (7-day)')
   await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
-  await editSheet(page).getByLabel('Amount', { exact: true }).fill('210')
-  await editSheet(page).getByRole('button', { name: 'Save changes' }).click()
-  // Closed while the POST is held: the optimistic row shows the new amount.
+  const sheet = editSheet(page)
+  await sheet.getByLabel('Amount', { exact: true }).fill('210')
+  await sheet.getByRole('button', { name: 'Save changes' }).click()
+  // Not dismissible while the POST is held: Escape is ignored, Close is
+  // disabled, and saving again sends nothing more.
   await page.keyboard.press('Escape')
-  await expect(editSheet(page)).toBeHidden()
+  await expect(sheet).toBeVisible()
+  await expect(
+    sheet.getByRole('button', { name: 'Close the edit expense form' }),
+  ).toBeDisabled()
+  await sheet.getByRole('button', { name: /Sav/ }).click({ force: true })
+  // The optimistic row shows the new amount; its controls wait.
   await expect(activity(page)).toContainText('$210.00')
   const edit = page.getByRole('button', { name: 'Edit JR Pass (7-day)' })
   const del = page.getByRole('button', { name: 'Delete JR Pass (7-day)' })
-  if (!(await edit.isVisible())) await expand(page, 'JR Pass (7-day)')
   for (const button of [edit, del]) {
     await expect(button).toBeDisabled()
     await expect(button).toHaveAccessibleDescription(
       'Saving changes to this expense…',
     )
   }
+  expect(posts).toBe(1)
   release()
-  // Answered: both come back.
+  // Answered: the editor closes itself, and both come back.
+  await expect(sheet).toBeHidden()
   await expect(edit).toBeEnabled()
   await expect(del).toBeEnabled()
+  expect(posts).toBe(1)
   await page.unroute('**/groups/**')
   await page.reload()
   await expect(activity(page)).toContainText('$210.00')
+})
+
+test('a refusal of a held save lands on the open editor, focused on its field', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL, editor(7))
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  // Held, then forged into a real refusal: an empty description.
+  await onAction(page, async (route) => {
+    await held
+    const body = route.request().postData() ?? ''
+    await route.continue({
+      postData: body.replace(/"p_description":"[^"]*"/, '"p_description":""'),
+    })
+  })
+  await expand(page, 'JR Pass (7-day)')
+  await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
+  const sheet = editSheet(page)
+  await sheet.getByLabel('Amount', { exact: true }).fill('220')
+  await sheet.getByRole('button', { name: 'Save changes' }).click()
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeVisible()
+  await expect(activity(page)).toContainText('$220.00')
+  release()
+  await expect(sheet.getByLabel('Description')).toBeFocused()
+  // Rolled back: the row is the server's again.
+  await expect(activity(page)).toContainText('$236.50')
+  await expect(activity(page)).not.toContainText('$220.00')
+  await expect(
+    sheet.getByRole('button', { name: 'Close the edit expense form' }),
+  ).toBeEnabled()
 })

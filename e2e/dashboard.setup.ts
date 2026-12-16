@@ -56,7 +56,7 @@ setup('seed the dashboard guests', async () => {
 /** One per test in dashboard-add-expense.spec.ts. */
 const WRITERS = 7
 /** One per test in dashboard-edit.spec.ts (#11). */
-const EDITORS = 7
+const EDITORS = 8
 /** One per test in dashboard-settle.spec.ts and dashboard-suggestions.spec.ts (the last). */
 const SETTLERS = 4
 /** One per test in dashboard-split.spec.ts. */
