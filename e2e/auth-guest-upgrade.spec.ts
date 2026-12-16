@@ -89,6 +89,15 @@ test.describe('Auth, as the plan relies on it', () => {
 
 const header = (page: Page) => page.getByRole('navigation', { name: 'Account' })
 
+/** The demo's Trip to Japan, with a known expense: the data is still there. */
+async function expectJapanDemo(page: Page, path: string) {
+  await page.goto(path)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
+  await expect(page.getByText('Convenience store runs').first()).toBeVisible()
+}
+
 async function askToSave(page: Page, email: string) {
   await page.goto('/')
   await header(page).getByRole('link', { name: 'Save your demo' }).click()
@@ -106,7 +115,7 @@ test('a guest saves the demo: email link, a required password, the same user and
 }) => {
   const guest = await seededGuest()
   await signInAs(context, baseURL, guest)
-  const groupPath = `/groups/${Object.values(guest.groups)[0]}`
+  const groupPath = `/groups/${guest.groups.grp_japan_2024}`
   const email = uniqueEmail('guest-save')
 
   await askToSave(page, email)
@@ -145,8 +154,8 @@ test('a guest saves the demo: email link, a required password, the same user and
   await page.getByRole('button', { name: 'Save password' }).click()
   await expect(page.getByText('Your password is updated.')).toBeVisible()
 
-  // The JWT was refreshed: the app opens at once, with the demo's groups.
-  await page.goto(groupPath)
+  // The JWT was refreshed: the app opens at once, with the demo's data.
+  await expectJapanDemo(page, groupPath)
   await expect(page).toHaveURL(`${baseURL}${groupPath}`)
   await expect(header(page).getByText(email)).toBeVisible()
   expect(await identityOf(context)).toMatchObject({
@@ -223,6 +232,7 @@ test('an email that already has an account is refused; the guest is unchanged', 
     anonymous: true,
   })
   expect(await emailCount(taken.email)).toBe(1) // only its own confirmation
+  await expectJapanDemo(page, `/groups/${guest.groups.grp_japan_2024}`)
   expect(await passwordWorks(taken.email, taken.password)).toBe(true)
 })
 
@@ -238,8 +248,8 @@ test('a guest who asks and never opens the link keeps working as a guest', async
   await askToSave(page, uniqueEmail('guest-unopened'))
   await expect(page.getByText(/Check your inbox at/)).toBeVisible()
 
-  const groupPath = `/groups/${Object.values(guest.groups)[0]}`
-  await page.goto(groupPath)
+  const groupPath = `/groups/${guest.groups.grp_japan_2024}`
+  await expectJapanDemo(page, groupPath)
   await expect(page).toHaveURL(`${baseURL}${groupPath}`)
   await expect(
     header(page).getByRole('link', { name: 'Save your demo' }),
@@ -248,4 +258,26 @@ test('a guest who asks and never opens the link keeps working as a guest', async
     id: guest.userId,
     anonymous: true,
   })
+})
+
+test('another guest’s link opened here: nothing is saved, and this guest keeps their session and demo', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const mine = await seededGuest()
+  await signInAs(context, baseURL, mine)
+  const other = await guestSession()
+  const email = uniqueEmail('guest-other-link')
+  const { client } = cookieJarClient(other.cookies)
+  expect((await client.auth.updateUser({ email })).error).toBeNull()
+
+  await page.goto(await appEmailLink(email, 'email_change'))
+  await page.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page).toHaveURL(/\/sign-in\?error=link$/)
+  expect(await identityOf(context)).toMatchObject({
+    id: mine.userId,
+    anonymous: true,
+  })
+  await expectJapanDemo(page, `/groups/${mine.groups.grp_japan_2024}`)
 })
