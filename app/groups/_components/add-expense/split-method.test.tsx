@@ -218,6 +218,41 @@ describe('split method (#10)', () => {
     expect(screen.queryByText('Give at least one person a share.')).toBeNull()
   })
 
+  it('changing the amount or the participants clears a stale split message', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await start(user)
+    await user.click(screen.getByRole('button', { name: 'Split equally' }))
+    await user.click(
+      within(methods()).getByRole('radio', { name: 'Exact amounts' }),
+    )
+    // Prefilled for $100; the amount then moves to $90.
+    const amount = screen.getByLabelText('Amount')
+    await user.clear(amount)
+    await user.type(amount, '90')
+    await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    const stale = 'Amounts must add up to $90.00. Currently: $100.00.'
+    expect(screen.getByText(stale)).toBeInTheDocument()
+    expect(field('Alex')).toHaveAttribute('aria-invalid', 'true')
+
+    // Back to $100: the inputs are valid again, so nothing is marked.
+    await user.clear(amount)
+    await user.type(amount, '100')
+    expect(screen.queryByText(stale)).toBeNull()
+    for (const name of ['Alex', 'Ben', 'Cara']) {
+      expect(field(name)).not.toHaveAttribute('aria-invalid', 'true')
+    }
+
+    // Same for a participant change.
+    await user.clear(amount)
+    await user.type(amount, '90')
+    await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    expect(screen.getByText(stale)).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: /Cara/ }))
+    expect(screen.queryByText(stale)).toBeNull()
+    expect(field('Alex')).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('a stored split with an unreadable value is not restored (it would throw)', () => {
     storeUnconfirmed({ ...storedSplit, p_split_values: ['abc', '1', '1'] })
     render(<Page />)

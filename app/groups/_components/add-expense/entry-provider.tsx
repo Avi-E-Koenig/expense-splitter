@@ -371,7 +371,17 @@ function EntryState({
         field === 'splitType' || field === 'splitInputs'
           ? 'split'
           : (field as DraftField)
-      setErrors((e) => (e[key] ? { ...e, [key]: undefined } : e))
+      // The amount and the participants are what a split is checked
+      // against: its message was about the old ones.
+      const stale: DraftField[] =
+        field === 'amount' || field === 'participantIds'
+          ? [key, 'split']
+          : [key]
+      setErrors((e) =>
+        stale.some((k) => e[k])
+          ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
+          : e,
+      )
     },
     [],
   )
