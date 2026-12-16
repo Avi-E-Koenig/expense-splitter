@@ -167,6 +167,22 @@ describe('splitState: readout, messages, preview', () => {
     ).not.toBeNull()
   })
 
+  it("the exact-amount example fits the currency's decimals", () => {
+    const exactError = (currency: EntryContext['currency'], value: string) =>
+      splitState(
+        draft({
+          amount: '5000',
+          splitType: 'exact',
+          splitInputs: inputs(value, '0', '0'),
+        }),
+        { ...ctx, currency },
+      ).memberErrors[ALEX]
+    expect(exactError('JPY', '1.5')).toBe('Enter an amount like 1250.')
+    expect(exactError('KRW', '1.5')).toBe('Enter an amount like 1250.')
+    expect(exactError('KWD', '1.2345')).toBe('Enter an amount like 12.500.')
+    expect(exactError('USD', '1.234')).toBe('Enter an amount like 12.50.')
+  })
+
   it('only participants count', () => {
     const s = splitState(
       draft({

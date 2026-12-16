@@ -5,6 +5,7 @@
  * save_expense accepts; this only adds what to say about it.
  */
 import { allocate } from '@/lib/money/allocate'
+import { minorUnits } from '@/lib/money/currencies'
 import { amountToString, parseAmount } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
 import { formatMoney } from '@/lib/money/format'
@@ -80,11 +81,18 @@ export interface SplitState {
   preview: PreviewShare[] | null
 }
 
-const MESSAGES = {
-  exact: 'Enter an amount like 12.50.',
-  percentage:
-    'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).',
-  shares: `Use a whole number of shares from 0 to ${SHARES_MAX}.`,
+/** An amount example the currency accepts: 12.50, 12.500, or 1250. */
+function amountExample(ctx: EntryContext): string {
+  const digits = minorUnits(ctx.currency)
+  return digits === 0 ? '1250' : `12.${'50'.padEnd(digits, '0')}`
+}
+
+function message(type: Exclude<SplitType, 'equal'>, ctx: EntryContext): string {
+  if (type === 'exact') return `Enter an amount like ${amountExample(ctx)}.`
+  if (type === 'percentage') {
+    return 'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).'
+  }
+  return `Use a whole number of shares from 0 to ${SHARES_MAX}.`
 }
 
 /** One typed value → its wire value, or null when it can't be read. */
@@ -130,7 +138,7 @@ export function splitState(draft: Draft, ctx: EntryContext): SplitState {
   const rows: SplitRow[] = []
   for (const m of members) {
     const value = wireValue(type, draft.splitInputs[m.id] ?? '', ctx)
-    if (value === null) memberErrors[m.id] = MESSAGES[type]
+    if (value === null) memberErrors[m.id] = message(type, ctx)
     // An unreadable value counts as 0 in the readout.
     rows.push({ id: m.id, order: m.order, value: value ?? '0' })
   }
