@@ -394,6 +394,34 @@ describe('post-migrate checks', () => {
        set search_path = '' as $$ select '{}'::jsonb $$`,
       /a group write accepted a stranger/,
     ],
+    // #71: text is trimmed with trim_ws, never btrim.
+    [
+      'save_expense back on btrim',
+      `create or replace function public.save_expense(
+         p_group_id uuid, p_request_id uuid, p_amount_minor text, p_currency text,
+         p_payer_member_id uuid, p_participant_ids uuid[], p_occurred_on date,
+         p_category_id uuid, p_description text, p_notes text default null)
+       returns jsonb language plpgsql volatile security definer
+       set search_path = '' as $$ begin
+         if btrim(p_description) = '' then return null; end if;
+         raise exception 'NOT_A_MEMBER' using errcode = '42501';
+       end $$`,
+      /btrim is back in public.save_expense/,
+    ],
+    [
+      'clean_name back on btrim',
+      `create or replace function public.clean_name(name text, max_len integer)
+       returns text language plpgsql immutable security invoker
+       set search_path = '' as $$ begin return btrim(name); end $$`,
+      /btrim is back in public.clean_name/,
+    ],
+    [
+      'trim_ws reduced to spaces',
+      `create or replace function public.trim_ws(t text) returns text
+       language sql immutable parallel safe security invoker
+       set search_path = '' as $$ select btrim(t) $$`,
+      /trim_ws no longer strips/,
+    ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
     try {
