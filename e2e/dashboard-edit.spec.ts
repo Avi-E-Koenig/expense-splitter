@@ -263,6 +263,27 @@ test('while an edit is held in flight, the editor stays and the row waits', asyn
     )
   }
   expect(posts).toBe(1)
+  // No other sheet replaces it meanwhile: Add expense, Record a payment
+  // and another expense's Edit all leave the editor (and the URL) as is.
+  // By keyboard: on a phone the sheet covers them, but Tab reaches them.
+  for (const name of ['Add expense', 'Record a payment']) {
+    await page.getByRole('button', { name }).first().focus()
+    await page.keyboard.press('Enter')
+  }
+  await expect(sheet).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('add')).toBeNull()
+  await expect(
+    page.locator('p[aria-live="polite"][aria-atomic="true"]'),
+  ).toHaveText('Wait until the open edit has saved.')
+  await activity(page)
+    .locator('summary', { hasText: 'Izakaya dinner in Dotonbori' })
+    .focus()
+  await page.keyboard.press('Enter')
+  const other = page.getByRole('button', { name: /^Edit Izakaya dinner/ })
+  await expect(other).toBeDisabled()
+  await expect(other).toHaveAccessibleDescription(
+    'Wait until the open edit has saved.',
+  )
   release()
   // Answered: the editor closes itself, and both come back.
   await expect(sheet).toBeHidden()
