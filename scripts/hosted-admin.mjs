@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 // Admin calls for the hosted auth acceptance on staging (#75). Staging only
-// (supabase/targets.json), a secret key only, and only for test addresses
-// e2e+<tag>@example.com. Nothing is emailed: generate_link returns the
+// (supabase/targets.json, and never the production ref), a secret key only,
+// and only for release test addresses e2e+rel-<tag>@example.com. Nothing is emailed: generate_link returns the
 // token hash the email would carry. Output is user ids and HTTP statuses,
 // never the key or a token.
 //
-// Library: hostedAdmin({ url, key, stagingRef, fetch }) for the Playwright
+// Library: hostedAdmin({ url, key, targets, fetch }) for the Playwright
 // spec (e2e-hosted/). CLI, run by the release workflow after the spec,
 // success or not:
 //   node scripts/hosted-admin.mjs cleanup <email>
-//     deletes that user (this run's) and every e2e+…@example.com user
-//     created more than an hour ago (runs that died before cleanup), then
-//     GET-verifies each delete (404). No other user is ever touched.
+//     deletes that user (this run's), and every e2e+rel-…@example.com user
+//     that carries the admin-set marker app_metadata.acceptance = true and
+//     is over an hour old (a run that died before its cleanup)
+//   node scripts/hosted-admin.mjs cleanup --all-marked
+//     by hand, while no release runs: every marked e2e+rel- user, any age
+//   Each delete is GET-verified (404). A user without the marker is only
+//   ever deleted by its exact address, so staging fixtures are safe even
+//   if their address looks alike.
 // Env: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -19,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 /** A failure whose message is safe to print. Anything else is hidden. */
 export class HostedError extends Error {}
 
-export const TEST_EMAIL = /^e2e\+[a-z0-9-]{1,64}@example\.com$/
+export const TEST_EMAIL = /^e2e\+rel-[a-z0-9-]{1,60}@example\.com$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const STALE_MS = 3_600_000
 const PER_PAGE = 100
@@ -32,12 +37,18 @@ const fail = (msg) => {
  * @param {{
  *   url: string | undefined,
  *   key: string | undefined,
- *   stagingRef: string,
+ *   targets: { staging?: string, production?: string },
  *   fetch: typeof globalThis.fetch,
  * }} opts
  */
-export function hostedAdmin({ url, key, stagingRef, fetch }) {
-  if (!stagingRef || url !== `https://${stagingRef}.supabase.co`)
+export function hostedAdmin({ url, key, targets, fetch }) {
+  const stagingRef = targets?.staging
+  if (
+    !/^[a-z0-9]{20}$/.test(stagingRef ?? '') ||
+    stagingRef === targets?.production
+  )
+    fail('supabase/targets.json: no distinct staging ref; refusing')
+  if (url !== `https://${stagingRef}.supabase.co`)
     fail('NEXT_PUBLIC_SUPABASE_URL is not staging: refusing')
   if (!/^sb_secret_[A-Za-z0-9_-]+$/.test(key ?? ''))
     fail('SUPABASE_SECRET_KEY is not a secret key')
@@ -103,22 +114,35 @@ export function hostedAdmin({ url, key, stagingRef, fetch }) {
 
   return {
     /** Creates the user (unconfirmed) and returns the confirmation link's token hash. */
-    signupLink: (email, password) => link('signup', email, password),
+    async signupLink(email, password) {
+      const created = await link('signup', email, password)
+      // The marker that lets a later sweep delete this user (users can't
+      // edit app_metadata). Without it, only this exact address can.
+      const mark = await call(`/admin/users/${created.userId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ app_metadata: { acceptance: true } }),
+      })
+      if (!mark.ok) fail(`acceptance marker: HTTP ${mark.status}`)
+      return created
+    },
     /** The password-reset link's token hash for an existing user. */
     recoveryLink: async (email) => (await link('recovery', email)).tokenHash,
     /**
-     * Deletes `email`'s user and test users older than an hour; returns
-     * the deleted ids. Each delete is GET-verified (404).
-     * @param {{ email?: string, now?: number }} [opts]
+     * Deletes `email`'s user, and marked test users over an hour old (or
+     * of any age with allMarked); returns the deleted ids. Each delete is
+     * GET-verified (404).
+     * @param {{ email?: string, allMarked?: boolean, now?: number }} [opts]
      */
-    async cleanup({ email, now = Date.now() } = {}) {
+    async cleanup({ email, allMarked = false, now = Date.now() } = {}) {
       if (email !== undefined) testEmail(email)
       const doomed = (await allUsers()).filter(
         (u) =>
           typeof u?.email === 'string' &&
           TEST_EMAIL.test(u.email) &&
           UUID.test(u.id ?? '') &&
-          (u.email === email || now - Date.parse(u.created_at) > STALE_MS),
+          (u.email === email ||
+            (u.app_metadata?.acceptance === true &&
+              (allMarked || now - Date.parse(u.created_at) > STALE_MS))),
       )
       const deleted = []
       for (const { id } of doomed) {
@@ -136,44 +160,48 @@ export function hostedAdmin({ url, key, stagingRef, fetch }) {
 }
 
 /**
- * The CLI: `cleanup <email>`.
+ * The CLI: `cleanup <email>` or `cleanup --all-marked`.
  * @param {string[]} args
  * @param {{
  *   env: Record<string, string | undefined>,
- *   stagingRef: string,
+ *   targets: { staging?: string, production?: string },
  *   fetch: typeof globalThis.fetch,
  *   log: (line: string) => void,
  *   now: number,
  * }} deps
  */
 export async function runCli(
-  [command, email],
-  { env, stagingRef, fetch, log, now },
+  [command, arg],
+  { env, targets, fetch, log, now },
 ) {
-  if (command !== 'cleanup') fail('usage: hosted-admin.mjs cleanup <email>')
+  if (command !== 'cleanup' || !arg)
+    fail('usage: hosted-admin.mjs cleanup <email | --all-marked>')
   const admin = hostedAdmin({
     url: env.NEXT_PUBLIC_SUPABASE_URL,
     key: env.SUPABASE_SECRET_KEY,
-    stagingRef,
+    targets,
     fetch,
   })
-  const deleted = await admin.cleanup({ email, now })
+  const deleted = await admin.cleanup(
+    arg === '--all-marked' ? { allMarked: true, now } : { email: arg, now },
+  )
   for (const id of deleted) log(`deleted ${id}`)
   log(`cleanup: ${deleted.length} user(s) deleted`)
 }
 
-export function stagingRefFromRepo() {
+/** @returns {{ staging?: string, production?: string }} */
+export function targetsFromRepo() {
   const file = fileURLToPath(
     new URL('../supabase/targets.json', import.meta.url),
   )
-  return JSON.parse(readFileSync(file, 'utf8')).staging
+  return JSON.parse(readFileSync(file, 'utf8'))
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
     await runCli(process.argv.slice(2), {
       env: process.env,
-      stagingRef: stagingRefFromRepo(),
+      targets: targetsFromRepo(),
       fetch: globalThis.fetch,
       log: console.log,
       now: Date.now(),
