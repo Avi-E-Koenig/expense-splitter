@@ -76,10 +76,12 @@ test('create → add members → first expense', async ({ page, baseURL }) => {
   ).toBeVisible()
 
   await page.locator('#add-expense-button').click()
-  await expect(page.getByLabel('Amount')).toBeFocused()
-  await page.getByLabel('Amount').fill('30')
-  await page.getByLabel('Description').fill('Lift passes')
-  await page.getByRole('button', { name: 'Save expense' }).click()
+  // Scoped: pages visited before stay mounted (hidden), with their fields.
+  const sheet = page.getByRole('region', { name: 'Add an expense' })
+  await expect(sheet.getByLabel('Amount')).toBeFocused()
+  await sheet.getByLabel('Amount').fill('30')
+  await sheet.getByLabel('Description').fill('Lift passes')
+  await sheet.getByRole('button', { name: 'Save expense' }).click()
   await expect(
     page.getByRole('region', { name: 'Activity' }).getByText('Lift passes'),
   ).toBeVisible()

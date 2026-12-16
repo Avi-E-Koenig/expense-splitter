@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { LIMITS, nextSwatch } from '@/lib/groups/manage'
 import {
   addMemberAction,
@@ -115,13 +115,21 @@ function MemberRow({
   const remove = useWrite(removeMemberAction, userId)
   const restore = useWrite(restoreMemberAction, userId)
 
+  // Closing the rename form returns focus to the button that opened it,
+  // once that button is back in the DOM.
+  const returnFocus = useRef(false)
+  useEffect(() => {
+    if (renaming || !returnFocus.current) return
+    returnFocus.current = false
+    renameButton.current?.focus()
+  }, [renaming])
+
   function closeRename() {
+    returnFocus.current = true
     setRenaming(false)
     setName(m.name)
     setNameError(undefined)
     rename.reset()
-    // Back to the button that opened it (after it re-renders).
-    requestAnimationFrame(() => renameButton.current?.focus())
   }
 
   async function onRename(event: FormEvent<HTMLFormElement>) {
