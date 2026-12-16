@@ -71,6 +71,20 @@ export function rateStatus(
 }
 
 /**
+ * When `snapshot` turns stale (the instant rateStatus flips to 'stale'),
+ * or null when it already is at `now`, whatever happens later (a future-
+ * dated snapshot is stale until refreshed). Lets a form re-judge an open
+ * rate at the deadline instead of keeping the status it was read with.
+ */
+export function staleAt(snapshot: SnapshotTimes, now: Date): Date | null {
+  const nowMs = time(now, 'now')
+  const next = trustedNextUpdate(snapshot, nowMs)
+  if (next === null) return null
+  const at = next + STALE_GRACE_MS
+  return nowMs < at ? new Date(at) : null
+}
+
+/**
  * When the refresher should next call the provider: not before the
  * provider's own next update (asking earlier returns the same rates and
  * spends quota), and not within MIN_REFRESH_INTERVAL_MS of the last
