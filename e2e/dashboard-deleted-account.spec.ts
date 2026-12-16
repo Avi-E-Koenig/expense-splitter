@@ -18,6 +18,9 @@ const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 const BLAKE = 'Blake (deleted account)'
 
 async function expectAccessible(page: Page, state: string) {
+  // A sheet opens by soft navigation (?add=, ?edit=): the page's metadata
+  // streams in again, so wait for the title before axe looks.
+  await expect(page).toHaveTitle(/\S/)
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
     for (const width of [375, 1280]) {
