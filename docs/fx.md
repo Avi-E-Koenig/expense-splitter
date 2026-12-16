@@ -190,6 +190,12 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
    - **Quota or credential errors** (`quota-reached`, `invalid-key`, `inactive-account`, `MISSING_KEY`, `INVALID_KEY_FORMAT`) open the **breaker for 24 h**.
    - **Anything else** (timeout, outage, 5xx, a refused redirect, an invalid answer) is **transient**: no breaker, only the 15-minute retry cooldown, subject to the budget.
 
+**Clock and untrusted snapshots** (GPT review of #134):
+
+- Every refresher RPC reads `clock_timestamp()` after it holds the state row's lock, never `now()` (the transaction's start). So a call that waited past a lease's expiry sees the lease as expired.
+- A stored snapshot dated more than 5 minutes ahead of the clock (a bad row, or a clock that went back) is untrusted, as in `policy.ts`. The claim's due check, the apply's ordering check and `fx_pair` all skip it, so the next real answer is accepted and served instead of being refused on every run.
+- Once the clock passes its date, it counts again by its provider time, like any other snapshot.
+
 Every refresher RPC is `service_role` only. That's a deliberate carve-out in the post-migrate privilege check, which today forbids `service_role` EXECUTE on every public function: these three are allow-listed by name. Authenticated tests show that users can't call them and can't write either table.
 
 ### Schedule
