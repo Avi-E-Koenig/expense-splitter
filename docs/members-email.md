@@ -78,7 +78,8 @@ All are SECURITY DEFINER, with `search_path ''`. EXECUTE is revoked from `public
   7. `MEMBER_ACCOUNT_DELETED` (`account_deleted_at` set);
   8. `MEMBER_REMOVED` (`removed_at` set and `p_email` non-null);
   9. `DUPLICATE_EMAIL`.
-- **Removed members can't get an email.** A removed row has no email (rule 5), and it can't be given one, so restoring a member never brings back an invite set while they were removed. To invite a removed member, the owner restores them and then sets the email: by name with `add_member(..., p_email)`, or by id with `restore_member`, then `set_member_email`. - **Which code wins.** Checks 5–9 run in the order listed and the first failure wins, whatever `p_email` is (null included):
+- **Removed members can't get an email.** A removed row has no email (rule 5), and it can't be given one, so restoring a member never brings back an invite set while they were removed. To invite a removed member, the owner restores them and then sets the email: by name with `add_member(..., p_email)`, or by id with `restore_member`, then `set_member_email`.
+- **Which code wins.** Checks 5–9 run in the order listed and the first failure wins, whatever `p_email` is (null included):
   - removed and linked (a linked member can be removed, keeping `user_id`) → `MEMBER_LINKED`;
   - removed and account deleted → `MEMBER_ACCOUNT_DELETED`;
   - removed, unlinked and not deleted, with a non-null `p_email` → `MEMBER_REMOVED`;
