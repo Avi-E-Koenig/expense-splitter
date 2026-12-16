@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { NOBODY, landingAfter, parseLinkQuery } from '@/lib/auth/email-link'
 import { PASSWORD_PENDING_URL } from '@/lib/auth/password-pending'
-import { createActionClient } from '@/lib/supabase/server'
+import { createActionClient, createDetachedClient } from '@/lib/supabase/server'
 
 /**
  * The confirm button's POST: verifies the email link's token and signs in
@@ -15,44 +15,36 @@ import { createActionClient } from '@/lib/supabase/server'
  * verified: the page renders again, saying so, for a fresh decision.
  */
 export async function confirmEmailLink(formData: FormData) {
-  // Every value, so parseLinkQuery rejects a repeated field.
+  // Each field at most once, as a string: a repeat (even an empty one) or
+  // a file is rejected before anything is read.
   const params = new URLSearchParams()
-  for (const name of ['token_hash', 'type', 'next']) {
-    for (const value of formData.getAll(name)) {
-      if (typeof value === 'string' && value) params.append(name, value)
-    }
+  for (const name of ['token_hash', 'type', 'next', 'seen']) {
+    const values = formData.getAll(name)
+    if (values.length > 1 || values.some((v) => typeof v !== 'string'))
+      redirect('/sign-in?error=link')
+    const [value] = values as string[]
+    if (value && name !== 'seen') params.set(name, value)
   }
   const link = parseLinkQuery(params)
-  const seen = formData.getAll('seen')
-  if (link.kind !== 'token' || seen.length !== 1 || typeof seen[0] !== 'string')
+  const seen = formData.get('seen')
+  if (link.kind !== 'token' || typeof seen !== 'string' || !seen)
     redirect('/sign-in?error=link')
 
-  let outcome: 'ok' | 'saved' | 'changed' | 'failed' = 'failed'
+  let outcome: 'ok' | 'saved' | 'unfinished' | 'changed' | 'failed' = 'failed'
   try {
     const supabase = await createActionClient()
     const { data } = await supabase.auth.getClaims()
     const claims = data?.claims
-    if ((claims?.sub ?? NOBODY) !== seen[0]) {
+    if ((claims?.sub ?? NOBODY) !== seen) {
       outcome = 'changed'
+    } else if (link.type === 'email_change' && claims?.is_anonymous) {
+      outcome = await saveGuest(supabase, link.tokenHash, seen)
     } else {
       const { error } = await supabase.auth.verifyOtp({
         token_hash: link.tokenHash,
         type: link.type,
       })
       outcome = error ? 'failed' : 'ok'
-      // A guest saving their demo (#18): the same user, now with an email.
-      // If the link was another user's, that session is signed out again:
-      // nothing is saved here. Only Auth saying so counts; when it can't
-      // answer, the password page checks the session again.
-      if (!error && link.type === 'email_change' && claims?.is_anonymous) {
-        const { data: found } = await supabase.auth.getUser()
-        if (found.user && found.user.id !== seen[0]) {
-          await supabase.auth.signOut({ scope: 'local' })
-          outcome = 'failed'
-        } else {
-          outcome = 'saved'
-        }
-      }
     }
   } catch {
     outcome = 'failed'
@@ -69,5 +61,37 @@ export async function confirmEmailLink(formData: FormData) {
   }
   if (outcome === 'failed') redirect('/sign-in?error=link')
   if (outcome === 'saved') redirect(PASSWORD_PENDING_URL)
+  if (outcome === 'unfinished') redirect('/sign-in?error=unfinished')
   redirect(landingAfter(link.type, link.next))
+}
+
+/**
+ * A guest saving their demo (#18). The link is verified on a detached
+ * client, so no cookie is written until the session is checked: it must
+ * be the guest the page showed, no longer anonymous. Anything else keeps
+ * the guest's own session (an anonymous guest couldn't sign back in), and
+ * a session issued to someone else is revoked. Only a committed session
+ * counts as saved.
+ */
+async function saveGuest(
+  supabase: Awaited<ReturnType<typeof createActionClient>>,
+  tokenHash: string,
+  guest: string,
+): Promise<'saved' | 'unfinished' | 'failed'> {
+  const detached = createDetachedClient()
+  const { data, error } = await detached.auth.verifyOtp({
+    token_hash: tokenHash,
+    type: 'email_change',
+  })
+  const session = data?.session
+  if (error || !session || !data.user) return 'failed'
+  if (data.user.id !== guest || data.user.is_anonymous) {
+    await detached.auth.admin.signOut(session.access_token, 'local')
+    return 'failed'
+  }
+  const committed = await supabase.auth.setSession({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+  })
+  return committed.error ? 'unfinished' : 'saved'
 }
