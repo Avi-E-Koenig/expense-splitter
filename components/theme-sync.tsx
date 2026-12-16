@@ -9,15 +9,18 @@ import {
   savedTheme,
 } from '@/lib/theme'
 
-/** Per account: a second account in the same tab syncs its own theme. */
-export const syncedKey = (userId: string) => `theme-synced:${userId}`
+/**
+ * The account whose theme this tab last synced. One value, not a marker
+ * per account: switching A → B → A syncs again each time.
+ */
+export const SYNCED_ACCOUNT_KEY = 'theme-synced-account'
 
 /**
  * The theme preference (#27) on a signed-in page whose profile could be
  * read:
- * - Once per browser session and account, a theme the account has saved
- *   is applied on this device if it differs (a new device, or a change
- *   made elsewhere). With nothing saved yet (no row), the device's own
+ * - Once per browser session, and again whenever the signed-in account
+ *   changes, a theme the account has saved is applied on this device if
+ *   it differs (a new device, or a change made elsewhere). With nothing saved yet (no row), the device's own
  *   choice stands. A new device shows its own default for a moment
  *   first: the inline script only knows localStorage.
  * - While mounted, the header's toggle saves its choice to this account's
@@ -34,8 +37,8 @@ export function ThemeSync({
   useEffect(() => {
     let synced = false
     try {
-      synced = sessionStorage.getItem(syncedKey(userId)) === '1'
-      sessionStorage.setItem(syncedKey(userId), '1')
+      synced = sessionStorage.getItem(SYNCED_ACCOUNT_KEY) === userId
+      sessionStorage.setItem(SYNCED_ACCOUNT_KEY, userId)
     } catch {
       // No storage: sync on every load instead.
     }

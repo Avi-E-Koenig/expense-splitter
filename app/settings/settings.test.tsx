@@ -7,6 +7,7 @@ import {
 } from '@/lib/preferences/contract'
 import { chooseTheme, THEME_STORAGE_KEY } from '@/lib/theme'
 import {
+  AccountSettingsForm,
   changedFields,
   pendingChanges,
   reconcile,
@@ -234,6 +235,50 @@ describe('SettingsForm: unconfirmed saves and refreshed preferences', () => {
       p_number_format: '1.234,56',
       p_theme: null,
     })
+  })
+})
+
+describe('AccountSettingsForm', () => {
+  it('another account after a refresh: a fresh form, A’s draft is never saved as B’s', async () => {
+    const props = {
+      currencies: ['USD', 'EUR'] as const,
+      autoLocale: 'en-US',
+      disabled: false,
+    }
+    const { rerender } = render(
+      <AccountSettingsForm
+        {...props}
+        userId="u1"
+        initial={DEFAULT_PREFERENCES}
+      />,
+    )
+    // An unsaved edit, and an unconfirmed one, as account A.
+    action.savePreferencesAction.mockResolvedValueOnce({ status: 'unknown' })
+    await userEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await screen.findByRole('alert')
+    await userEvent.selectOptions(
+      screen.getByLabelText('Default currency'),
+      'EUR',
+    )
+
+    // The page refreshes signed in as B, whose saved prefs are the defaults.
+    rerender(
+      <AccountSettingsForm
+        {...props}
+        userId="u2"
+        initial={DEFAULT_PREFERENCES}
+      />,
+    )
+    expect(
+      screen.getByRole('radio', { name: 'System (follows your device)' }),
+    ).toBeChecked()
+    expect(screen.getByLabelText('Default currency')).toHaveValue('')
+    expect(screen.queryByRole('alert')).toBeNull()
+    action.savePreferencesAction.mockClear()
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(screen.getByRole('status')).toHaveTextContent('no changes')
+    expect(action.savePreferencesAction).not.toHaveBeenCalled()
   })
 })
 

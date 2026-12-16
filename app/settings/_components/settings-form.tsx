@@ -96,6 +96,15 @@ export function changedFields(
   return changes
 }
 
+/**
+ * The form for one account: keyed by the user id, so a refresh that finds
+ * another account signed in starts a fresh form. A draft or an unconfirmed
+ * field from account A must never be saved as B's.
+ */
+export function AccountSettingsForm(props: Parameters<typeof SettingsForm>[0]) {
+  return <SettingsForm key={props.userId} {...props} />
+}
+
 export function SettingsForm({
   userId,
   initial,

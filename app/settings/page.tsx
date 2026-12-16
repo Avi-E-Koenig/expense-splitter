@@ -8,7 +8,7 @@ import { currentUserId } from '@/lib/dashboard/queries'
 import { SUPPORTED_CURRENCIES } from '@/lib/money/currencies'
 import { acceptLanguageLocale } from '@/lib/preferences/contract'
 import { loadPreferences } from '@/lib/preferences/server'
-import { SettingsForm } from './_components/settings-form'
+import { AccountSettingsForm } from './_components/settings-form'
 
 export const metadata: Metadata = {
   title: 'Settings · Expense Splitter',
@@ -52,7 +52,7 @@ async function Settings() {
           We couldn&rsquo;t load your settings. Reload the page to try again.
         </p>
       )}
-      <SettingsForm
+      <AccountSettingsForm
         userId={userId}
         initial={read.preferences}
         currencies={SUPPORTED_CURRENCIES}
