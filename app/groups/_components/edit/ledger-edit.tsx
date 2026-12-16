@@ -39,6 +39,7 @@ import {
 } from '@/lib/ledger/edit-requests'
 import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ADD_PARAM, EDIT_PARAM, useEntry } from '../add-expense/entry-provider'
+import { useEditLock } from './edit-lock'
 import { FROM_PARAM, TO_PARAM } from '../settle/settle-provider'
 
 /** The activity list's heading: focus falls back to it after a delete. */
@@ -75,6 +76,9 @@ interface LedgerEditApi {
   claimEditor: () => symbol
   releaseEditor: (token: symbol) => void
   isActiveEditor: (token: symbol) => boolean
+  /** The open editor's save is in flight: no sheet may replace it. */
+  editorSaving: boolean
+  setEditorSaving: (saving: boolean) => void
   startEdit: (expenseId: string, invoker?: HTMLElement | null) => void
   closeEdit: (focusId?: string) => void
   askDelete: (target: DeleteTarget) => void
@@ -126,6 +130,7 @@ export function LedgerEditProvider({
   const editingId = params.get(EDIT_PARAM)
 
   const [mutations, setMutations] = useState<Mutation[]>([])
+  const [editorSaving, setEditorSaving] = useState(false)
   const [target, setTarget] = useState<DeleteTarget | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -184,6 +189,14 @@ export function LedgerEditProvider({
     setAnnouncement('')
     requestAnimationFrame(() => setAnnouncement(text))
   }, [])
+
+  // The add and settle sheets live outside this provider: they read the
+  // editor's pending save through the shared lock.
+  const lock = useEditLock()
+  useEffect(() => {
+    if (!lock) return
+    lock.set(editorSaving, () => announce(WAIT_FOR_EDIT))
+  }, [lock, editorSaving, announce])
 
   const drop = (key: string) =>
     setMutations((ms) => ms.filter((m) => m.key !== key))
@@ -340,7 +353,13 @@ export function LedgerEditProvider({
       if (editor.current === token) editor.current = null
     },
     isActiveEditor: (token) => editor.current === token,
+    editorSaving,
+    setEditorSaving,
     startEdit: (id, from) => {
+      if (editorSaving) {
+        announce(WAIT_FOR_EDIT)
+        return
+      }
       invoker.current = from?.id ?? null
       router.push(urlWithEdit(id), { scroll: false })
     },
@@ -502,13 +521,19 @@ function DeleteDialog({
 
 export const BUSY = 'Saving changes to this expense…'
 export const EDITING = 'Close the editor to delete this expense.'
+export const WAIT_FOR_EDIT = 'Wait until the open edit has saved.'
 
 /** Edit / Delete for one expense, in its expanded row. */
 export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()
   if (!api || !api.ready) return null
   const busy = api.busy(item.id)
-  const block = busy ? BUSY : editBlock(item, api.ctx)
+  // Another expense's editor is saving: opening this one would close it.
+  const block = busy
+    ? BUSY
+    : api.editorSaving && api.editingId !== item.id
+      ? WAIT_FOR_EDIT
+      : editBlock(item, api.ctx)
   const blockId = `edit-block-${item.id}`
   // The expense open in the editor can't be deleted from its row: one
   // write per expense at a time.

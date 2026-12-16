@@ -12,7 +12,8 @@ import {
 import { draftFromRequest } from '@/lib/expenses/draft'
 import { draftPreview } from '@/lib/expenses/preview'
 import {
-  splitInputFromSnapshot,
+  inputValueOfWire,
+  SplitError,
   type SplitType,
 } from '@/lib/expenses/split-contract'
 import { splitDefaults } from '@/lib/expenses/split-draft'
@@ -59,13 +60,18 @@ export function EditSheet() {
 /**
  * An editor opened (a Back to ?edit=, a stale link) while an earlier edit
  * or delete of this expense is still pending waits for it: it would start
- * from values that save is replacing. Decided at mount, so the editor
- * whose own save is pending is never swapped out.
+ * from values that save is replacing. Decided at mount and cleared for
+ * good once that write ends, so an editor's own pending save never swaps
+ * it out.
  */
 function EditGate({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()!
-  const [busyAtOpen] = useState(() => api.busy(item.id))
-  if (busyAtOpen && api.busy(item.id)) {
+  // Waiting only until that earlier write finishes, once: the editor's own
+  // later saves make busy() true again and must not swap it out.
+  const [waiting, setWaiting] = useState(() => api.busy(item.id))
+  const busyNow = api.busy(item.id)
+  if (waiting && !busyNow) setWaiting(false)
+  if (waiting && busyNow) {
     return (
       <section
         aria-label="Edit expense"
@@ -242,12 +248,19 @@ function EditForm({ item }: { item: ExpenseItem }) {
       return null
     }
     const category = ctx.categories.find((c) => c.id === draft.categoryId)
+    // From the values SENT (normalized: a blank went as 0, exact in minor
+    // units), as the snapshot's input_value will hold them.
     const inputs: Record<string, string> = {}
-    if (draft.splitType !== 'equal') {
-      for (const id of ids) {
-        const typed = (draft.splitInputs[id] ?? '').trim()
-        inputs[id] =
-          splitInputFromSnapshot(draft.splitType, typed, ctx.currency) ?? typed
+    const type = args.p_split_type
+    if (type !== 'equal') {
+      const values = args.p_split_values ?? []
+      try {
+        args.p_participant_ids.forEach((id, i) => {
+          inputs[id] = inputValueOfWire(type, values[i] ?? '', ctx.currency)
+        })
+      } catch (error) {
+        if (error instanceof SplitError) return null
+        throw error
       }
     }
     return editedExpense(base, {
@@ -261,7 +274,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
         icon: iconFor(category?.name, base, api.snapshot),
       },
       notes: args.p_notes,
-      splitType: draft.splitType,
+      splitType: type,
       inputs,
       shares,
     })
@@ -404,6 +417,13 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setConflict(null)
     setFocusRequest((r) => ({ field: 'amount', seq: (r?.seq ?? 0) + 1 }))
   }
+
+  // Shared with the other sheets: while saving, none may replace this one.
+  const { setEditorSaving } = api
+  useEffect(() => {
+    setEditorSaving(saving)
+    return () => setEditorSaving(false)
+  }, [saving, setEditorSaving])
 
   // While a save is in flight the editor stays: its answer (a refusal to
   // fix, a conflict to resolve) lands here, not on a closed sheet.

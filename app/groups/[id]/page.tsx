@@ -38,6 +38,7 @@ import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { EditSheet } from '../_components/edit/edit-sheet'
 import { LedgerEditProvider } from '../_components/edit/ledger-edit'
+import { EditLockProvider } from '../_components/edit/edit-lock'
 import { LiveActivityList, LiveBalances } from '../_components/edit/live'
 import { GroupWelcome } from '../_components/group-welcome'
 import { RememberGroup } from '../_components/remember-group'
@@ -253,26 +254,28 @@ async function Dashboard({
   // locale the server rendered with.
   return (
     <NumberLocaleProvider locale={locale}>
-      {ctx ? (
-        <GroupExpenseEntry
-          ctx={ctx}
-          knownExpenseIds={activity
-            .filter((item) => item.kind === 'expense')
-            .map((item) => item.id)}
-          ledgerRevision={dashboard.ledgerRevision}
-        >
-          <LedgerEditProvider
-            enabled={dashboard.ledgerEdit}
-            activity={activity}
-            balances={balances}
+      <EditLockProvider>
+        {ctx ? (
+          <GroupExpenseEntry
+            ctx={ctx}
+            knownExpenseIds={activity
+              .filter((item) => item.kind === 'expense')
+              .map((item) => item.id)}
             ledgerRevision={dashboard.ledgerRevision}
           >
-            {withSettle}
-          </LedgerEditProvider>
-        </GroupExpenseEntry>
-      ) : (
-        withSettle
-      )}
+            <LedgerEditProvider
+              enabled={dashboard.ledgerEdit}
+              activity={activity}
+              balances={balances}
+              ledgerRevision={dashboard.ledgerRevision}
+            >
+              {withSettle}
+            </LedgerEditProvider>
+          </GroupExpenseEntry>
+        ) : (
+          withSettle
+        )}
+      </EditLockProvider>
     </NumberLocaleProvider>
   )
 }

@@ -15,6 +15,8 @@ import { AddExpenseButton } from '../add-expense/expense-sheet'
 import { EditSheet } from './edit-sheet'
 import { LedgerEditProvider } from './ledger-edit'
 import { LiveActivityList, LiveBalances } from './live'
+import { EditLockProvider } from './edit-lock'
+import { RecordPaymentButton } from '../settle/settle-sheet'
 import { GroupSettleEntry } from '../settle/group-settle'
 import { useSettle } from '../settle/settle-provider'
 import type { SettleContext } from '@/lib/settlements/types'
@@ -198,6 +200,7 @@ function Page({
   filters = DEFAULT_FILTERS,
   splitTypes,
   settle = false,
+  entryButtons = false,
 }: {
   activity: ActivityItem[]
   revision?: string
@@ -207,6 +210,8 @@ function Page({
   splitTypes?: EntryContext['splitTypes']
   /** With the settle form and the suggestions, as on the page. */
   settle?: boolean
+  /** The page's own Add expense and Record a payment buttons. */
+  entryButtons?: boolean
 }) {
   const balances = balancesOf(activity)
   const settleCtx: SettleContext = {
@@ -234,6 +239,8 @@ function Page({
         suggestions={settle ? activity : null}
       />
       {settle && <SettleNets />}
+      {entryButtons && <AddExpenseButton id="main-add" />}
+      {entryButtons && <RecordPaymentButton />}
       <AddExpenseButton id="sticky-add" inertWhileOpen />
       <LiveActivityList
         locale="en-US"
@@ -245,30 +252,32 @@ function Page({
     </>
   )
   return (
-    <ExpenseEntryProvider
-      ctx={splitTypes ? { ...ctx, splitTypes } : ctx}
-      knownExpenseIds={[]}
-      ledgerRevision={revision}
-    >
-      <LedgerEditProvider
-        enabled={enabled}
-        activity={activity}
-        balances={balances}
+    <EditLockProvider>
+      <ExpenseEntryProvider
+        ctx={splitTypes ? { ...ctx, splitTypes } : ctx}
+        knownExpenseIds={[]}
         ledgerRevision={revision}
       >
-        {settle ? (
-          <GroupSettleEntry
-            ctx={settleCtx}
-            knownSettlementIds={[]}
-            ledgerRevision={revision}
-          >
-            {content}
-          </GroupSettleEntry>
-        ) : (
-          content
-        )}
-      </LedgerEditProvider>
-    </ExpenseEntryProvider>
+        <LedgerEditProvider
+          enabled={enabled}
+          activity={activity}
+          balances={balances}
+          ledgerRevision={revision}
+        >
+          {settle ? (
+            <GroupSettleEntry
+              ctx={settleCtx}
+              knownSettlementIds={[]}
+              ledgerRevision={revision}
+            >
+              {content}
+            </GroupSettleEntry>
+          ) : (
+            content
+          )}
+        </LedgerEditProvider>
+      </ExpenseEntryProvider>
+    </EditLockProvider>
   )
 }
 
@@ -640,6 +649,70 @@ describe('editing an expense', () => {
     expect(del).toHaveAccessibleDescription(
       'Close the editor to delete this expense.',
     )
+    // The reopened editor's own save keeps it mounted (it no longer waits),
+    // and its refusal keeps the draft and focuses the field.
+    actions.update.mockResolvedValue({
+      status: 'rejected',
+      code: 'DESCRIPTION_INVALID',
+      field: 'description',
+      message: 'Add a description.',
+    })
+    const reopened = screen.getByRole('region', { name: 'Edit expense' })
+    await user.clear(within(reopened).getByLabelText('Amount'))
+    await user.type(within(reopened).getByLabelText('Amount'), '45')
+    await user.click(
+      within(reopened).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(within(reopened).getByLabelText('Description')).toHaveFocus(),
+    )
+    expect(reopened).toBeInTheDocument()
+    expect(reopened).toHaveTextContent('Add a description.')
+    expect(reopened).not.toHaveTextContent(busy)
+    expect(within(reopened).getByLabelText('Amount')).toHaveValue('45')
+    expect(actions.update).toHaveBeenCalledTimes(2)
+  })
+
+  it('a held save blocks every sheet that would replace the editor', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} settle entryButtons />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    const wait = 'Wait until the open edit has saved.'
+    // Add expense, Record a payment: nothing opens, and it says why.
+    await user.click(document.getElementById('main-add')!)
+    await user.click(document.getElementById('record-payment-button')!)
+    expect(nav.push).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(
+        document.querySelector('p[aria-live="polite"][aria-atomic="true"]'),
+      ).toHaveTextContent(wait),
+    )
+    // Another expense's Edit: disabled, with the reason.
+    await openRow(user, 'Taxi')
+    const editTaxi = screen.getByRole('button', { name: 'Edit Taxi' })
+    expect(editTaxi).toBeDisabled()
+    expect(editTaxi).toHaveAccessibleDescription(wait)
+    expect(nav.push).not.toHaveBeenCalled()
+    // The refusal lands on the still-open editor.
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'DESCRIPTION_INVALID',
+        field: 'description',
+        message: 'Add a description.',
+      }),
+    )
+    expect(within(sheet).getByLabelText('Description')).toHaveFocus()
+    // Answered: the sheets open again.
+    expect(screen.getByRole('button', { name: 'Edit Taxi' })).toBeEnabled()
+    await user.click(document.getElementById('main-add')!)
+    expect(nav.push).toHaveBeenCalledTimes(1)
   })
 
   it('while a save is in flight the editor stays: Close disabled, Escape ignored, no second send', async () => {
@@ -751,6 +824,80 @@ describe('editing an expense', () => {
     expect(back).toHaveTextContent('$7.00')
     expect(back).toHaveTextContent('$3.00')
   })
+
+  it.each([
+    {
+      type: 'exact',
+      button: 'Exact amounts',
+      alex: '010',
+      ben: '',
+    },
+    {
+      type: 'percentage',
+      button: 'Percentages',
+      alex: '100',
+      ben: '',
+    },
+    {
+      type: 'shares',
+      button: 'Shares',
+      alex: '02',
+      ben: '',
+    },
+  ])(
+    'a saved $type edit with a blank zero and a leading zero stays editable before the snapshot catches up',
+    async ({ button, alex, ben }) => {
+      const user = userEvent.setup()
+      actions.update.mockResolvedValue({
+        status: 'saved',
+        result: {
+          expense_id: exactCab.id,
+          replayed: false,
+          ledger_revision: '6',
+          currency: 'USD',
+          amount_minor: '1000',
+          group_amount_minor: '1000',
+          version: 2,
+          shares: [],
+        },
+      })
+      nav.search = `edit=${exactCab.id}`
+      const { rerender } = render(
+        <Page activity={[exactCab]} splitTypes={ALL} />,
+      )
+      const sheet = screen.getByRole('region', { name: 'Edit expense' })
+      await user.click(within(sheet).getByRole('button', { name: /^Split by/ }))
+      await user.click(within(sheet).getByRole('radio', { name: button }))
+      const field = (name: RegExp) =>
+        within(
+          screen.getByRole('region', { name: 'Edit expense' }),
+        ).getByLabelText(name, {
+          selector: 'input[type="text"], input:not([type])',
+        })
+      await user.clear(field(/Alex/))
+      if (alex) await user.type(field(/Alex/), alex)
+      await user.clear(field(/Ben/))
+      if (ben) await user.type(field(/Ben/), ben)
+      await user.click(
+        within(sheet).getByRole('button', { name: 'Save changes' }),
+      )
+      await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+      expect(actions.update).toHaveBeenCalledTimes(1)
+      // Saved (revision 6) but the snapshot is still at 5: the optimistic
+      // row holds the inputs as the snapshot will, so it stays editable
+      // (an unreadable input would gate it as "only equal splits").
+      nav.search = ''
+      rerender(<Page activity={[exactCab]} splitTypes={ALL} />)
+      await openRow(user, 'Cab')
+      const edit = screen.getByRole('button', { name: 'Edit Cab' })
+      expect(edit).toBeEnabled()
+      expect(edit).not.toHaveAccessibleDescription()
+      await user.click(edit)
+      expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${exactCab.id}`, {
+        scroll: false,
+      })
+    },
+  )
 
   it('a restored retry that no longer allocates changes no balance or suggestion while held, and is sent as stored', async () => {
     const user = userEvent.setup()

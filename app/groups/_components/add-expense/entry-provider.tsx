@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react'
 import { saveExpenseAction } from '@/app/groups/[id]/expense-actions'
+import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import {
   defaultDraft,
   draftFromRequest,
@@ -352,13 +353,16 @@ function EntryState({
     [params, pathname],
   )
 
+  const editLock = useEditLock()
   const open = useCallback(
     (from?: HTMLElement | null) => {
+      // Opening closes the editor: not while its save is pending (#11).
+      if (!mayReplaceEditor(editLock)) return
       invoker.current = from?.id || null
       // push: Back closes the form.
       router.push(urlWith(true), { scroll: false })
     },
-    [router, urlWith],
+    [router, urlWith, editLock],
   )
 
   // Where focus goes once the sheet has closed. Moved in an effect after
