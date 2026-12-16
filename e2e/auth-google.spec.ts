@@ -9,10 +9,10 @@ import { identityOf, seededGuest, signInAs } from './support/guest'
 // build (local, against the local stack, with AUTH_FLOW_SECRET) may offer
 // Google, so the buttons and arrival notices render; and the callback's
 // refusal paths, driven by the flow cookie the Google action would set,
-// leave a guest as it was. Where Google is unavailable (a preview, no
-// secret) nothing renders: googleSignInAvailable's unit tests
-// (lib/deploy-env.test.ts, google-notices.test.tsx, privacy) cover that,
-// since an e2e build here is never a preview.
+// leave a guest as it was. Without the secret (CI's secretless
+// production-build job) nothing Google renders; the preview case is
+// unit-tested (lib/deploy-env.test.ts), since an e2e build is never a
+// preview.
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only')
 
 const GOOGLE = /google/i
@@ -38,6 +38,21 @@ test('signed out, sign-in and sign-up offer Continue with Google', async ({
   )
   await expect(notice).toBeVisible()
   await expect(notice).toBeFocused()
+})
+
+test('signed out, without the flow secret, nothing Google renders', async ({
+  page,
+}) => {
+  test.skip(
+    FLOW_SECRET.length >= 32,
+    'this build has AUTH_FLOW_SECRET, so it offers Google (test above)',
+  )
+  for (const path of ['/sign-in', '/sign-up', '/sign-up?google=failed']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(0)
+    await expect(page.getByText(GOOGLE)).toHaveCount(0)
+  }
 })
 
 const FLOW = '0123456789abcdef0123456789abcdef'
