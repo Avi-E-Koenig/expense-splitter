@@ -199,6 +199,31 @@ describe('ActivityList', () => {
     member('gone', 'Gone Person', { removed: true, sortOrder: 3 }),
   ]
 
+  it('offers the CSV of the expenses listed, with the filters, only when there are some (#23)', () => {
+    const { rerender } = render(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[expense]}
+        exportHref="/groups/g/export.csv?from=2024-03-01"
+      />,
+    )
+    const link = screen.getByRole('link', {
+      name: 'Download CSV of the 1 expense listed',
+    })
+    expect(link).toHaveAttribute('href', '/groups/g/export.csv?from=2024-03-01')
+    expect(link).toHaveAttribute('download')
+    rerender(
+      <ActivityList
+        group={group}
+        members={withGone}
+        activity={[]}
+        exportHref="/groups/g/export.csv"
+      />,
+    )
+    expect(screen.queryByRole('link', { name: /Download CSV/ })).toBeNull()
+  })
+
   it('shows a foreign expense in both currencies, and its split on open', async () => {
     render(
       <ActivityList group={group} members={withGone} activity={[expense]} />,
