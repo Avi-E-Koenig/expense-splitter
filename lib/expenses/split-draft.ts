@@ -14,7 +14,7 @@ import {
   equalWeights,
   percentToBasisPoints,
 } from '@/lib/money/weights'
-import { amountMinor } from './draft'
+import { amountMinor, draftCurrency } from './draft'
 import {
   SHARES_MAX,
   SplitError,
@@ -51,8 +51,10 @@ export function percentText(bp: bigint): string {
 export function splitDefaults(
   type: SplitType,
   draft: Draft,
-  ctx: EntryContext,
+  groupCtx: EntryContext,
 ): Record<string, string> {
+  // Amounts are in the expense's own currency (#12).
+  const ctx = { ...groupCtx, currency: draftCurrency(draft, groupCtx) }
   const members = participantsInOrder(draft, ctx)
   const parts = equalWeights(members.map((m) => ({ id: m.id, order: m.order })))
   const each = (f: (id: string) => string) =>
@@ -122,7 +124,9 @@ function wireValue(
     : null
 }
 
-export function splitState(draft: Draft, ctx: EntryContext): SplitState {
+export function splitState(draft: Draft, groupCtx: EntryContext): SplitState {
+  // Amounts are in the expense's own currency (#12).
+  const ctx = { ...groupCtx, currency: draftCurrency(draft, groupCtx) }
   const type = draft.splitType
   const members = participantsInOrder(draft, ctx)
   const empty = {

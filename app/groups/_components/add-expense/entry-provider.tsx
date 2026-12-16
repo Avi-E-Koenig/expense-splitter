@@ -14,13 +14,18 @@ import {
 import { saveExpenseAction } from '@/app/groups/[id]/expense-actions'
 import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import {
+  amountMinor,
   defaultDraft,
+  draftCurrency,
   draftFromRequest,
   firstErrorField,
   toRequest,
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
+import { rateView, type RateView } from '@/lib/fx/quote'
+import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
+import { useFxQuote } from '../fx/use-fx-quote'
 import { draftPreview, previewDifferences } from '@/lib/expenses/preview'
 import { splitDefaults } from '@/lib/expenses/split-draft'
 import type { SplitType } from '@/lib/expenses/split-contract'
@@ -71,7 +76,13 @@ export interface PendingRow {
 
 /** What stays on the page after the sheet closes (outside it). */
 export type Notice =
-  | { kind: 'saved'; text: string; differences: string[] }
+  | {
+      kind: 'saved'
+      text: string
+      differences: string[]
+      /** The rate moved between the preview and the save (#12). */
+      rateNote?: string
+    }
   | { kind: 'unknown' }
   | { kind: 'rejected'; text: string }
 
@@ -107,6 +118,11 @@ export interface EntryApi {
   setSplitOpen: (open: boolean) => void
   focusRequest: { field: DraftField; seq: number } | null
   preview: ReturnType<typeof draftPreview>
+  /**
+   * The rate for the draft's currency (#12). Absent where the currency
+   * can't change (the edit sheet): the form shows it, not a picker.
+   */
+  rate?: RateView
   pending: PendingRow[]
   notice: Notice | null
   dismissNotice: () => void
@@ -361,6 +377,23 @@ function EntryState({
     [params, pathname],
   )
 
+  // The draft's rate (#12): fx_pair's market pair, read while the sheet is
+  // open on a foreign currency, or the typed rate.
+  const currency = draftCurrency(draft, ctx)
+  const quote = useFxQuote(currency, ctx.currency, isOpen)
+  const minor = amountMinor(draft, ctx)
+  const rate = useMemo(
+    () =>
+      rateView({
+        from: currency,
+        to: ctx.currency,
+        minor,
+        manualText: draft.manualRate ?? '',
+        quote: quote ?? { kind: 'loading' },
+      }),
+    [currency, ctx.currency, minor, draft.manualRate, quote],
+  )
+
   const editLock = useEditLock()
   const open = useCallback(
     (from?: HTMLElement | null) => {
@@ -411,16 +444,27 @@ function EntryState({
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
+      // Another currency (#12): a rate typed for the old one means nothing.
+      if (field === 'currency') {
+        setDraft((d) => ({ ...d, manualRate: '' }))
+      }
       const key: DraftField =
         field === 'splitType' || field === 'splitInputs'
           ? 'split'
-          : (field as DraftField)
+          : field === 'manualRate'
+            ? 'rate'
+            : (field as DraftField)
       // The amount and the participants are what a split is checked
-      // against: its message was about the old ones.
+      // against: its message was about the old ones. The amount, the
+      // currency and the rate are what a conversion is checked against.
       const stale: DraftField[] =
         field === 'amount' || field === 'participantIds'
-          ? [key, 'split']
-          : [key]
+          ? [key, 'split', 'rate']
+          : field === 'currency'
+            ? [key, 'amount', 'rate', 'split']
+            : field === 'manualRate'
+              ? [key, 'amount']
+              : [key]
       setErrors((e) =>
         stale.some((k) => e[k])
           ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
@@ -459,6 +503,8 @@ function EntryState({
       args: SaveExpenseArgs,
       outcome: SaveOutcome,
       previewed: ReturnType<typeof draftPreview>,
+      /** The group-currency amount the preview showed (#12), if foreign. */
+      previewedConverted: bigint | null,
       retry: boolean,
     ) => {
       if (outcome.status === 'unknown' || !settles(outcome, retry)) {
@@ -524,10 +570,13 @@ function EntryState({
       }
       const name = (id: string) =>
         ctx.members.find((m) => m.id === id)?.name ?? 'Someone'
+      const locale = ctx.locale ?? FALLBACK_LOCALE
+      // Shares are in the expense's own currency (#12).
+      const currency: CurrencyCode = isCurrencyCode(args.p_currency)
+        ? args.p_currency
+        : ctx.currency
       const money = (minor: bigint | null) =>
-        minor === null
-          ? 'nothing'
-          : formatMoney(minor, ctx.currency, ctx.locale ?? FALLBACK_LOCALE)
+        minor === null ? 'nothing' : formatMoney(minor, currency, locale)
       // No valid preview (a stored request retried after its group
       // changed): nothing to compare, not "every share differs".
       const differences = (
@@ -535,12 +584,44 @@ function EntryState({
       ).map(
         (d) => `${name(d.memberId)}: ${money(d.previewed)} → ${money(d.saved)}`,
       )
-      const text = `Saved ${args.p_description}, ${formatMoney(BigInt(result.amount_minor), ctx.currency, ctx.locale ?? FALLBACK_LOCALE)}.`
-      setNotice({ kind: 'saved', text, differences })
+      const original = formatMoney(
+        BigInt(result.amount_minor),
+        currency,
+        locale,
+      )
+      const converted = formatMoney(
+        BigInt(result.group_amount_minor),
+        ctx.currency,
+        locale,
+      )
+      const text =
+        currency === ctx.currency
+          ? `Saved ${args.p_description}, ${original}.`
+          : `Saved ${args.p_description}, ${original} (≈ ${converted}).`
+      // The rate can move between the preview and the save (a refresh of
+      // the cache): say what was saved (docs/fx.md §7, story 73).
+      const rateMoved =
+        previewedConverted !== null &&
+        BigInt(result.group_amount_minor) !== previewedConverted
+      const rateText = rateMoved
+        ? `Saved at the current rate: ${converted} (the preview said ${formatMoney(previewedConverted, ctx.currency, locale)}).`
+        : null
+      setNotice({
+        kind: 'saved',
+        text,
+        differences,
+        ...(rateText && { rateNote: rateText }),
+      })
       setAnnouncement(
-        differences.length
-          ? `${text} The saved shares differ from the preview.`
-          : text,
+        [
+          text,
+          rateText,
+          differences.length
+            ? 'The saved shares differ from the preview.'
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )
       // The next draft starts from the page as it is NOW, not as it was
       // when this save was sent: midnight may have passed meanwhile (#65).
@@ -560,6 +641,10 @@ function EntryState({
       if (plan.kind !== 'send' || inFlight.current) return
       const { args } = plan
       const previewed = draftPreview(draftFromRequest(args, ctx), ctx)
+      // What the preview converted to, for this exact request (a retry of
+      // a stored one has none: nothing to compare).
+      const previewedConverted =
+        !plan.retry && rate?.kind === 'foreign' ? rate.converted : null
       inFlight.current = true
       setSaving(true)
       setConfirmingNew(false)
@@ -593,13 +678,13 @@ function EntryState({
       }
       inFlight.current = false
       setSaving(false)
-      settle(args, outcome, previewed, plan.retry)
+      settle(args, outcome, previewed, previewedConverted, plan.retry)
       // Closed while saving: the user is elsewhere, leave focus alone.
       if (outcome.status === 'saved' && openRef.current && live.current) {
         close()
       }
     },
-    [ctx, settle, close, setUnconfirmed],
+    [ctx, settle, close, setUnconfirmed, rate],
   )
 
   const build = useCallback(
@@ -609,14 +694,14 @@ function EntryState({
 
   /** Validate the draft; on a problem, show it and focus it. */
   const check = useCallback((): boolean => {
-    const found = validateDraft(draft, ctx)
+    const found = validateDraft(draft, ctx, rate)
     const first = firstErrorField(found)
     if (!first) return true
     setErrors(found)
     setFormMessage(null)
     focusField(first)
     return false
-  }, [draft, ctx, focusField])
+  }, [draft, ctx, focusField, rate])
 
   const submit = useCallback(() => {
     if (inFlight.current) return
@@ -705,6 +790,7 @@ function EntryState({
     setSplitOpen,
     focusRequest,
     preview: draftPreview(draft, ctx),
+    rate,
     pending: visiblePending,
     notice,
     dismissNotice: () => setNotice(null),

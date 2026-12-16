@@ -292,6 +292,70 @@ describe('ActivityList', () => {
     expect(row).toHaveTextContent('Taylor skipped this one')
   })
 
+  it('flags a rate that was outdated when saved, with its source (#12)', async () => {
+    const stale: ExpenseItem = {
+      ...expense,
+      fx: {
+        source: 'market',
+        providerTs: '2024-03-20T00:00:01+00:00',
+        staleAtSave: true,
+      },
+    }
+    const manual: SettlementItem = {
+      ...settlement,
+      id: 's2',
+      currency: 'EUR',
+      amount: 2000n,
+      groupAmount: 2500n,
+      fxRate: '1.25',
+      fx: { source: 'manual', providerTs: null, staleAtSave: false },
+    }
+    render(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withGone}
+        activity={[stale, manual, { ...settlement, fx: undefined }]}
+      />,
+    )
+    const [row] = screen.getAllByRole('listitem')
+    expect(within(row!).getByText('Outdated rate')).toBeVisible()
+    await userEvent.click(screen.getByText('Osaka Castle entry'))
+    expect(row).toHaveTextContent(
+      '1 JPY = 0.0067 USD1 Japanese Yen equals 0.0067 US Dollar · Market rate of Mar 20, 2024 · outdated when saved',
+    )
+    const payment = screen
+      .getAllByRole('listitem')
+      .find((li) => li.textContent?.includes('€20.00'))!
+    expect(payment).toHaveTextContent('converted: ≈ $25.00')
+    expect(payment).toHaveTextContent('1 EUR = 1.25 USD')
+    expect(payment).toHaveTextContent('· Manual rate')
+    expect(within(payment).queryByText('Outdated rate')).toBeNull()
+    // Seed rows say so; a group-currency row has no rate line at all.
+    expect(screen.getAllByText('Outdated rate')).toHaveLength(1)
+  })
+
+  it('says a seeded rate is sample data (#12)', async () => {
+    render(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withGone}
+        activity={[
+          {
+            ...expense,
+            fx: { source: 'seed', providerTs: null, staleAtSave: false },
+          },
+        ]}
+      />,
+    )
+    await userEvent.click(screen.getByText('Osaka Castle entry'))
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(
+      '· Sample data',
+    )
+    expect(screen.queryByText('Outdated rate')).toBeNull()
+  })
+
   it("a past settlement keeps a removed member's name, either way round (spec 43)", () => {
     render(
       <ActivityList

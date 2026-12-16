@@ -3,13 +3,16 @@ import {
   defaultSettleDraft,
   firstSettleError,
   paymentCap,
+  settleAmountMinor,
   settleCap,
+  settleDraftFromRequest,
   settleFingerprint,
   settleShortcuts,
   suggestedAmount,
   toSettleRequest,
   validateSettleDraft,
 } from './draft'
+import { rateView } from '@/lib/fx/quote'
 import type { SettleContext, SettleMember } from './types'
 
 const id = (n: number) =>
@@ -344,5 +347,126 @@ describe('the prefill, on any balanced group', () => {
         expect(toAfter >= 0n && toAfter < to.net).toBe(true)
       }),
     )
+  })
+})
+
+describe('a payment in another currency (#12)', () => {
+  const quote = (rate: string) => ({
+    kind: 'ready' as const,
+    quote: {
+      rate,
+      providerUpdatedAt: new Date('2024-03-20T00:00:00Z'),
+      nextUpdateAt: new Date('2024-03-21T00:00:00Z'),
+    },
+    checkedAt: new Date('2024-03-20T03:00:00Z'),
+  })
+  const pay = (amount: string, manualRate = '') => ({
+    ...defaultSettleDraft(ctx, ME, ALEX),
+    currency: 'EUR' as const,
+    amount,
+    manualRate,
+  })
+  const view = (d: ReturnType<typeof pay>, rate = '1.1') =>
+    rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: settleAmountMinor(d, ctx),
+      manualText: d.manualRate,
+      quote: quote(rate),
+    })
+
+  it('checks the cap once converted, in the group currency', () => {
+    // You can pay Alex at most $30.00: €27.27 is $30.00, €27.28 is $30.01.
+    expect(validateSettleDraft(pay('27.27'), ctx, view(pay('27.27')))).toEqual(
+      {},
+    )
+    expect(
+      validateSettleDraft(pay('27.28'), ctx, view(pay('27.28'))).amount,
+    ).toBe("That's about $30.01 at this rate: at most $30.00 can be settled.")
+  })
+
+  it('points at the currency when no payment in it fits (§6 NO_PAYMENT_FITS)', () => {
+    // A $0.01 balance at a manual 2 USD/EUR: even €0.01 is $0.02.
+    const tiny: SettleContext = {
+      ...ctx,
+      members: [member(1, 'You', -1n), member(2, 'Alex', 1n)],
+    }
+    const d = pay('0.01', '2')
+    const v = rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: 1n,
+      manualText: '2',
+      quote: quote('1.1'),
+    })
+    const errors = validateSettleDraft(d, tiny, v)
+    expect(errors.amount).toBeUndefined()
+    expect(errors.currency).toBe(
+      "No payment in EUR fits this balance at this rate. Record it in the group's currency instead.",
+    )
+    expect(firstSettleError(errors)).toBe('currency')
+    // At 1.5, €0.01 is $0.015 → $0.02 (half-even): still none fits.
+    // At 1.4, €0.01 is $0.014 → $0.01: that fits, so a larger one is an
+    // amount problem.
+    const d2 = pay('0.02', '1.4')
+    const v2 = rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: 2n,
+      manualText: '1.4',
+      quote: quote('1.1'),
+    })
+    const e2 = validateSettleDraft(d2, tiny, v2)
+    expect(e2.currency).toBeUndefined()
+    expect(e2.amount).toMatch(/at most \$0\.01 can be settled/)
+  })
+
+  it('refuses a payment that converts to nothing', () => {
+    const d = pay('0.01', '0.4')
+    expect(validateSettleDraft(d, ctx, view(d)).amount).toMatch(
+      /less than the smallest amount in USD/,
+    )
+  })
+
+  it('requires a rate when there is none, and reports a typed one’s problem', () => {
+    const d = pay('10')
+    const missing = rateView({
+      from: 'EUR',
+      to: 'USD',
+      minor: 1000n,
+      manualText: '',
+      quote: { kind: 'missing' },
+    })
+    expect(validateSettleDraft(d, ctx, missing).rate).toMatch(/no market rate/)
+    const bad = pay('10', '0')
+    expect(validateSettleDraft(bad, ctx, view(bad)).rate).toMatch(
+      /more than zero/,
+    )
+  })
+
+  it('sends its currency and a canonical typed rate', () => {
+    expect(toSettleRequest(pay('10', '1.10'), ctx, id(50))).toMatchObject({
+      p_currency: 'EUR',
+      p_amount_minor: '1000',
+      p_manual_rate: '1.1',
+    })
+    expect(toSettleRequest(pay('10'), ctx, id(50))).not.toHaveProperty(
+      'p_manual_rate',
+    )
+  })
+
+  it('refuses a typed rate with spaces rather than trimming it (§3)', () => {
+    const d = pay('10', ' 1.1 ')
+    expect(validateSettleDraft(d, ctx, view(d)).rate).toMatch(/like 0\.0067/)
+    expect(() => toSettleRequest(d, ctx, id(50))).toThrow()
+  })
+
+  it('round-trips a stored request', () => {
+    const args = toSettleRequest(pay('10', '1.1'), ctx, id(50))
+    expect(settleDraftFromRequest(args, ctx)).toMatchObject({
+      currency: 'EUR',
+      amount: '10.00',
+      manualRate: '1.1',
+    })
   })
 })

@@ -244,3 +244,46 @@ describe('storage', () => {
     expect(() => writeLastCategory(ctx.userId, ctx.groupId, FOOD)).not.toThrow()
   })
 })
+
+describe('#12’s rate refusals', () => {
+  it.each([
+    ['FX_RATE_REQUIRED', 'rate', /no market rate/],
+    ['FX_RATE_NOT_ALLOWED', 'currency', /own currency takes no rate/],
+    ['AMOUNT_CONVERTS_TO_ZERO', 'amount', /smallest amount/],
+  ])('%s points at the %s field', (code, field, message) => {
+    expect(outcomeOfError({ message: code }, 400)).toMatchObject({
+      status: 'rejected',
+      code,
+      field,
+      message: expect.stringMatching(message),
+    })
+  })
+
+  it.each([
+    ['TOO_MANY_DECIMALS', /12 decimal places/],
+    ['TOO_LONG', /9 digits/],
+    ['RATE_NOT_POSITIVE', /more than zero/],
+    ['INVALID_DECIMAL', /like 0\.0067/],
+    [undefined, /like 0\.0067/],
+  ])('MANUAL_RATE_INVALID (%s) says why, on the rate', (details, message) => {
+    expect(
+      outcomeOfError({ message: 'MANUAL_RATE_INVALID', details }, 400),
+    ).toMatchObject({
+      field: 'rate',
+      message: expect.stringMatching(message),
+    })
+  })
+
+  it('a retry refused after the replay lookup is settled; a parse refusal is not', () => {
+    const refused = (code: string) =>
+      outcomeOfError({ message: code }, 400) as Parameters<typeof settles>[0]
+    for (const code of [
+      'FX_RATE_REQUIRED',
+      'FX_RATE_NOT_ALLOWED',
+      'AMOUNT_CONVERTS_TO_ZERO',
+    ]) {
+      expect(settles(refused(code), true)).toBe(true)
+    }
+    expect(settles(refused('MANUAL_RATE_INVALID'), true)).toBe(false)
+  })
+})

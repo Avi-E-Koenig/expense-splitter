@@ -3,6 +3,7 @@
 import { useId } from 'react'
 import type { SplitType } from '@/lib/expenses/split-contract'
 import { participantsInOrder, splitState } from '@/lib/expenses/split-draft'
+import { draftCurrency } from '@/lib/expenses/draft'
 import { useEntry } from './entry-provider'
 
 export const METHOD_LABEL: Record<SplitType, string> = {
@@ -58,7 +59,11 @@ export function SplitMethod({ errorId }: { errorId: string }) {
   const focusId =
     members.find((m) => state.memberErrors[m.id])?.id ?? members[0]?.id
   const suffix =
-    type === 'exact' ? ctx.currency : type === 'percentage' ? '%' : 'shares'
+    type === 'exact'
+      ? draftCurrency(draft, ctx)
+      : type === 'percentage'
+        ? '%'
+        : 'shares'
 
   return (
     <div className="flex flex-col gap-3">

@@ -8,6 +8,7 @@
  * write may have committed, so the form keeps the request and retries it
  * unchanged, never under a new id.
  */
+import { manualRateMessage } from '@/lib/fx/quote'
 import { splitRefusal } from './split-contract'
 import { percentText } from './split-draft'
 import type { DraftField, SaveOutcome } from './types'
@@ -20,6 +21,14 @@ export interface RpcError {
 
 type Rejection = Extract<SaveOutcome, { status: 'rejected' }>
 
+/** The rate refusals' words, shared with the settle form. */
+export const FX_RATE_REQUIRED_MESSAGE =
+  'There is no market rate for this currency right now. Enter the rate you used.'
+export const FX_RATE_NOT_ALLOWED_MESSAGE =
+  "The group's own currency takes no rate. Check the currency and try again."
+export const CONVERTS_TO_ZERO_MESSAGE =
+  "At this rate that's less than the smallest amount in the group's currency. Enter a larger amount."
+
 /** What a refusal we have no message for says (edits word their own). */
 export const UNRECOGNISED_REFUSAL =
   "The expense couldn't be saved. Check the form and try again."
@@ -30,9 +39,19 @@ const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
     field: 'amount',
     message: "This group's currency isn't supported.",
   },
+  // #12's rate refusals (docs/fx.md §5). The form checks the same first,
+  // so these mean the market changed under it, or a stale page.
   FX_RATE_REQUIRED: {
+    field: 'rate',
+    message: FX_RATE_REQUIRED_MESSAGE,
+  },
+  FX_RATE_NOT_ALLOWED: {
+    field: 'currency',
+    message: FX_RATE_NOT_ALLOWED_MESSAGE,
+  },
+  AMOUNT_CONVERTS_TO_ZERO: {
     field: 'amount',
-    message: "For now, expenses are in the group's currency only.",
+    message: CONVERTS_TO_ZERO_MESSAGE,
   },
   DESCRIPTION_INVALID: { field: 'description', message: 'Add a description.' },
   NOTES_INVALID: {
@@ -121,6 +140,15 @@ export function outcomeOfError(
   // No response, or the server/gateway failed: it may have committed.
   if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
   const code = error.message ?? ''
+  if (code === 'MANUAL_RATE_INVALID') {
+    // details: lib/money's code for the typed rate (the form's own rule).
+    return {
+      status: 'rejected',
+      code,
+      field: 'rate',
+      message: manualRateMessage(error.details),
+    }
+  }
   if (code === 'PARTICIPANTS_INVALID') return participants(error.details)
   if (splitRefusal(error)) return split(code, error.details)
   const known = MESSAGES[code]

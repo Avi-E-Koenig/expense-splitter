@@ -1,4 +1,4 @@
-import { settledMessage } from './announce'
+import { settledMessage, settledRateNote } from './announce'
 import type { RecordedSettlement, SettleContext } from './types'
 
 const id = (n: number) =>
@@ -81,5 +81,41 @@ describe('settledMessage', () => {
     ).toBe(
       'Settlement recorded: Avi paid Alex $10.00. Up to $20.00 more can be settled between Avi and Alex.',
     )
+  })
+})
+
+describe('a payment in another currency (#12)', () => {
+  it('says what was paid and about what it came to', () => {
+    expect(
+      settledMessage(
+        {
+          ...result(1, 2, '1608', '-2892', '1392', '1392'),
+          currency: 'JPY',
+          amount_minor: '2400',
+        },
+        ctx,
+      ),
+    ).toBe(
+      'Settlement recorded: you paid Alex ¥2,400 (about $16.08). Up to $13.92 more can be settled between you and Alex.',
+    )
+  })
+})
+
+describe('settledRateNote (the preview vs the confirmed conversion)', () => {
+  const jpy = {
+    ...result(1, 2, '1610', '-2890', '1390', '1390'),
+    currency: 'JPY',
+    amount_minor: '2400',
+  }
+
+  it('says both when the rate moved between the preview and the save', () => {
+    expect(settledRateNote(jpy, ctx, 1608n)).toBe(
+      'Recorded at the current rate: $16.10 (the preview said $16.08).',
+    )
+  })
+
+  it('says nothing when they agree, or with nothing previewed', () => {
+    expect(settledRateNote(jpy, ctx, 1610n)).toBeNull()
+    expect(settledRateNote(jpy, ctx, null)).toBeNull()
   })
 })

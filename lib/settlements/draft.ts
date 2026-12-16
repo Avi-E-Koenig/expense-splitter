@@ -11,9 +11,13 @@ import {
   MAX_ABS_AMOUNT_MINOR,
   parseAmount,
 } from '@/lib/money/decimal'
+import { validateManualRate } from '@/lib/fx/manual'
+import { noPaymentFits, rateError, type RateView } from '@/lib/fx/quote'
+import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { MoneyInputError } from '@/lib/money/errors'
 import { formatMoney } from '@/lib/money/format'
 import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
+import { noPaymentFitsMessage } from './outcome'
 import type {
   RecordSettlementArgs,
   SettleContext,
@@ -163,13 +167,21 @@ export function settleShortcuts(ctx: SettleContext): Map<string, Shortcut> {
   return shortcuts
 }
 
+/** The payment's currency (#12): its own, else the group's. */
+export function settleCurrency(
+  draft: Pick<SettleDraft, 'currency'>,
+  ctx: Pick<SettleContext, 'currency'>,
+): CurrencyCode {
+  return draft.currency ?? ctx.currency
+}
+
 /** Amount text → minor units, or null while it isn't a valid amount. */
 export function settleAmountMinor(
   draft: SettleDraft,
   ctx: SettleContext,
 ): bigint | null {
   try {
-    const minor = parseAmount(draft.amount.trim(), ctx.currency)
+    const minor = parseAmount(draft.amount.trim(), settleCurrency(draft, ctx))
     return minor > 0n ? minor : null
   } catch (error) {
     if (error instanceof MoneyInputError) return null
@@ -177,17 +189,17 @@ export function settleAmountMinor(
   }
 }
 
-function amountMessage(text: string, ctx: SettleContext): string | null {
+function amountMessage(text: string, currency: CurrencyCode): string | null {
   if (text === '') return 'Enter an amount.'
   try {
-    const minor = parseAmount(text, ctx.currency)
+    const minor = parseAmount(text, currency)
     return minor > 0n ? null : 'The amount must be more than zero.'
   } catch (error) {
     if (!(error instanceof MoneyInputError)) throw error
     switch (error.code) {
       case 'TOO_MANY_DECIMALS':
-        return ctx.currency === 'JPY' || ctx.currency === 'KRW'
-          ? `${ctx.currency} has no decimals.`
+        return currency === 'JPY' || currency === 'KRW'
+          ? `${currency} has no decimals.`
           : 'Too many decimal places.'
       case 'AMOUNT_OUT_OF_RANGE':
         return 'That amount is too large.'
@@ -222,6 +234,8 @@ export type SettleErrors = Partial<Record<SettleField, string>>
 export function validateSettleDraft(
   draft: SettleDraft,
   ctx: SettleContext,
+  /** The rate view for a foreign currency (#12), if the form has one. */
+  rate?: RateView,
 ): SettleErrors {
   const errors: SettleErrors = {}
   const from = find(ctx, draft.fromId)
@@ -248,7 +262,15 @@ export function validateSettleDraft(
   const pairOk = Boolean(from && to && !errors.fromId && !errors.toId)
   const cap = pairOk ? settleCap(ctx, draft.fromId, draft.toId) : 0n
   const tooLargeForOne = `At most ${formatMoney(MAX_ABS_AMOUNT_MINOR, ctx.currency, locale)} in one payment: record a larger balance as several payments.`
-  const amount = amountMessage(draft.amount.trim(), ctx)
+  const currency = settleCurrency(draft, ctx)
+  const foreign = currency !== ctx.currency
+  const amount = amountMessage(draft.amount.trim(), currency)
+  const rateProblem =
+    foreign && rate && isCurrencyCode(draft.currency) ? rateError(rate) : null
+  if (foreign && !isCurrencyCode(draft.currency)) {
+    errors.currency = 'Choose a currency.'
+  }
+  if (rateProblem) errors.rate = rateProblem
   if (amount) {
     // Past one transaction's limit on a balance that is larger still:
     // say how to settle it, not just "too large".
@@ -256,6 +278,31 @@ export function validateSettleDraft(
       amount === 'That amount is too large.' && cap > MAX_ABS_AMOUNT_MINOR
         ? tooLargeForOne
         : amount
+  } else if (foreign) {
+    // The cap is in the group's currency: a foreign payment must fit once
+    // converted (docs/fx.md §6). Unknown until the rate is; the server
+    // checks it either way.
+    const converted =
+      rate?.kind === 'foreign' && !rateProblem ? rate.converted : null
+    const one = cap > MAX_ABS_AMOUNT_MINOR ? MAX_ABS_AMOUNT_MINOR : cap
+    if (converted === 0n) {
+      errors.amount = `At this rate that's less than the smallest amount in ${ctx.currency}. Enter a larger amount.`
+    } else if (
+      from &&
+      to &&
+      pairOk &&
+      rate?.kind === 'foreign' &&
+      rate.rate !== null &&
+      converted !== null &&
+      converted > one &&
+      noPaymentFits(one, rate.rate, currency, ctx.currency)
+    ) {
+      // Not an amount problem: no amount in this currency fits (§6, the
+      // RPC's NO_PAYMENT_FITS). Point at the currency picker instead.
+      errors.currency = noPaymentFitsMessage(currency)
+    } else if (from && to && pairOk && converted !== null && converted > one) {
+      errors.amount = `That's about ${formatMoney(converted, ctx.currency, locale)} at this rate: at most ${formatMoney(one, ctx.currency, locale)} can be settled.`
+    }
   } else if (from && to && pairOk) {
     const minor = settleAmountMinor(draft, ctx)
     if (minor !== null && minor > cap) {
@@ -279,6 +326,8 @@ export const SETTLE_FIELD_ORDER: SettleField[] = [
   'fromId',
   'toId',
   'amount',
+  'currency',
+  'rate',
   'occurredOn',
   'note',
 ]
@@ -298,15 +347,22 @@ export function toSettleRequest(
     throw new Error('toSettleRequest: the draft has no valid amount')
   }
   const note = draft.note.trim()
+  const currency = settleCurrency(draft, ctx)
+  // A typed rate (#12), validated as typed (no trimming: " 0.5 " is
+  // refused, §3), then canonical ("0.50" → "0.5"), for a foreign currency
+  // only (the RPC refuses one for the group's).
+  const manual = draft.manualRate ?? ''
   return {
     p_group_id: ctx.groupId,
     p_request_id: requestId,
     p_from_member: draft.fromId,
     p_to_member: draft.toId,
     p_amount_minor: minor.toString(),
-    p_currency: ctx.currency,
+    p_currency: currency,
     p_occurred_on: draft.occurredOn,
     p_note: note === '' ? null : note,
+    ...(currency !== ctx.currency &&
+      manual !== '' && { p_manual_rate: validateManualRate(manual).text }),
   }
 }
 
@@ -323,11 +379,18 @@ export function settleDraftFromRequest(
   args: RecordSettlementArgs,
   ctx: SettleContext,
 ): SettleDraft {
+  const currency = isCurrencyCode(args.p_currency)
+    ? args.p_currency
+    : ctx.currency
   return {
     fromId: args.p_from_member,
     toId: args.p_to_member,
-    amount: amountToString(BigInt(args.p_amount_minor), ctx.currency),
+    amount: amountToString(BigInt(args.p_amount_minor), currency),
     occurredOn: args.p_occurred_on,
     note: args.p_note ?? '',
+    ...(currency !== ctx.currency && {
+      currency,
+      manualRate: args.p_manual_rate ?? '',
+    }),
   }
 }

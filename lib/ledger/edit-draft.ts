@@ -23,8 +23,9 @@ const SPLIT_NOT_EDITABLE = SPLIT_NOT_EDITABLE_MESSAGE
 
 /**
  * Why this expense can't be edited (yet), or null when it can. Edits take
- * what save_expense takes: the group's currency (a foreign-currency
- * expense waits for #12 rather than be silently converted) and a split
+ * the group's currency only: a foreign-currency expense keeps its saved
+ * rate, and editing it (and any currency change across a group-currency
+ * rebase) waits for #20 rather than be silently repriced. And a split
  * type the server lists in capabilities.split_types (equal always). A
  * stored split the form can't show as typed is blocked too, rather than
  * opened with values it would silently change. Deleting is always
@@ -35,7 +36,7 @@ export function editBlock(
   ctx: Pick<EntryContext, 'currency' | 'splitTypes'>,
 ): string | null {
   if (item.currency !== ctx.currency) {
-    return `This expense is in ${item.currency}; editing other currencies comes with multi-currency support.`
+    return `This expense is in ${item.currency}. Editing expenses in another currency isn't available yet; you can delete it and add it again.`
   }
   if (
     item.splitType !== 'equal' &&

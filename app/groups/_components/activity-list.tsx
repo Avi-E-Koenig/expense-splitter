@@ -18,8 +18,11 @@ import type {
   ExpenseItem,
   Group,
   Member,
+  RowFx,
   SettlementItem,
 } from '@/lib/dashboard/rows'
+import { formatRate, rateLabel } from '@/lib/fx/display'
+import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatDay, memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
 import { Avatar, Money } from './money'
@@ -80,6 +83,64 @@ function Day({ day }: { day: string }) {
     <time dateTime={day} className="font-mono text-xs text-text-secondary">
       {formatDay(day)}
     </time>
+  )
+}
+
+/**
+ * The rate a foreign row was saved at (#12, docs/fx.md §7, Details): the
+ * rate with its direction, spelled out for screen readers, and its source.
+ */
+function RateLine({
+  locale,
+  from,
+  to,
+  rate,
+  fx,
+}: {
+  locale: string
+  from: CurrencyCode
+  to: CurrencyCode
+  rate: string
+  fx?: RowFx
+}) {
+  let shown: string
+  let spoken: string
+  try {
+    shown = formatRate(from, to, rate, locale)
+    spoken = rateLabel(from, to, rate, locale)
+  } catch {
+    // Not a stored-domain rate (a malformed read): the text as stored.
+    shown = spoken = `1 ${from} = ${rate} ${to}`
+  }
+  return (
+    <span className="block font-mono text-xs text-text-secondary">
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{spoken}</span>
+      {fx?.source && <> · {sourceText(fx, locale)}</>}
+      {fx?.staleAtSave && <> · outdated when saved</>}
+    </span>
+  )
+}
+
+/** Market rate of <date>; Manual rate; Sample data. */
+function sourceText(fx: RowFx, locale: string): string {
+  if (fx.source === 'manual') return 'Manual rate'
+  if (fx.source === 'seed') return 'Sample data'
+  if (!fx.providerTs) return 'Market rate'
+  // The provider's time, as a UTC date: the same on server and client.
+  const day = new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  }).format(new Date(fx.providerTs))
+  return `Market rate of ${day}`
+}
+
+/** The row badge for a rate that was outdated when saved (§5, story 71). */
+function OutdatedBadge() {
+  return (
+    <span className="rounded-sm border border-warning px-1.5 py-0.5 font-mono text-xs text-text-primary">
+      Outdated rate
+    </span>
   )
 }
 
@@ -169,6 +230,7 @@ function ExpenseRow({
               <Badge>{SPLIT_LABEL[item.splitType]}</Badge>
             )}
             {item.recurring && <Badge>Repeats {item.recurring}</Badge>}
+            {foreign && item.fx?.staleAtSave && <OutdatedBadge />}
           </span>
         </span>
         <Amounts
@@ -220,9 +282,13 @@ function ExpenseRow({
           </p>
         )}
         {foreign && (
-          <p className="font-mono text-xs text-text-secondary">
-            1 {item.currency} = {item.fxRate} {group.currency}
-          </p>
+          <RateLine
+            locale={locale}
+            from={item.currency}
+            to={group.currency}
+            rate={item.fxRate}
+            fx={item.fx}
+          />
         )}
         {item.notes && <p className="text-text-secondary">{item.notes}</p>}
         <ExpenseActions item={item} />
@@ -243,6 +309,7 @@ function SettlementRow({
   group: Group
   members: Members
 }) {
+  const foreignSettlement = item.currency !== group.currency
   return (
     <div className="flex items-start gap-3 bg-owed-subtle px-4 py-3">
       <span className="rounded-lg bg-surface p-2 text-owed">
@@ -259,7 +326,17 @@ function SettlementRow({
             Settlement
           </span>
           <Day day={item.occurredOn} />
+          {foreignSettlement && item.fx?.staleAtSave && <OutdatedBadge />}
         </span>
+        {foreignSettlement && item.fxRate && (
+          <RateLine
+            locale={locale}
+            from={item.currency}
+            to={group.currency}
+            rate={item.fxRate}
+            fx={item.fx}
+          />
+        )}
         {item.note && (
           <span className="mt-1 block text-sm text-text-secondary">
             {item.note}

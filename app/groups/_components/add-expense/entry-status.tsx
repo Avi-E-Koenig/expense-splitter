@@ -1,6 +1,7 @@
 'use client'
 
 import { useNumberLocale } from '@/lib/money/number-locale'
+import { isCurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { useEntry } from './entry-provider'
 
@@ -29,7 +30,13 @@ export function PendingExpenses() {
           </span>
           <span className="flex items-center gap-2">
             <span className="tabular-nums">
-              {formatMoney(BigInt(p.args.p_amount_minor), ctx.currency, locale)}
+              {formatMoney(
+                BigInt(p.args.p_amount_minor),
+                isCurrencyCode(p.args.p_currency)
+                  ? p.args.p_currency
+                  : ctx.currency,
+                locale,
+              )}
             </span>
             {p.state === 'unknown' && !isOpen && (
               <button
@@ -62,6 +69,7 @@ export function SaveNotice() {
         {notice.kind === 'saved' && (
           <>
             <p>{notice.text}</p>
+            {notice.rateNote && <p className="mt-1">{notice.rateNote}</p>}
             {notice.differences.length > 0 && (
               <>
                 <p className="mt-1">

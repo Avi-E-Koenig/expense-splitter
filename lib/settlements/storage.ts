@@ -5,6 +5,7 @@
  * ("unconfirmed"), and each read validates the shape it expects, so
  * neither form ever picks up the other's request.
  */
+import { manualRateArgShape } from '@/lib/fx/write-contract'
 import { UUID, unconfirmedStore, type Unconfirmed } from '@/lib/ledger/requests'
 import type { RecordSettlementArgs } from './types'
 
@@ -28,7 +29,8 @@ function isArgs(v: unknown, groupId: string): v is RecordSettlementArgs {
     isString(a.p_currency) &&
     isString(a.p_occurred_on) &&
     (a.p_note === null || isString(a.p_note)) &&
-    Object.keys(a).length === 8
+    // #12: plus the typed rate, when there was one (a string).
+    Object.keys(a).length === 8 + (manualRateArgShape(a) ?? NaN)
   )
 }
 

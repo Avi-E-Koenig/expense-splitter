@@ -160,3 +160,87 @@ describe('unconfirmed settlements', () => {
     expect(localStorage.length).toBe(0)
   })
 })
+
+describe('#12’s settlement refusals', () => {
+  it('NO_PAYMENT_FITS offers the group currency, on the currency', () => {
+    expect(
+      settleOutcomeOfError({ message: 'NO_PAYMENT_FITS' }, 400, 'JPY'),
+    ).toMatchObject({
+      field: 'currency',
+      message:
+        "No payment in JPY fits this balance at this rate. Record it in the group's currency instead.",
+    })
+  })
+
+  it('AMOUNT_EXCEEDS_BALANCE states the cap in the payment currency', () => {
+    expect(
+      settleOutcomeOfError(
+        { message: 'AMOUNT_EXCEEDS_BALANCE', details: '6716' },
+        400,
+        'JPY',
+      ),
+    ).toMatchObject({ message: expect.stringContaining('¥6,716') })
+  })
+
+  it.each([
+    ['FX_RATE_REQUIRED', 'rate'],
+    ['FX_RATE_NOT_ALLOWED', 'currency'],
+    ['AMOUNT_CONVERTS_TO_ZERO', 'amount'],
+  ])('%s points at %s', (code, field) => {
+    expect(settleOutcomeOfError({ message: code }, 400, 'EUR')).toMatchObject({
+      field,
+    })
+  })
+
+  it('MANUAL_RATE_INVALID says why', () => {
+    expect(
+      settleOutcomeOfError(
+        { message: 'MANUAL_RATE_INVALID', details: 'TOO_MANY_DECIMALS' },
+        400,
+        'EUR',
+      ),
+    ).toMatchObject({ field: 'rate', message: /12 decimal places/ })
+  })
+
+  it('retries refused after the replay lookup are settled', () => {
+    for (const code of [
+      'NO_PAYMENT_FITS',
+      'AMOUNT_CONVERTS_TO_ZERO',
+      'FX_RATE_NOT_ALLOWED',
+    ]) {
+      expect(
+        settleSettles(
+          settleOutcomeOfError({ message: code }, 400, 'EUR'),
+          true,
+        ),
+      ).toBe(true)
+    }
+    expect(
+      settleSettles(
+        settleOutcomeOfError({ message: 'MANUAL_RATE_INVALID' }, 400, 'EUR'),
+        true,
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps a stored foreign request with its typed rate', () => {
+    const foreign = {
+      ...settlement,
+      p_currency: 'EUR',
+      p_manual_rate: '1.1',
+    }
+    writeUnconfirmedSettlement({
+      userId: 'user-1',
+      args: foreign,
+      sentAt: '2024-03-20T00:00:00Z',
+    })
+    expect(readUnconfirmedSettlement('user-1', GROUP)?.args).toEqual(foreign)
+    clearUnconfirmedSettlement('user-1', GROUP, REQ)
+    writeUnconfirmedSettlement({
+      userId: 'user-1',
+      args: { ...foreign, p_manual_rate: 1.1 as unknown as string },
+      sentAt: '2024-03-20T00:00:00Z',
+    })
+    expect(readUnconfirmedSettlement('user-1', GROUP)).toBeNull()
+  })
+})

@@ -7,6 +7,7 @@ import {
   toRequest,
   validateDraft,
 } from './draft'
+import { rateView, type QuoteState } from '@/lib/fx/quote'
 import { equalPreview, previewDifferences } from './preview'
 import type { Draft, EntryContext, SavedExpense } from './types'
 
@@ -257,5 +258,107 @@ describe('equalPreview', () => {
       { memberId: ALEX, previewed: 3334n, saved: 3333n },
       { memberId: BEN, previewed: 3333n, saved: 3334n },
     ])
+  })
+})
+
+describe('a foreign currency (#12)', () => {
+  const quote = {
+    kind: 'ready' as const,
+    quote: {
+      rate: '0.0067',
+      providerUpdatedAt: new Date('2026-12-15T00:00:00Z'),
+      nextUpdateAt: new Date('2026-12-16T00:00:00Z'),
+    },
+    checkedAt: new Date('2026-12-15T03:00:00Z'),
+  }
+  const view = (d: Draft, q: QuoteState = quote) =>
+    rateView({
+      from: d.currency ?? 'USD',
+      to: 'USD',
+      minor: amountMinor(d, ctx),
+      manualText: d.manualRate ?? '',
+      quote: q,
+    })
+
+  it('parses the amount in the expense’s currency', () => {
+    expect(amountMinor(draft({ currency: 'JPY', amount: '2400' }), ctx)).toBe(
+      2400n,
+    )
+    expect(
+      validateDraft(draft({ currency: 'JPY', amount: '24.5' }), ctx).amount,
+    ).toBe('JPY has no decimals.')
+  })
+
+  it('sends the currency, and a typed rate only for a foreign one, canonical', () => {
+    const jpy = draft({ currency: 'JPY', amount: '2400' })
+    expect(toRequest(jpy, ctx, id(7))).toMatchObject({
+      p_currency: 'JPY',
+      p_amount_minor: '2400',
+    })
+    expect(toRequest(jpy, ctx, id(7))).not.toHaveProperty('p_manual_rate')
+    expect(
+      toRequest({ ...jpy, manualRate: '0.00700' }, ctx, id(7)).p_manual_rate,
+    ).toBe('0.007')
+    // Validated as typed, never trimmed (§3): spaces are no rate.
+    expect(() =>
+      toRequest({ ...jpy, manualRate: ' 0.007 ' }, ctx, id(7)),
+    ).toThrow()
+    // The group's own currency never sends one (FX_RATE_NOT_ALLOWED).
+    expect(
+      toRequest(draft({ manualRate: '1.1' }), ctx, id(7)),
+    ).not.toHaveProperty('p_manual_rate')
+  })
+
+  it('round-trips a stored foreign request, rate included', () => {
+    const args = toRequest(
+      draft({ currency: 'KWD', amount: '1.5', manualRate: '3.25' }),
+      ctx,
+      id(7),
+    )
+    const back = draftFromRequest(args, ctx)
+    expect(back).toMatchObject({
+      currency: 'KWD',
+      amount: '1.500',
+      manualRate: '3.25',
+    })
+    expect(fingerprint(toRequest(back, ctx, id(8)))).toBe(fingerprint(args))
+  })
+
+  it('treats "0.50" and "0.5" as the same save', () => {
+    const a = toRequest(
+      draft({ currency: 'EUR', manualRate: '0.50' }),
+      ctx,
+      id(7),
+    )
+    const b = toRequest(
+      draft({ currency: 'EUR', manualRate: '0.5' }),
+      ctx,
+      id(8),
+    )
+    expect(fingerprint(a)).toBe(fingerprint(b))
+  })
+
+  it('requires a rate when the market has none, and checks a typed one', () => {
+    const jpy = draft({ currency: 'JPY', amount: '2400' })
+    expect(
+      validateDraft(jpy, ctx, view(jpy, { kind: 'missing' })).rate,
+    ).toMatch(/no market rate/)
+    const typed = { ...jpy, manualRate: '.5' }
+    expect(validateDraft(typed, ctx, view(typed)).rate).toMatch(/like 0\.0067/)
+    expect(firstErrorField(validateDraft(typed, ctx, view(typed)))).toBe('rate')
+    expect(validateDraft(jpy, ctx, view(jpy))).toEqual({})
+  })
+
+  it('refuses an amount that converts to nothing', () => {
+    const tiny = draft({ currency: 'JPY', amount: '1', manualRate: '0.004' })
+    expect(validateDraft(tiny, ctx, view(tiny)).amount).toMatch(
+      /less than the smallest amount in USD/,
+    )
+  })
+
+  it('lets a stale market rate save', () => {
+    const jpy = draft({ currency: 'JPY', amount: '2400' })
+    const stale = { ...quote, checkedAt: new Date('2026-12-20T00:00:00Z') }
+    expect(validateDraft(jpy, ctx, view(jpy, stale))).toEqual({})
   })
 })

@@ -13,11 +13,15 @@ import {
 } from 'react'
 import { recordSettlementAction } from '@/app/groups/[id]/settle-actions'
 import { planNew, planSend, type SendPlan } from '@/lib/ledger/requests'
-import { settledMessage } from '@/lib/settlements/announce'
+import { settledMessage, settledRateNote } from '@/lib/settlements/announce'
 import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
+import { rateView, type RateView } from '@/lib/fx/quote'
+import { useFxQuote } from '../fx/use-fx-quote'
 import {
   defaultSettleDraft,
   firstSettleError,
+  settleAmountMinor,
+  settleCurrency,
   settleDraftFromRequest,
   settleFingerprint,
   settleShortcuts,
@@ -66,9 +70,19 @@ export interface PendingSettlement {
 }
 
 export type SettleNotice =
-  | { kind: 'saved'; text: string }
+  | {
+      kind: 'saved'
+      text: string
+      /** The rate moved between the preview and the save (#12). */
+      rateNote?: string
+    }
   | { kind: 'unknown' }
-  | { kind: 'rejected'; text: string }
+  | {
+      kind: 'rejected'
+      text: string
+      /** The field the refusal named: editing it makes the notice obsolete. */
+      field?: SettleField
+    }
 
 interface SettleApi {
   ctx: SettleContext
@@ -81,7 +95,12 @@ interface SettleApi {
   ) => void
   close: () => void
   draft: SettleDraft
-  setField: <K extends SettleField>(field: K, value: SettleDraft[K]) => void
+  setField: <K extends keyof SettleDraft>(
+    field: K,
+    value: SettleDraft[K],
+  ) => void
+  /** The payment's rate (#12): identity for the group's currency. */
+  rate: RateView
   errors: SettleErrors
   formMessage: string | null
   saving: boolean
@@ -252,6 +271,8 @@ function SettleState({
     setErrors({})
     setFormMessage(null)
     setConfirmingNew(false)
+    // A refusal's "Fix it" would reopen this new draft, not the refused one.
+    setNotice((n) => (n?.kind === 'rejected' ? null : n))
     // Only when the pair (or open state) changes, not on every ctx render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pair])
@@ -261,12 +282,15 @@ function SettleState({
   useEffect(() => {
     if (inFlight.current || unconfirmed) return
     setDraft((d) => {
-      const next = amountEdited.current
-        ? d
-        : { ...d, amount: prefill(d.fromId, d.toId).amount }
+      // A foreign payment has no prefill: "in full" is the group
+      // currency's (docs/fx.md §6).
+      const next =
+        amountEdited.current || settleCurrency(d, ctx) !== ctx.currency
+          ? d
+          : { ...d, amount: prefill(d.fromId, d.toId).amount }
       return next.amount === d.amount ? d : next
     })
-  }, [prefill, unconfirmed])
+  }, [prefill, unconfirmed, ctx])
 
   useEffect(() => {
     if (!dateDefaulted.current) return
@@ -360,23 +384,70 @@ function SettleState({
   }, [router, urlWith])
 
   const setField = useCallback(
-    <K extends SettleField>(field: K, value: SettleDraft[K]) => {
+    <K extends keyof SettleDraft>(field: K, value: SettleDraft[K]) => {
       if (inFlight.current) return
       edited.current = true
       if (field === 'amount') amountEdited.current = true
       if (field === 'occurredOn') dateDefaulted.current = false
       setDraft((d) => {
         const next = { ...d, [field]: value }
-        // A new pair, amount untouched: prefill its cap.
-        if ((field === 'fromId' || field === 'toId') && !amountEdited.current) {
-          next.amount = prefill(next.fromId, next.toId).amount
+        // Another currency (#12): a rate typed for the old one means
+        // nothing, and an untouched amount follows: the cap in the group's
+        // currency, empty in another (no "in full" there, §6).
+        if (field === 'currency') next.manualRate = ''
+        if (
+          (field === 'fromId' || field === 'toId' || field === 'currency') &&
+          !amountEdited.current
+        ) {
+          next.amount =
+            settleCurrency(next, ctx) === ctx.currency
+              ? prefill(next.fromId, next.toId).amount
+              : ''
         }
         return next
       })
       setConfirmingNew(false)
-      setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e))
+      // The amount, the currency and the rate are checked together, and
+      // against the pair's balance: "no payment fits" (on the currency)
+      // depends on the rate and the pair, so either clears it.
+      const key: SettleField = field === 'manualRate' ? 'rate' : field
+      const stale: SettleField[] =
+        key === 'currency' || key === 'rate'
+          ? ['currency', 'amount', 'rate']
+          : key === 'amount'
+            ? ['amount', 'rate']
+            : key === 'fromId' || key === 'toId'
+              ? [key, 'amount', 'currency']
+              : [key]
+      setErrors((e) =>
+        stale.some((k) => e[k])
+          ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
+          : e,
+      )
+      // The refusal those errors came from is obsolete with them: closing
+      // the sheet must not bring its "Not recorded … Fix it" back.
+      setNotice((n) =>
+        n?.kind === 'rejected' && n.field && stale.includes(n.field) ? null : n,
+      )
     },
-    [prefill],
+    [prefill, ctx],
+  )
+
+  // The payment's rate (#12): fx_pair's market pair while the sheet is
+  // open on a foreign currency, or the typed rate.
+  const currency = settleCurrency(draft, ctx)
+  const quote = useFxQuote(currency, ctx.currency, isOpen)
+  const minor = settleAmountMinor(draft, ctx)
+  const rate = useMemo(
+    () =>
+      rateView({
+        from: currency,
+        to: ctx.currency,
+        minor,
+        manualText: draft.manualRate ?? '',
+        quote: quote ?? { kind: 'loading' },
+      }),
+    [currency, ctx.currency, minor, draft.manualRate, quote],
   )
 
   const focusField = useCallback((field: SettleField) => {
@@ -384,7 +455,12 @@ function SettleState({
   }, [])
 
   const settle = useCallback(
-    (args: RecordSettlementArgs, outcome: SettleOutcome, retry: boolean) => {
+    (
+      args: RecordSettlementArgs,
+      outcome: SettleOutcome,
+      previewedConverted: bigint | null,
+      retry: boolean,
+    ) => {
       if (outcome.status === 'unknown' || !settleSettles(outcome, retry)) {
         setPending((rows) =>
           rows.map((r) =>
@@ -421,7 +497,11 @@ function SettleState({
         } else {
           setFormMessage(outcome.message)
         }
-        setNotice({ kind: 'rejected', text: outcome.message })
+        setNotice({
+          kind: 'rejected',
+          text: outcome.message,
+          ...(outcome.field && { field: outcome.field }),
+        })
         setAnnouncement(`Not recorded. ${outcome.message}`)
         return
       }
@@ -439,8 +519,11 @@ function SettleState({
         ),
       )
       const text = settledMessage(result, ctx)
-      setNotice({ kind: 'saved', text })
-      setAnnouncement(text)
+      // The rate can move between the preview and the save: say what was
+      // recorded (docs/fx.md §7), as the expense form does.
+      const rateNote = settledRateNote(result, ctx, previewedConverted)
+      setNotice({ kind: 'saved', text, ...(rateNote && { rateNote }) })
+      setAnnouncement(rateNote ? `${text} ${rateNote}` : text)
       setDraft(defaultSettleDraft(ctx, '', ''))
       amountEdited.current = false
       dateDefaulted.current = true
@@ -455,6 +538,10 @@ function SettleState({
     async (plan: SendPlan<RecordSettlementArgs>) => {
       if (plan.kind !== 'send' || inFlight.current) return
       const { args } = plan
+      // What the preview converted to, for this exact request (a retry of
+      // a stored one has none: nothing to compare).
+      const previewedConverted =
+        !plan.retry && rate?.kind === 'foreign' ? rate.converted : null
       inFlight.current = true
       setSaving(true)
       setConfirmingNew(false)
@@ -484,12 +571,12 @@ function SettleState({
       }
       inFlight.current = false
       setSaving(false)
-      settle(args, outcome, plan.retry)
+      settle(args, outcome, previewedConverted, plan.retry)
       if (outcome.status === 'saved' && openRef.current && live.current) {
         close()
       }
     },
-    [ctx, settle, close],
+    [ctx, settle, close, rate],
   )
 
   const build = useCallback(
@@ -498,14 +585,14 @@ function SettleState({
   )
 
   const check = useCallback((): boolean => {
-    const found = validateSettleDraft(draft, ctx)
+    const found = validateSettleDraft(draft, ctx, rate)
     const first = firstSettleError(found)
     if (!first) return true
     setErrors(found)
     setFormMessage(null)
     focusField(first)
     return false
-  }, [draft, ctx, focusField])
+  }, [draft, ctx, focusField, rate])
 
   const submit = useCallback(() => {
     if (inFlight.current) return
@@ -574,6 +661,7 @@ function SettleState({
     close,
     draft,
     setField,
+    rate,
     errors,
     formMessage,
     saving,

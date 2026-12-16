@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef } from 'react'
+import { firstErrorField } from '@/lib/expenses/draft'
 import { ExpenseForm } from './expense-form'
 import { useLedgerEdit } from '../edit/ledger-edit'
 import { useSettleIfAny } from '../settle/settle-provider'
@@ -27,9 +28,17 @@ export function ExpenseSheet() {
   const titleId = useId()
   const ref = useRef<HTMLElement>(null)
 
+  // Opening focuses the amount, or the field a refusal named when the
+  // form reopens on one ("Fix it" after it was closed mid-save): this
+  // runs after the form's own focus request, so it must not undo it.
+  const firstError = firstErrorField(e.errors)
   useEffect(() => {
     if (!e.isOpen) return
-    ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
+    ref.current
+      ?.querySelector<HTMLElement>(`[data-field="${firstError ?? 'amount'}"]`)
+      ?.focus()
+    // Only on opening: later errors are focused by their own request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.isOpen])
 
   useSheetRoom(ref, e.isOpen)

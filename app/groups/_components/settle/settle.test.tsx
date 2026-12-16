@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { SettleContext, SettleOutcome } from '@/lib/settlements/types'
 import { SettleProvider } from './settle-provider'
@@ -217,6 +217,76 @@ describe('settle up', () => {
       screen.queryByRole('list', { name: 'Payments being recorded' }),
     ).toBeNull()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('closing mid-record keeps the row; a refusal then offers "Fix it" back to the field', async () => {
+    nav.search = pair(ME, ALEX)
+    let resolve!: (o: SettleOutcome) => void
+    action.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.clear(amount())
+    await user.type(amount(), '10')
+    await user.click(submit())
+    // #8's design: the sheet may close while the payment is recorded.
+    await user.keyboard('{Escape}')
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    nav.search = ''
+    rerender(<Page />)
+    expect(screen.queryByLabelText('Amount')).toBeNull()
+    expect(
+      screen.getByRole('list', { name: 'Payments being recorded' }),
+    ).toHaveTextContent('Recording…')
+
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'RECIPIENT_NOT_OWED',
+        field: 'toId',
+        message: "They're no longer owed anything.",
+      }),
+    )
+    expect(
+      screen.getByText(/^Not recorded: They're no longer owed anything\./),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Fix it' }))
+    expect(nav.push).toHaveBeenLastCalledWith('/groups/g1?add=settlement', {
+      scroll: false,
+    })
+    nav.search = 'add=settlement'
+    rerender(<Page />)
+    const to = await screen.findByLabelText(/^To/)
+    await waitFor(() => expect(to).toHaveFocus())
+    expect(to).toHaveAccessibleDescription(/no longer owed anything/)
+  })
+
+  it('a refusal shown after closing is dropped once another pair is opened', async () => {
+    nav.search = pair(ME, ALEX)
+    action.mockResolvedValue({
+      status: 'rejected',
+      code: 'AMOUNT_EXCEEDS_BALANCE',
+      field: 'amount',
+      message: 'At most $5.00 can be settled now.',
+    })
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(submit())
+    await screen.findAllByText(/At most \$5\.00/)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page />)
+    expect(screen.getByRole('button', { name: 'Fix it' })).toBeInTheDocument()
+    // Another pair replaces the refused draft: "Fix it" would open it.
+    await user.click(screen.getByRole('button', { name: 'Pay Sam' }))
+    nav.search = pair(ME, SAM)
+    rerender(<Page />)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page />)
+    expect(
+      screen.queryByText(/Not recorded:/, { selector: 'p:not([aria-live])' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix it' })).toBeNull()
   })
 
   it('retries an unanswered payment unchanged, under the same request id', async () => {

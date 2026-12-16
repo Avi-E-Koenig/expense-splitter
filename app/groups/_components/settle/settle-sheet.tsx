@@ -2,7 +2,14 @@
 
 import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
-import { paymentCap, settleCap } from '@/lib/settlements/draft'
+import {
+  firstSettleError,
+  paymentCap,
+  settleAmountMinor,
+  settleCap,
+  settleCurrency,
+} from '@/lib/settlements/draft'
+import { CurrencySelect, RatePreview } from '../fx/rate-fields'
 import type { SettleField, SettleMember } from '@/lib/settlements/types'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
@@ -23,9 +30,17 @@ export function SettleSheet() {
   const titleId = useId()
   const ref = useRef<HTMLElement>(null)
 
+  // Opening focuses the amount, or the field a refusal named when the
+  // form reopens on one ("Fix it" after it was closed mid-record): this
+  // runs after the form's own focus request, so it must not undo it.
+  const firstError = firstSettleError(s.errors)
   useEffect(() => {
     if (!s.isOpen) return
-    ref.current?.querySelector<HTMLElement>('[data-field="amount"]')?.focus()
+    ref.current
+      ?.querySelector<HTMLElement>(`[data-field="${firstError ?? 'amount'}"]`)
+      ?.focus()
+    // Only on opening: later errors are focused by their own request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.isOpen])
 
   useSheetRoom(ref, s.isOpen)
@@ -123,6 +138,10 @@ export function SettleForm() {
   const balance = settleCap(ctx, draft.fromId, draft.toId)
   const cap = paymentCap(ctx, draft.fromId, draft.toId)
   const retry = Boolean(s.unconfirmed)
+  // The payment's currency (#12); the cap stays in the group's.
+  const currency = settleCurrency(draft, ctx)
+  const foreign = currency !== ctx.currency
+  const convertedId = `${fid('amount')}-converted`
 
   return (
     <form
@@ -173,24 +192,56 @@ export function SettleForm() {
             value={draft.amount}
             readOnly={s.saving}
             onChange={(ev) => s.setField('amount', ev.target.value)}
-            {...describe('amount', cap > 0n && `${fid('amount')}-cap`)}
+            {...describe(
+              'amount',
+              cap > 0n && `${fid('amount')}-cap`,
+              foreign && convertedId,
+            )}
           />
-          {/* One currency until #12 (FX): shown, not a choice. */}
-          <span className="shrink-0 rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
-            {ctx.currency}
-          </span>
+          <CurrencySelect
+            id={fid('currency')}
+            value={currency}
+            disabled={s.saving}
+            invalid={Boolean(errors.currency)}
+            describedBy={
+              errors.currency ? `${fid('currency')}-error` : undefined
+            }
+            onChange={(c) =>
+              s.setField('currency', c === ctx.currency ? undefined : c)
+            }
+          />
         </div>
         {cap > 0n && (
           <p
             id={`${fid('amount')}-cap`}
             className="text-sm text-text-secondary"
           >
-            {balance > cap
-              ? `Up to ${formatMoney(cap, ctx.currency, locale)} in one payment: this balance is larger, so it takes several.`
-              : `Up to ${formatMoney(cap, ctx.currency, locale)}. Less records a partial payment.`}
+            {foreign
+              ? balance > cap
+                ? // Past one transaction's limit: no single payment settles
+                  // it, in any currency.
+                  `Up to ${formatMoney(cap, ctx.currency, locale)} in ${ctx.currency} in one payment, once converted: this balance is larger, so it takes several.`
+                : `Up to ${formatMoney(cap, ctx.currency, locale)} in ${ctx.currency}, once converted. Paying in ${ctx.currency} can settle it exactly.`
+              : balance > cap
+                ? `Up to ${formatMoney(cap, ctx.currency, locale)} in one payment: this balance is larger, so it takes several.`
+                : `Up to ${formatMoney(cap, ctx.currency, locale)}. Less records a partial payment.`}
           </p>
         )}
         <FieldError id={`${fid('amount')}-error`} text={errors.amount} />
+        <FieldError id={`${fid('currency')}-error`} text={errors.currency} />
+        <RatePreview
+          idBase={uid}
+          view={s.rate}
+          from={currency}
+          to={ctx.currency}
+          minorFrom={settleAmountMinor(draft, ctx)}
+          locale={locale}
+          manualRate={draft.manualRate ?? ''}
+          disabled={s.saving}
+          error={errors.rate}
+          convertedId={convertedId}
+          onManualRate={(text) => s.setField('manualRate', text)}
+        />
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fid('occurredOn')} className="text-sm font-semibold">

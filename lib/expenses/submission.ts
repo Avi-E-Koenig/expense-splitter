@@ -40,6 +40,10 @@ export function planNew(
  */
 const AFTER_REPLAY = new Set([
   'FX_RATE_REQUIRED',
+  // #12: the rate is resolved after the lookup (fx_write_rate, step 6),
+  // and the zero rule checks its result (step 7).
+  'FX_RATE_NOT_ALLOWED',
+  'AMOUNT_CONVERTS_TO_ZERO',
   'PAYER_NOT_MEMBER',
   'CATEGORY_NOT_IN_GROUP',
   'EXPENSE_LIMIT',

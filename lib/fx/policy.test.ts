@@ -7,6 +7,7 @@ import {
   nextRefreshAt,
   rateStatus,
   shouldRefresh,
+  staleAt,
 } from './policy'
 
 const HOUR = 60 * 60 * 1000
@@ -153,5 +154,28 @@ describe('nextRefreshAt / shouldRefresh', () => {
         },
       ),
     )
+  })
+})
+
+describe('staleAt', () => {
+  const snap = {
+    providerUpdatedAt: new Date('2026-12-16T00:00:00Z'),
+    nextUpdateAt: new Date('2026-12-17T00:00:00Z'),
+  }
+
+  it('is the instant rateStatus flips, and null once it has', () => {
+    const at = staleAt(snap, new Date('2026-12-16T12:00:00Z'))!
+    expect(at.toISOString()).toBe('2026-12-17T03:00:00.000Z')
+    expect(rateStatus(snap, new Date(at.getTime() - 1))).toBe('fresh')
+    expect(rateStatus(snap, at)).toBe('stale')
+    expect(staleAt(snap, at)).toBeNull()
+  })
+
+  it('caps a far next update, and is null for a future-dated snapshot', () => {
+    const far = { ...snap, nextUpdateAt: new Date('2099-01-01T00:00:00Z') }
+    expect(staleAt(far, new Date('2026-12-16T00:00:00Z'))!.toISOString()).toBe(
+      '2026-12-17T04:00:00.000Z',
+    )
+    expect(staleAt(snap, new Date('2026-12-15T00:00:00Z'))).toBeNull()
   })
 })
