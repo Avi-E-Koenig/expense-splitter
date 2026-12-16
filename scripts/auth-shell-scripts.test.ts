@@ -1048,4 +1048,68 @@ describe('check-prod-auth.sh', () => {
     expect(status).toBe(1)
     expect(out).toContain('prod auth: FAIL: Google OAuth is off')
   })
+
+  // #45: release.yml runs this after "Smoke production". Read-only: the
+  // public settings endpoint, never the probes that could create a user.
+  describe('--settings-only', () => {
+    const settingsOnly = (
+      routes: Record<string, Route>,
+      overrides: Record<string, string> = {},
+    ) =>
+      runScript(
+        'scripts/check-prod-auth.sh',
+        ['--settings-only'],
+        sandbox().home,
+        { ...env, ...overrides },
+        routes,
+      )
+
+    it('checks the settings and sends nothing else', () => {
+      const { status, out, calls } = settingsOnly({
+        [`GET ${PROD_URL}/auth/v1/settings`]: { status: 200, body: settings },
+      })
+      expect(status).toBe(0)
+      expect(out).toContain('prod auth: OK (settings only')
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('names each setting that is off', () => {
+      const { status, out, calls } = settingsOnly({
+        [`GET ${PROD_URL}/auth/v1/settings`]: {
+          status: 200,
+          body: { ...settings, mailer_autoconfirm: true },
+        },
+      })
+      expect(status).toBe(1)
+      expect(out).toContain(
+        'prod auth: FAIL: email confirmation is not required',
+      )
+      expect(calls.map((c) => c.method)).toEqual(['GET'])
+    })
+
+    it('fails clearly, before any call, when the key is missing', () => {
+      const { status, out, calls } = settingsOnly(
+        {},
+        { NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '' },
+      )
+      expect(status).toBe(1)
+      expect(out).toContain(
+        'prod auth: FAIL: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY is not set',
+      )
+      expect(calls).toEqual([])
+    })
+  })
+
+  it('refuses an unknown argument before any call', () => {
+    const { status, out, calls } = runScript(
+      'scripts/check-prod-auth.sh',
+      ['--settings'],
+      sandbox().home,
+      env,
+      {},
+    )
+    expect(status).toBe(1)
+    expect(out).toContain('usage: scripts/check-prod-auth.sh [--settings-only]')
+    expect(calls).toEqual([])
+  })
 })
