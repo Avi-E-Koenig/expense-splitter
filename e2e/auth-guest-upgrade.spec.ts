@@ -22,15 +22,17 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only')
 test.beforeEach(needsStack)
 
 test.describe('Auth, as the plan relies on it', () => {
-  test('a guest can’t set a password before it has an email', async () => {
+  // Settled in CI (#113's first run): Auth accepts both in one call. The
+  // app never sends that: the email goes first, the password after the
+  // link (D6), so an address is proven before it can sign in.
+  test('Auth would take an email and a password in one call', async () => {
     const guest = await guestSession()
     const { client } = cookieJarClient(guest.cookies)
-    const email = uniqueEmail('guest-onecall')
     const { error } = await client.auth.updateUser({
-      email,
+      email: uniqueEmail('guest-onecall'),
       password: randomPassword(),
     })
-    expect(error).not.toBeNull()
+    expect(error).toBeNull()
   })
 
   test('an old guest session: email (no CAPTCHA), one link to the new address, same uid, then a password with no code', async () => {
@@ -77,7 +79,10 @@ test.describe('Auth, as the plan relies on it', () => {
       data: { password_pending: null },
     })
     expect(saved.error).toBeNull()
-    expect(saved.data.user?.user_metadata.password_pending).toBeNull()
+    // Auth drops a key set to null: the flag is gone, not null.
+    expect(saved.data.user?.user_metadata).not.toHaveProperty(
+      'password_pending',
+    )
     expect(await passwordWorks(email, password)).toBe(true)
   })
 })
