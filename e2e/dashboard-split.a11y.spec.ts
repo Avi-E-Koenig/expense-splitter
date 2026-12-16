@@ -28,7 +28,7 @@ for (const scheme of SCHEMES) {
       await signInAs(page.context(), baseURL, owner)
       await page.goto(`/groups/${owner.groups.grp_japan_2024}?add=expense`)
       await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
-      await page.getByLabel('Amount').fill('100')
+      await page.getByLabel('Amount', { exact: true }).fill('100')
       await page.getByLabel('Description').fill('Axe check')
       await page.getByText(/^Details:/).click()
       await page

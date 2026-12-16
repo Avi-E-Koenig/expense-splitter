@@ -44,7 +44,7 @@ test("recording the suggestion settles Sarah's Birthday to zero", async ({
   )!
   await record.click()
   const sheet = page.getByRole('region', { name: 'Record a payment' })
-  await expect(sheet.getByLabel('Amount')).toHaveValue(amount!)
+  await expect(sheet.getByLabel('Amount', { exact: true })).toHaveValue(amount!)
   await sheet
     .getByRole('button', { name: 'Record payment', exact: true })
     .click()

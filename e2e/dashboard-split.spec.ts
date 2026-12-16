@@ -28,7 +28,7 @@ const field = (page: Page, name: string, noun: string) =>
 
 async function choose(page: Page, method: string, amount: string) {
   const description = `${method} ${randomUUID().slice(0, 8)}`
-  await page.getByLabel('Amount').fill(amount)
+  await page.getByLabel('Amount', { exact: true }).fill(amount)
   await page.getByLabel('Description').fill(description)
   await page.getByText(/^Details:/).click()
   await page.getByRole('button', { name: 'Split equally', exact: true }).click()

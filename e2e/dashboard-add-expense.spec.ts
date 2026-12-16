@@ -43,7 +43,7 @@ const notice = (page: Page, text: string) =>
 const unique = (label: string) => `${label} ${randomUUID().slice(0, 8)}`
 
 async function fill(page: Page, amount: string, description: string) {
-  await page.getByLabel('Amount').fill(amount)
+  await page.getByLabel('Amount', { exact: true }).fill(amount)
   await page.getByLabel('Description').fill(description)
 }
 
@@ -82,7 +82,7 @@ for (const [width, index] of [
     )
     await invoker.click()
     await expect(page).toHaveURL(/\?add=expense$/)
-    await expect(page.getByLabel('Amount')).toBeFocused()
+    await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
     const description = unique('Ramen')
     // $40.00 between the group's 4 members, you paid: +$30.00 for you.
     await fill(page, '40', description)
@@ -121,7 +121,7 @@ test('Back closes the form and Forward reopens it', async ({
   await page.goForward()
   await expect(sheet(page)).toBeVisible()
   // Esc closes and hands focus back.
-  await page.getByLabel('Amount').press('Escape')
+  await page.getByLabel('Amount', { exact: true }).press('Escape')
   await expect(sheet(page)).toBeHidden()
   await expect(addButton(page)).toBeFocused()
 })
@@ -161,7 +161,7 @@ test('a lost answer after the save committed: Try again adds it once', async ({
     page.getByText(/couldn't confirm the save/).first(),
   ).toBeVisible()
   await expect(page.getByText('Not confirmed')).toBeVisible()
-  await expect(page.getByLabel('Amount')).toHaveValue('200')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('200')
 
   await page.unroute('**/groups/**')
   await page.getByRole('button', { name: 'Try again' }).click()
@@ -186,7 +186,7 @@ test('a failed send keeps what was typed and survives a reload', async ({
   ).toBeVisible()
 
   // Closed, the notice offers a way back in, with a 44px target.
-  await page.getByLabel('Amount').press('Escape')
+  await page.getByLabel('Amount', { exact: true }).press('Escape')
   const review = page.getByRole('button', { name: 'Review it' })
   const box = (await review.boundingBox())!
   expect(box.width).toBeGreaterThanOrEqual(44)
@@ -197,7 +197,7 @@ test('a failed send keeps what was typed and survives a reload', async ({
   // The unconfirmed request is remembered across a reload.
   await page.unroute('**/groups/**')
   await page.reload()
-  await expect(page.getByLabel('Amount')).toHaveValue('18.00')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('18.00')
   await expect(page.getByLabel('Description')).toHaveValue(description)
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(notice(page, `Saved ${description}, $18.00.`)).toBeVisible()

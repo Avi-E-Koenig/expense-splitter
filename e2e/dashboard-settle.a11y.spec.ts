@@ -38,16 +38,16 @@ for (const scheme of SCHEMES) {
         .getByRole('button', { name: / paid you$/ })
         .first()
       await shortcut.click()
-      await expect(page.getByLabel('Amount')).toBeFocused()
+      await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
       // The client navigation (?add=settlement) streams the title back in.
       await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
       await expectNoAxeViolations(page, 'open')
 
-      await page.getByLabel('Amount').fill('999999')
+      await page.getByLabel('Amount', { exact: true }).fill('999999')
       await page
         .getByRole('button', { name: 'Record payment', exact: true })
         .click()
-      await expect(page.getByLabel('Amount')).toBeFocused()
+      await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
       await expect(page.getByText(/^At most \$/)).toBeVisible()
       await expectNoAxeViolations(page, 'error')
 
