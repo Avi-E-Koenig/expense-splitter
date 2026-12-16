@@ -11,10 +11,13 @@ Decisions taken (orchestrator, 2026-12-16):
 - One provider call a day, base USD. Every other pair is derived.
 - Bearer authentication, so the key is never in a URL.
 
-Still open (Avi):
+Approved (2026-12-16):
 
-- The Vercel cron entry in `vercel.json`.
-- Deleting any leftover `CURRENCY_API_BASE_URL` from the Vercel env. Code ignores it since 83bda0b.
+- The Vercel cron entry in `vercel.json` (Avi).
+- The `proxy.ts` matcher exclusion for `api/fx`, kept minimal and with a proxy test (orchestrator).
+- `CURRENCY_API_BASE_URL` is already gone from Vercel.
+
+Still open (Avi): provisioning the three production variables (§0).
 
 No new dependency and no paid plan.
 
@@ -22,6 +25,54 @@ No new dependency and no paid plan.
 
 - Stories 67–71, 73, 81, 84, 87, 88, 97, 103, 110, 127 (currency names), 131 (the trusted daily job).
 - #12's acceptance criteria and the GPT review of #50 (comment on #12).
+
+## 0. Env provisioning (before the refresher ships)
+
+**Found 2026-12-16** (the orchestrator's read-only check of the Vercel project):
+
+- Production has none of the three variables the refresher needs. `docs/env-inventory.md` said "Set" for all three; that was wrong, and this PR corrects it.
+- No app code uses a secret key today:
+  - the guest seed runs as the signed-in user, through `seed_guest()`;
+  - `lib/supabase/` has only the session clients (`server.ts`, `browser.ts`, `proxy.ts`);
+  - `SUPABASE_SECRET_KEY` is used only by `scripts/check-keys.mjs` and `scripts/smoke-auth-user.mjs`, run locally from Avi's env file.
+
+| variable              | target              | what it is                                                                                                                                                                  | made by                                                    |
+| --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `CRON_SECRET`         | **Production only** | 32 random bytes, hex. Vercel's cron sends it as `Authorization: Bearer …`; the route compares digests.                                                                      | Avi, generated straight into a private file                |
+| `CURRENCY_API_KEY`    | **Production only** | The ExchangeRate-API key (already held privately).                                                                                                                          | Avi                                                        |
+| `SUPABASE_SECRET_KEY` | **Production only** | A **dedicated** Supabase secret key named `vercel-fx-refresher`, so it can be revoked without touching the others. The refresher uses it only for the three refresher RPCs. | Avi, in the Supabase dashboard (API keys → new secret key) |
+
+All three are marked **Sensitive** in Vercel, which means write-only: nobody can read them back. `lib/deploy-env.ts` already fails any preview or local build that has one of them.
+
+**How Avi adds them.** These are Avi's commands. Neither the orchestrator nor any worker ever sees a value, and **a value must never be typed into a `!` command**, because `!` output lands in the conversation.
+
+1. **`CRON_SECRET`**: generate it straight into a private file, and pipe it from there. The value is never printed, so this one is safe as a `!` command:
+   ```sh
+   umask 077; mkdir -p ~/.config/expense-splitter
+   openssl rand -hex 32 > ~/.config/expense-splitter/cron_secret
+   npx vercel@<pinned> env add CRON_SECRET production --sensitive < ~/.config/expense-splitter/cron_secret
+   ```
+   Manual recovery (§4) reads the same file: `curl -H "Authorization: Bearer $(cat ~/.config/expense-splitter/cron_secret)" …`.
+2. **`CURRENCY_API_KEY`** and **`SUPABASE_SECRET_KEY`**: in the Vercel dashboard (Settings → Environment Variables → Production only, Sensitive), or `vercel env add … production --sensitive` in Avi's **own** terminal. Never as a `!` command, because a CLI prompt may echo what is pasted.
+3. **Redeploy** production (release.yml) so the new values reach the functions.
+
+**Checks** (`scripts/check-keys.mjs`, run by Avi from his private env file, values never printed):
+
+- **`CURRENCY_API_KEY`**: the existing entry moves to `GET /v6/latest/USD` with `Authorization: Bearer` (§1).
+- **`SUPABASE_SECRET_KEY`**: the existing entry stays.
+- **`CRON_SECRET`** (new):
+  - Format check: 64 hex characters.
+  - Then `GET https://split.avi-koenig.dev/api/fx/refresh?check=1` with the bearer. In check mode the route checks the secret and whether its three variables are present, and answers 204, or 503 naming the missing variable. It claims no lease, calls no provider and spends no budget.
+  - That proves the deployed values without spending quota.
+
+**`.env.example`** already lists all three (local: the stack's secret key, an optional API key since tests stub the provider, and any string for `CRON_SECRET`). The refresher PR adds a comment there pointing to this section.
+
+**Service-role client: new.**
+
+- `lib/supabase/admin.ts`: `import 'server-only'`, `createClient` from `@supabase/supabase-js` (already a dependency, so nothing new).
+- Options: `auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }`, no cookies.
+- It is built per request, inside the refresher route only.
+- A unit test pins that nothing outside `app/api/fx/` imports it.
 
 ## 1. Provider
 
@@ -90,14 +141,14 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 
 ## 4. Refresher
 
-`GET /api/fx/refresh` is a Node route handler, run by the Vercel cron (if Avi approves) or by hand.
+`GET /api/fx/refresh` is a Node route handler, run by the Vercel cron (approved) or by hand. `?check=1` only verifies the secret and the variables (§0).
 
 ### The endpoint
 
 - **Fails closed**: with no `CRON_SECRET` set it answers 503, without calling anything.
 - **Secret check**: `Authorization: Bearer <CRON_SECRET>` is compared as SHA-256 digests with `timingSafeEqual`, so the comparison is fixed-length.
 - **Responses**: `Cache-Control: no-store`. The body is a small status JSON and never echoes an error's text.
-- **Excluded from session upkeep**: `api/fx` is added to the `proxy.ts` matcher's exclusions. That's a shared file, so it needs the orchestrator's OK.
+- **Excluded from session upkeep**: `api/fx` is added to the `proxy.ts` matcher's exclusions. Approved; minimal, with a proxy test like #70's.
 
 ### A run
 

@@ -11,14 +11,14 @@ Rules:
 
 ## App (Next.js)
 
-| Variable                               | Scope  | Purpose                                                             | Local / CI                  | Vercel Production  | Vercel Preview           | Ticket |
-| -------------------------------------- | ------ | ------------------------------------------------------------------- | --------------------------- | ------------------ | ------------------------ | ------ |
-| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                    | `http://127.0.0.1:54321`    | Hosted project URL | Staging project URL      | #3     |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                   | `npm run db:status`         | Set                | Staging project key      | #3     |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget  | Not set (no guest entry) | #3, #7 |
-| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | Set                | **Never**                | #7     |
-| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | Set                | **Never**                | #11    |
-| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | Set                | **Never**                | #11    |
+| Variable                               | Scope  | Purpose                                                             | Local / CI                  | Vercel Production                                                           | Vercel Preview           | Ticket |
+| -------------------------------------- | ------ | ------------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------- | ------------------------ | ------ |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Public | Supabase API URL                                                    | `http://127.0.0.1:54321`    | Hosted project URL                                                          | Staging project URL      | #3     |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase client key (RLS applies)                                   | `npm run db:status`         | Set                                                                         | Staging project key      | #3     |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Public | Turnstile widget on guest entry and sign-up                         | Cloudflare test key         | Production widget                                                           | Not set (no guest entry) | #3, #7 |
+| `SUPABASE_SECRET_KEY`                  | Server | Trusted operations only: guest seed, FX refresher, account deletion | `npm run db:status`         | **Not set yet**: [#12](fx.md#0-env-provisioning-before-the-refresher-ships) | **Never**                | #7     |
+| `CURRENCY_API_KEY`                     | Server | ExchangeRate-API key for the FX refresher                           | Optional (tests stub rates) | **Not set yet**: [#12](fx.md#0-env-provisioning-before-the-refresher-ships) | **Never**                | #11    |
+| `CRON_SECRET`                          | Server | Authorises the Vercel cron call to the FX refresher                 | Any string                  | **Not set yet**: [#12](fx.md#0-env-provisioning-before-the-refresher-ships) | **Never**                | #11    |
 
 Test-only (never in an app deployment): `E2E_SUPABASE=1` and `MAILPIT_URL` let the auth e2e specs run against a local stack ([auth.md](auth.md#tests)).
 
