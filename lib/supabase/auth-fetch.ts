@@ -36,9 +36,11 @@ export const AUTH_ATTEMPT_TIMEOUT_MS = 3_000
  * time check; docs: auth/sessions "If the parent of the currently active
  * refresh token ... is being used, the active token will be returned").
  * So one lost answer never revokes. Only an older ancestor outside
- * refresh_token_reuse_interval does (10 s by default and locally,
- * supabase/config.jsonc), which a lost answer alone can't produce. The
- * hosted interval values are pending (#58).
+ * refresh_token_reuse_interval does, which a lost answer alone can't
+ * produce. That interval is 10 s with rotation on everywhere: locally
+ * (supabase/config.jsonc) and on staging and production (Auth config read
+ * 2026-12-16 for #58). Every retry of one run starts within this 4 s
+ * budget of the first, so retries stay inside it as well.
  */
 export const AUTH_REFRESH_BUDGET_MS = 4_000
 
