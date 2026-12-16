@@ -8,6 +8,10 @@ type SetAll = (cookies: Write[], headers: Record<string, string>) => void
 // the way supabase-js would.
 const exchangeCodeForSession =
   vi.fn<(code: string, setAll: SetAll) => unknown>()
+// The Google round trip (#18 part B, D4: mocked Auth).
+const adminSignOut = vi.fn()
+const updateUser = vi.fn<(attrs: unknown, setAll: SetAll) => unknown>()
+const refreshSession = vi.fn<(setAll: SetAll) => unknown>()
 vi.mock('@/lib/supabase/server', async () => {
   const { sessionCookies } = await import('@/lib/supabase/cookies')
   return {
@@ -18,6 +22,10 @@ vi.mock('@/lib/supabase/server', async () => {
           auth: {
             exchangeCodeForSession: (code: string) =>
               exchangeCodeForSession(code, session.methods.setAll),
+            admin: { signOut: adminSignOut },
+            updateUser: (attrs: unknown) =>
+              updateUser(attrs, session.methods.setAll),
+            refreshSession: () => refreshSession(session.methods.setAll),
           },
         },
         apply: session.apply,
@@ -37,9 +45,11 @@ const { GET } = await import('./route')
 
 const HASH = 'pkce_' + 'a1'.repeat(28)
 
-async function get(query: string) {
+async function get(query: string, cookie?: string) {
   const res = await GET(
-    new NextRequest(`https://split.example/auth/callback${query}`),
+    new NextRequest(`https://split.example/auth/callback${query}`, {
+      headers: cookie ? { cookie } : {},
+    }),
   )
   expect(res.status).toBe(303)
   expect(res.headers.get('cache-control')).toMatch(/(^|, )no-store$/)
@@ -161,5 +171,173 @@ describe('GET /auth/callback', () => {
     expect(new URL(res.headers.get('location')!).origin).toBe(
       'https://split.avi-koenig.dev',
     )
+  })
+})
+
+describe('GET /auth/callback, Google (#18 part B)', () => {
+  const GUEST = '5b0b6b9e-8f1c-4a57-9d3e-2f4a1c0e7b11'
+  const OTHER = '0f0e0d0c-0b0a-4908-8706-050403020100'
+  const flowCookie = (flow: object) =>
+    `es-google-flow=${encodeURIComponent(JSON.stringify(flow))}; sb-x-auth-token=guest`
+  const LINK = flowCookie({ mode: 'link', guest: GUEST, next: '/groups/g1' })
+  const SIGN_IN = flowCookie({ mode: 'sign-in', next: '/groups/x' })
+  const session = { access_token: 'new-at', refresh_token: 'new-rt' }
+
+  const exchangedAs = (
+    user: Record<string, unknown>,
+    cookies: Write[] = [
+      { name: 'sb-x-auth-token', value: 'converted', options: {} },
+      removed(VERIFIER),
+    ],
+  ) =>
+    exchangeCodeForSession.mockImplementation(async (_, setAll) => {
+      setAll(cookies, {})
+      return { data: { session, user }, error: null }
+    })
+  const cookieValues = (
+    res: Response & {
+      cookies: { getAll(): { name: string; value: string }[] }
+    },
+  ) => Object.fromEntries(res.cookies.getAll().map((c) => [c.name, c.value]))
+
+  beforeEach(() => {
+    adminSignOut.mockReset().mockResolvedValue({ error: null })
+    updateUser.mockReset().mockResolvedValue({ error: null })
+    refreshSession.mockReset().mockImplementation(async (setAll) => {
+      setAll([{ name: 'sb-x-auth-token', value: 'refreshed', options: {} }], {})
+      return { error: null }
+    })
+    exchangedAs({ id: GUEST, is_anonymous: false, user_metadata: {} })
+  })
+
+  it('a sign-in keeps the new session and goes to the cookie’s next', async () => {
+    const { to, res } = await get('?code=abc', SIGN_IN)
+    expect(to.pathname).toBe('/groups/x')
+    expect(cookieValues(res)).toMatchObject({
+      'sb-x-auth-token': 'converted',
+      'es-google-flow': '',
+    })
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('a link for the same guest, now not anonymous, keeps the session', async () => {
+    const { to, res } = await get('?code=abc', LINK)
+    expect(to.pathname).toBe('/groups/g1')
+    expect(cookieValues(res)['sb-x-auth-token']).toBe('converted')
+    expect(adminSignOut).not.toHaveBeenCalled()
+    expect(updateUser).not.toHaveBeenCalled()
+  })
+
+  it('a link clears password_pending (D6) and refreshes the JWT', async () => {
+    exchangedAs({
+      id: GUEST,
+      is_anonymous: false,
+      user_metadata: { password_pending: true },
+    })
+    const { to, res } = await get('?code=abc', LINK)
+    expect(updateUser).toHaveBeenCalledWith(
+      { data: { password_pending: null } },
+      expect.any(Function),
+    )
+    expect(refreshSession).toHaveBeenCalled()
+    expect(to.pathname).toBe('/groups/g1')
+    expect(cookieValues(res)['sb-x-auth-token']).toBe('refreshed')
+  })
+
+  it('a link whose flag can’t be cleared still keeps the saved account', async () => {
+    exchangedAs({
+      id: GUEST,
+      is_anonymous: false,
+      user_metadata: { password_pending: true },
+    })
+    updateUser.mockRejectedValue(new Error('network'))
+    const { to, res } = await get('?code=abc', LINK)
+    expect(refreshSession).not.toHaveBeenCalled()
+    expect(to.pathname).toBe('/groups/g1')
+    expect(cookieValues(res)['sb-x-auth-token']).toBe('converted')
+  })
+
+  it.each([
+    ['another user', { id: OTHER, is_anonymous: false }],
+    ['a user still anonymous', { id: GUEST, is_anonymous: true }],
+    ['a user with no anonymity flag', { id: GUEST }],
+  ])(
+    'a link that returns %s: revoked, never written, guest kept',
+    async (_n, user) => {
+      exchangedAs(user)
+      const { to, res } = await get('?code=abc', LINK)
+      expect(adminSignOut).toHaveBeenCalledWith('new-at', 'local')
+      expect(to.pathname + to.search).toBe('/sign-up?google=failed')
+      expect(cookieValues(res)).toEqual({
+        [VERIFIER]: '',
+        'es-google-flow': '',
+      })
+    },
+  )
+
+  it.each([
+    ['identity_already_exists', 'taken'],
+    ['email_exists', 'email'],
+  ])(
+    'a refused link (%s) returns to the guest’s page as %s',
+    async (code, outcome) => {
+      const { to, res } = await get(
+        `?error=invalid_request&error_code=${code}&error_description=Identity+is+already+linked`,
+        LINK,
+      )
+      expect(to.pathname + to.search).toBe(`/sign-up?google=${outcome}`)
+      expect(exchangeCodeForSession).not.toHaveBeenCalled()
+      expect(cookieValues(res)).toEqual({ 'es-google-flow': '' })
+    },
+  )
+
+  it.each([
+    ['a cancel at Google', '?error=access_denied&error_description=denied'],
+    ['a repeated code', '?code=a&code=b'],
+    ['no code', ''],
+    [
+      'a repeated error code',
+      '?error=x&error_code=email_exists&error_code=email_exists',
+    ],
+  ])('%s changes nothing', async (_n, query) => {
+    const { to, res } = await get(query, LINK)
+    expect(to.pathname + to.search).toBe('/sign-up?google=failed')
+    expect(exchangeCodeForSession).not.toHaveBeenCalled()
+    expect(cookieValues(res)).toEqual({ 'es-google-flow': '' })
+  })
+
+  it('a sign-in that fails returns to /sign-in, session untouched', async () => {
+    exchangeCodeForSession.mockImplementationOnce(async (_, setAll) => {
+      setAll([removed(VERIFIER)], {})
+      return { data: { session: null, user: null }, error: new Error('bad') }
+    })
+    const { to, res } = await get('?code=abc', SIGN_IN)
+    expect(to.pathname + to.search).toBe('/sign-in?google=failed')
+    expect(cookieValues(res)).toEqual({ [VERIFIER]: '', 'es-google-flow': '' })
+  })
+
+  it('an unreadable flow cookie is cleared and the code handled as before', async () => {
+    const { to, res } = await get(
+      '?code=abc&next=%2Fgroups',
+      'es-google-flow=%7Bbad',
+    )
+    expect(to.pathname).toBe('/groups')
+    expect(cookieValues(res)['es-google-flow']).toBe('')
+  })
+
+  it('an email link under a stale flow cookie still goes to /auth/confirm', async () => {
+    const { to, res } = await get(`?token_hash=${HASH}&type=signup`, LINK)
+    expect(to.pathname).toBe('/auth/confirm')
+    expect(exchangeCodeForSession).not.toHaveBeenCalled()
+    expect(cookieValues(res)).toEqual({ 'es-google-flow': '' })
+  })
+
+  it('a reset code under a stale sign-in cookie still sets a password', async () => {
+    exchangeCodeForSession.mockResolvedValueOnce({
+      data: { redirectType: 'recovery', session, user: { id: OTHER } },
+      error: null,
+    })
+    const { to } = await get('?code=abc', SIGN_IN)
+    expect(to.pathname).toBe('/update-password')
   })
 })
