@@ -1,5 +1,10 @@
 // @vitest-environment node
-import { manageOutcomeOfError, nextSwatch, SWATCHES } from './manage'
+import {
+  manageOutcomeOfError,
+  nextSwatch,
+  settlesRequest,
+  SWATCHES,
+} from './manage'
 
 describe('manageOutcomeOfError', () => {
   it('is unknown without a response, on 5xx or with no error', () => {
@@ -10,6 +15,14 @@ describe('manageOutcomeOfError', () => {
       status: 'unknown',
     })
     expect(manageOutcomeOfError(null, 400)).toEqual({ status: 'unknown' })
+  })
+
+  it('is unknown on a rate limit or a timeout (it says nothing yet)', () => {
+    for (const status of [429, 408]) {
+      expect(manageOutcomeOfError({ message: '' }, status)).toEqual({
+        status: 'unknown',
+      })
+    }
   })
 
   it.each([
@@ -91,5 +104,40 @@ describe('SWATCHES', () => {
     expect(nextSwatch([])).toBe(SWATCHES[0].hex)
     expect(nextSwatch([SWATCHES[0].hex.toLowerCase()])).toBe(SWATCHES[1].hex)
     expect(nextSwatch(SWATCHES.map((s) => s.hex))).toBe(SWATCHES[0].hex)
+  })
+})
+
+describe('settlesRequest', () => {
+  const rejected = (code: string) =>
+    ({ status: 'rejected', code, message: 'x' }) as const
+
+  it('a save or a refusal from the RPC settles the request', () => {
+    expect(
+      settlesRequest({
+        status: 'saved',
+        result: {},
+      }),
+    ).toBe(true)
+    for (const code of [
+      'GROUP_LIMIT',
+      'NAME_INVALID',
+      'DUPLICATE_NAME',
+      'IDEMPOTENCY_CONFLICT',
+      'STALE_REVISION',
+    ]) {
+      expect(settlesRequest(rejected(code))).toBe(true)
+    }
+  })
+
+  it('unknown, or a refusal that never reached the RPC, keeps it open', () => {
+    expect(settlesRequest({ status: 'unknown' })).toBe(false)
+    for (const code of [
+      'NOT_AUTHENTICATED',
+      'SESSION_CHANGED',
+      'BAD_REQUEST',
+      'HTTP_404',
+    ]) {
+      expect(settlesRequest(rejected(code))).toBe(false)
+    }
   })
 })

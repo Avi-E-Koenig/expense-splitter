@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { isRetryable } from '@/lib/auth/forms'
 import { manageOutcomeOfError, type ManageOutcome } from '@/lib/groups/manage'
 import { createActionClient } from '@/lib/supabase/server'
 
@@ -156,7 +157,10 @@ async function run(
   }
   try {
     const supabase = await createActionClient()
-    const { data: claims } = await supabase.auth.getClaims()
+    const { data: claims, error: claimsError } = await supabase.auth.getClaims()
+    // Auth unreachable or rate-limiting says nothing about the session:
+    // unknown, so the form keeps its request for the retry.
+    if (claimsError && isRetryable(claimsError)) return { status: 'unknown' }
     const userId = claims?.claims?.sub
     if (typeof userId !== 'string') {
       return manageOutcomeOfError({ message: 'NOT_AUTHENTICATED' }, 401)

@@ -1,7 +1,11 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import type { ManageOutcome, Rejection } from '@/lib/groups/manage'
+import {
+  settlesRequest,
+  type ManageOutcome,
+  type Rejection,
+} from '@/lib/groups/manage'
 import type { ManageResult } from '../../manage-actions'
 
 export const input =
@@ -36,10 +40,12 @@ type Action<A> = (
 ) => Promise<ManageOutcome<ManageResult>>
 
 /**
- * One write's state. A request id is kept while the outcome is unknown and
- * the arguments are unchanged, so trying again replays the same request
- * (the RPC's receipt) instead of applying it twice; any definite outcome,
- * or different arguments, gets a new id.
+ * One write's state. Each attempt gets a new request id, except while an
+ * earlier one is unconfirmed: then every retry reuses that id, whatever
+ * the arguments, until a save or a refusal from the RPC settles it
+ * (settlesRequest). The RPC replays a committed request from its receipt,
+ * and refuses changed arguments under the same id (IDEMPOTENCY_CONFLICT)
+ * rather than applying them twice.
  */
 export function useWrite<A extends { p_request_id: string }>(
   action: Action<A>,
@@ -48,15 +54,16 @@ export function useWrite<A extends { p_request_id: string }>(
   const [pending, setPending] = useState(false)
   const [rejection, setRejection] = useState<Rejection | null>(null)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  const last = useRef<{ id: string; key: string } | null>(null)
+  // The id of an attempt whose outcome is still unknown.
+  const open = useRef<string | null>(null)
 
   /** The outcome, also kept in state for the messages. */
   async function submit(
     args: Omit<A, 'p_request_id'>,
   ): Promise<ManageOutcome<ManageResult>> {
-    const key = JSON.stringify(args)
-    const id = last.current?.key === key ? last.current.id : crypto.randomUUID()
-    last.current = { id, key }
+    const id = open.current ?? crypto.randomUUID()
+    // Unconfirmed until an answer settles it (a throw leaves it so).
+    open.current = id
     setPending(true)
     setRejection(null)
     setUnconfirmed(false)
@@ -65,11 +72,8 @@ export function useWrite<A extends { p_request_id: string }>(
         ...args,
         p_request_id: id,
       } as A)
-      if (outcome.status === 'unknown') {
-        setUnconfirmed(true)
-        return outcome
-      }
-      last.current = null
+      if (settlesRequest(outcome)) open.current = null
+      if (outcome.status === 'unknown') setUnconfirmed(true)
       if (outcome.status === 'rejected') setRejection(outcome)
       return outcome
     } catch {

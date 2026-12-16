@@ -10,6 +10,8 @@
  * request id, which the receipts replay.
  */
 
+import { unansweredStatus } from '@/lib/auth/unanswered'
+
 /** clean_name and the description check in the RPCs. */
 export const LIMITS = { groupName: 100, memberName: 80, description: 500 }
 
@@ -115,6 +117,26 @@ const MESSAGES: Record<string, { message: string; field?: ManageField }> = {
 }
 
 /**
+ * Whether an outcome settles the request it answered, so its id may be
+ * dropped. A save does; so does a refusal from the RPC itself (validation
+ * and limits run before or after the receipt check on the same arguments,
+ * and IDEMPOTENCY_CONFLICT means an earlier attempt did commit). A refusal
+ * that never reached the RPC (no session, another user, a malformed call,
+ * a bare HTTP status) says nothing about an earlier unconfirmed attempt:
+ * the id is kept, so the next retry still replays rather than duplicates.
+ */
+export function settlesRequest(outcome: ManageOutcome<unknown>): boolean {
+  if (outcome.status === 'saved') return true
+  if (outcome.status === 'unknown') return false
+  return !(NOT_FROM_RPC.has(outcome.code) || outcome.code.startsWith('HTTP_'))
+}
+const NOT_FROM_RPC = new Set([
+  'NOT_AUTHENTICATED',
+  'SESSION_CHANGED',
+  'BAD_REQUEST',
+])
+
+/**
  * The outcome of a failed RPC call. `status` is the HTTP status (0 when
  * there was no response).
  */
@@ -122,7 +144,11 @@ export function manageOutcomeOfError(
   error: RpcError | null | undefined,
   status: number,
 ): Rejection | { status: 'unknown' } {
-  if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
+  // No answer, a server fault, a timeout or a rate limit: it may have
+  // committed (or may yet be retried), never a refusal.
+  if (status === 0 || unansweredStatus(status) || !error) {
+    return { status: 'unknown' }
+  }
   const code = error.message ?? ''
   if (code === 'RESTORE_REQUIRES_ID') {
     const id = error.details ?? ''

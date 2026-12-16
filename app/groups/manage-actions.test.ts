@@ -140,6 +140,28 @@ describe('session checks', () => {
     expect(rpc).not.toHaveBeenCalled()
   })
 
+  it('is unknown when Auth can’t answer, not a lost session', async () => {
+    for (const error of [
+      { name: 'AuthRetryableFetchError', status: 0 },
+      { name: 'AuthApiError', status: 429 },
+      { name: 'AuthApiError', status: 503 },
+    ]) {
+      getClaims.mockResolvedValue({ data: null, error })
+      expect(await actions.removeMemberAction(USER, args)).toEqual({
+        status: 'unknown',
+      })
+    }
+    // A session that is really gone still says so.
+    getClaims.mockResolvedValue({
+      data: null,
+      error: { name: 'AuthSessionMissingError', status: 400 },
+    })
+    expect(await actions.removeMemberAction(USER, args)).toMatchObject({
+      code: 'NOT_AUTHENTICATED',
+    })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
   it('maps a refusal and refreshes nothing', async () => {
     rpc.mockResolvedValue({
       data: null,
