@@ -196,6 +196,74 @@ describe('canonicalSplit: what the request hash covers', () => {
   })
 })
 
+describe('canonicalSplit: GPT round 1 on #103', () => {
+  const [A, B, C] = [id(1), id(2), id(3)]
+  // Letters, so case matters: "a…" sorts after "B…" in code units.
+  const X = 'abcdef00-0000-4000-8000-000000000001'
+  const Y = 'BBCDEF00-0000-4000-8000-000000000002'
+
+  it("a percentage over 100 is the member's own bad value, not a total", () => {
+    expect(() => canonicalSplit('percentage', [A, B], ['100.01', '0'])).toThrow(
+      expect.objectContaining({ code: 'SPLIT_VALUES_INVALID', detail: A }),
+    )
+    expect(() =>
+      splitWeights('percentage', 100n, rows(['0', '100.01'])),
+    ).toThrow(
+      expect.objectContaining({ code: 'SPLIT_VALUES_INVALID', detail: id(2) }),
+    )
+  })
+
+  it('values and participants must be the same length', () => {
+    for (const values of [['1'], ['1', '2', '3']]) {
+      expect(() => canonicalSplit('shares', [A, B], values)).toThrow(
+        expect.objectContaining({
+          code: 'SPLIT_VALUES_INVALID',
+          detail: 'length',
+        }),
+      )
+    }
+  })
+
+  it('ids are compared lower-case, as Postgres prints a uuid', () => {
+    expect(canonicalSplit('shares', [Y, X], ['2', '1'])).toEqual({
+      participants: [X, Y.toLowerCase()],
+      split_values: ['1', '2'],
+    })
+    expect(canonicalSplit('shares', [Y, X], ['2', '1'])).toEqual(
+      canonicalSplit('shares', [X, Y.toLowerCase()], ['1', '2']),
+    )
+  })
+
+  it('refuses a participant listed twice, in any case', () => {
+    for (const ids of [
+      [A, A],
+      [X, X.toUpperCase()],
+    ]) {
+      expect(() => canonicalSplit('shares', ids, ['1', '1'])).toThrow(
+        expect.objectContaining({
+          code: 'PARTICIPANTS_INVALID',
+          detail: 'duplicate',
+        }),
+      )
+    }
+    expect(() => canonicalSplit('equal', [A, A], ['', ''])).toThrow(
+      expect.objectContaining({ code: 'PARTICIPANTS_INVALID' }),
+    )
+  })
+
+  it('with several bad values, names the first in input order, as splitWeights does', () => {
+    const ids = [C, A, B]
+    const values = ['x', 'y', '1']
+    expect(() => canonicalSplit('shares', ids, values)).toThrow(
+      expect.objectContaining({ detail: C }),
+    )
+    const sameRows = ids.map((i, n) => ({ id: i, order: n, value: values[n]! }))
+    expect(() => splitWeights('shares', 0n, sameRows)).toThrow(
+      expect.objectContaining({ detail: C }),
+    )
+  })
+})
+
 describe('splitArgsShape', () => {
   const base = { p_participant_ids: [id(1), id(2)] }
   it('equal (no keys) or a full non-equal pair', () => {
