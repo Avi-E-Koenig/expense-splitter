@@ -12,6 +12,7 @@ const {
   browserSupabaseConfig,
   canUsePrivileged,
   credentialNames,
+  supabaseAdminConfig,
   deployEnvProblems,
   health,
   publicCredentialNames,
@@ -237,6 +238,50 @@ describe('canUsePrivileged', () => {
         NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
       }),
     ).toBe(false)
+  })
+})
+
+describe('supabaseAdminConfig', () => {
+  const SECRET = 'sb_secret_x'
+  const local = { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }
+  const production = {
+    VERCEL_ENV: 'production',
+    NEXT_PUBLIC_SUPABASE_URL: PROD_URL,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: KEY,
+  }
+
+  it('gives the URL and secret key where privileged code may run', () => {
+    expect(
+      supabaseAdminConfig({ ...production, SUPABASE_SECRET_KEY: SECRET }),
+    ).toEqual({ url: PROD_URL, key: SECRET })
+    expect(
+      supabaseAdminConfig({ ...local, SUPABASE_SECRET_KEY: SECRET }),
+    ).toEqual({ url: 'http://127.0.0.1:54321', key: SECRET })
+  })
+
+  it('throws without a secret key, or with something else in its place', () => {
+    expect(() => supabaseAdminConfig(production)).toThrow(
+      'SUPABASE_SECRET_KEY missing or not a secret key',
+    )
+    expect(() =>
+      supabaseAdminConfig({ ...production, SUPABASE_SECRET_KEY: KEY }),
+    ).toThrow('SUPABASE_SECRET_KEY missing or not a secret key')
+  })
+
+  it('throws wherever privileged code may not run, naming no value', () => {
+    for (const env of [
+      { VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      { NEXT_PUBLIC_SUPABASE_URL: STAGING_URL },
+      { VERCEL: '1', ...local },
+    ]) {
+      let message = ''
+      try {
+        supabaseAdminConfig({ ...env, SUPABASE_SECRET_KEY: SECRET })
+      } catch (e) {
+        message = (e as Error).message
+      }
+      expect(message).toBe('Privileged Supabase access is not allowed here')
+    }
   })
 })
 
