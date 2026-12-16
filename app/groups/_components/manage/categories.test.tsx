@@ -168,19 +168,37 @@ describe('CategoriesManager: adding', () => {
     ).toBeVisible()
   })
 
-  it('the limit reached meanwhile shows the server’s message', async () => {
+  it('the limit reached meanwhile: the form stays off until a refresh shows room', async () => {
+    const own = (n: number): GroupCategory[] =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+        name: `C${i}`,
+        icon: 'zap',
+        own: true,
+      }))
     action.createCategoryAction.mockResolvedValue({
       status: 'rejected',
       code: 'CATEGORY_LIMIT',
       message:
         'This group has 50 custom categories, the most allowed. Delete one first.',
     })
-    render(<CategoriesManager {...props} />)
-    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'X')
-    await userEvent.click(screen.getByRole('button', { name: 'Add category' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This group has 50 custom categories, the most allowed. Delete one first.',
+    const { rerender } = render(
+      <CategoriesManager {...props} categories={own(49)} counts={{}} />,
     )
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await userEvent.type(name, 'X')
+    await userEvent.click(screen.getByRole('button', { name: 'Add category' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/50 custom/)
+    expect(refresh).toHaveBeenCalled()
+    // Still the old snapshot (49): no second try against a full group.
+    expect(name).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add category' })).toBeDisabled()
+    // The refresh shows 50: full.
+    rerender(<CategoriesManager {...props} categories={own(50)} counts={{}} />)
+    expect(name).toBeDisabled()
+    // Someone deleted meanwhile: room again.
+    rerender(<CategoriesManager {...props} categories={own(48)} counts={{}} />)
+    expect(name).toBeEnabled()
   })
 })
 

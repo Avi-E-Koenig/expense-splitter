@@ -191,7 +191,7 @@ export function CategoriesManager({
       <AddCategory
         userId={userId}
         groupId={groupId}
-        full={own.length >= CATEGORY_LIMIT}
+        ownCount={own.length}
         onAdded={(name) => setSaid({ text: `Added “${name}”.`, focus: false })}
         onEdit={() => setSaid((s) => (s.text ? { text: '', focus: false } : s))}
       />
@@ -271,14 +271,14 @@ const CHANGED =
 function AddCategory({
   userId,
   groupId,
-  full,
+  ownCount,
   onAdded,
   onEdit,
 }: {
   userId: string
   groupId: string
-  /** The group has CATEGORY_LIMIT of its own: nothing more can be added. */
-  full: boolean
+  /** How many categories of its own the group has, as this page read it. */
+  ownCount: number
   onAdded: (name: string) => void
   onEdit: () => void
 }) {
@@ -289,6 +289,12 @@ function AddCategory({
   const [icon, setIcon] = useState('ellipsis')
   const [nameError, setNameError] = useState<string>()
   const create = useWrite(createCategoryAction, userId)
+  // CATEGORY_LIMIT came back while the page still showed room: the count
+  // it was refused at. Adding stays off until a refresh shows another
+  // count (room again after a delete, or full).
+  const [refusedAt, setRefusedAt] = useState<number | null>(null)
+  const full = ownCount >= CATEGORY_LIMIT
+  const blocked = full || refusedAt === ownCount
   // The name field takes focus after a send, but it is disabled while the
   // send is pending: focus it once that's over.
   const refocus = useRef(false)
@@ -323,6 +329,12 @@ function AddCategory({
       setName('')
       onAdded(trimmed)
       router.refresh()
+    } else if (
+      outcome.status === 'rejected' &&
+      outcome.code === 'CATEGORY_LIMIT'
+    ) {
+      setRefusedAt(ownCount)
+      router.refresh()
     }
     // Saved: ready for the next one. Refused: back to the name, unless
     // the icon was the problem. Once the form is enabled again.
@@ -345,7 +357,7 @@ function AddCategory({
           allowed. Delete one to add another.
         </p>
       )}
-      <fieldset disabled={full || create.pending} className="contents">
+      <fieldset disabled={blocked || create.pending} className="contents">
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-name`} className="text-sm font-semibold">
             Name
@@ -403,7 +415,7 @@ function AddCategory({
       />
       <button
         type="submit"
-        disabled={full || create.pending}
+        disabled={blocked || create.pending}
         className={`${primary} self-start`}
       >
         {create.pending ? 'Adding…' : 'Add category'}
