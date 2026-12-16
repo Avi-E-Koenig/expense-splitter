@@ -950,9 +950,10 @@ describe('editing an expense', () => {
       `expense-splitter:edit-expense:${dinner.id}:${ctx.userId}:${ctx.groupId}:${stored.p_request_id}`,
       JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
     )
-    actions.update.mockReturnValue(new Promise(() => {}))
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
     nav.search = `edit=${dinner.id}`
-    render(<Page activity={snapshot} settle />)
+    const { rerender } = render(<Page activity={snapshot} settle />)
     const before = yourBalance().textContent
     const nets = screen.getByTestId('settle-nets').textContent
     const suggestions = screen.getByRole('region', {
@@ -968,6 +969,62 @@ describe('editing an expense', () => {
     // Still in flight: the row's controls wait for it.
     await openRow(user, 'Dinner')
     expect(screen.getByRole('button', { name: 'Edit Dinner' })).toBeDisabled()
+    // Saved: with no row to show, editing stays blocked until the snapshot
+    // has it, so focus can't go to the disabled Edit: the Activity heading.
+    await act(async () =>
+      resolve({
+        status: 'saved',
+        result: {
+          expense_id: dinner.id,
+          replayed: false,
+          ledger_revision: '6',
+          currency: 'USD',
+          amount_minor: '9000',
+          group_amount_minor: '9000',
+          version: 3,
+          shares: [],
+        },
+      }),
+    )
+    expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    nav.search = ''
+    rerender(<Page activity={snapshot} settle />)
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus(),
+    )
+    const edit = screen.getByRole('button', { name: 'Edit Dinner' })
+    expect(edit).toBeDisabled()
+    expect(edit).toHaveAccessibleDescription('Saving changes to this expense…')
+    // The snapshot reaches revision 6: editing is available again.
+    const reconciled = snapshot.map((a) =>
+      a.id === dinner.id ? { ...dinner, amount: 9000n, version: 3 } : a,
+    )
+    rerender(<Page activity={reconciled} revision="6" settle />)
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toBeEnabled()
+  })
+
+  it('a stale ?edit= link to an expense whose delete was acknowledged says it is gone', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValue({
+      status: 'deleted',
+      result: { expense_id: dinner.id, replayed: false, ledger_revision: '6' },
+    })
+    const { rerender } = render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    await waitFor(() => expect(actions.deleteExpense).toHaveBeenCalled())
+    // Before the snapshot (still at 5) catches up.
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(sheet).toHaveTextContent(
+      'This expense no longer exists. Someone may have deleted it.',
+    )
+    expect(within(sheet).queryByLabelText('Amount')).toBeNull()
+    expect(
+      within(sheet).queryByRole('button', { name: 'Save changes' }),
+    ).toBeNull()
   })
 
   it('the settle form caps payments with the same overlaid balances the suggestions use', async () => {

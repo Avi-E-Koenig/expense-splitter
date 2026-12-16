@@ -442,6 +442,9 @@ export function LedgerEditProvider({
 /** In the document, not hidden or inert, not inside a collapsed row. */
 function reachable(el: HTMLElement): boolean {
   if (!el.isConnected || el.closest('[hidden], [inert]')) return false
+  // A disabled button takes no focus (Edit while its saved edit can't be
+  // shown yet): the caller falls back to the Activity heading.
+  if (el.matches(':disabled')) return false
   const details = el.closest('details')
   if (details && !details.open && !el.closest('summary')) return false
   return true
