@@ -15,10 +15,10 @@ import { money } from '@/lib/dashboard/present'
 import { expensesByCategory } from '@/lib/groups/categories'
 import { SUPPORTED_CURRENCIES } from '@/lib/money/currencies'
 import { isUuid } from '@/lib/uuid'
-import { Avatar } from '../../_components/money'
 import { CategoriesManager } from '../../_components/manage/categories-manager'
 import { DeleteGroup } from '../../_components/manage/delete-group'
 import { GroupDetailsForm } from '../../_components/manage/group-details-form'
+import { ReadOnlySettings } from '../../_components/manage/read-only-settings'
 import {
   MembersManager,
   type ManagedMember,
@@ -155,67 +155,10 @@ async function Settings({
         </>
       ) : (
         <>
-          <ReadOnly group={group} members={managed} />
+          <ReadOnlySettings group={group} members={managed} />
           {categoriesManager}
         </>
       )}
     </div>
-  )
-}
-
-function ReadOnly({
-  group,
-  members,
-}: {
-  group: { name: string; description: string | null; currency: string }
-  members: ManagedMember[]
-}) {
-  const shown = members.filter((m) => !m.removed)
-  return (
-    <>
-      <p className="rounded-md bg-bg-secondary p-3 text-sm">
-        Only the group’s owner can change its details and members, or delete it.
-        Anyone in the group can add and delete categories.
-      </p>
-      <section
-        aria-labelledby="details"
-        className="space-y-2 rounded-xl border border-border bg-surface p-4"
-      >
-        <h2 id="details" className="text-xl font-semibold">
-          Details
-        </h2>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-          <dt className="font-semibold">Name</dt>
-          <dd className="[overflow-wrap:anywhere]">{group.name}</dd>
-          {group.description && (
-            <>
-              <dt className="font-semibold">Description</dt>
-              <dd className="[overflow-wrap:anywhere]">{group.description}</dd>
-            </>
-          )}
-          <dt className="font-semibold">Currency</dt>
-          <dd>{group.currency}</dd>
-        </dl>
-      </section>
-      <section
-        aria-labelledby="members"
-        className="space-y-2 rounded-xl border border-border bg-surface p-4"
-      >
-        <h2 id="members" className="text-xl font-semibold">
-          Members
-        </h2>
-        <ul className="space-y-2">
-          {shown.map((m) => (
-            <li key={m.id} className="flex items-center gap-3">
-              <Avatar name={m.name} color={m.color} size="size-8" />
-              <span className="[overflow-wrap:anywhere]">
-                {m.name}
-                {m.isYou && ' (you)'}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </>
   )
 }

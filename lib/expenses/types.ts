@@ -12,6 +12,11 @@ export interface EntryMember {
   name: string
   order: number
   active: boolean
+  /**
+   * Their account was deleted (#28): still choosable, but not ticked in a
+   * new expense's default split (Avi, 2026-12-16).
+   */
+  accountDeleted?: boolean
 }
 
 export interface EntryCategory {

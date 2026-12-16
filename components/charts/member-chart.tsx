@@ -5,6 +5,7 @@ import { useId } from 'react'
 import { memberLabels, money, moneyAxis, toMajor } from '@/lib/charts/format'
 import { linearScale } from '@/lib/charts/scale'
 import type { MemberContribution } from '@/lib/charts/shape'
+import { DELETED_ACCOUNT_MARK, memberName } from '@/lib/dashboard/present'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { ChartFrame, DataTable, Tooltip } from './chart-frame'
 import { useDataPoints, useWidth } from './use-data-points'
@@ -50,8 +51,8 @@ export function MemberChart({
   const label = (mark: number) => {
     const r = rows[Math.floor(mark / 2)]
     return mark % 2 === 0
-      ? [r.name, `Paid ${money(r.paid, currency, locale)}`]
-      : [r.name, `Share ${money(r.share, currency, locale)}`]
+      ? [memberName(r), `Paid ${money(r.paid, currency, locale)}`]
+      : [memberName(r), `Share ${money(r.share, currency, locale)}`]
   }
   const barY = (mark: number) =>
     M.top + Math.floor(mark / 2) * ROW + 8 + (mark % 2) * (BAR + 4)
@@ -63,14 +64,15 @@ export function MemberChart({
   )
   const summary =
     fronted && fronted.paid > fronted.share
-      ? `${fronted.name} fronted the most: paid ${money(fronted.paid, currency, locale)} against a ${money(fronted.share, currency, locale)} share.`
+      ? `${memberName(fronted)} fronted the most: paid ${money(fronted.paid, currency, locale)} against a ${money(fronted.share, currency, locale)} share.`
       : 'Everyone paid exactly their share.'
 
   // Distinct short labels; the export (which has no tooltips) gets a key
-  // with the full name of every member whose label was cut.
+  // with the full name of every member whose label was cut. A deleted
+  // account's mark (#28) is a second axis line, never cut.
   const labels = memberLabels(rows.map((r) => r.name))
   const key = rows.flatMap((r, i) =>
-    labels[i] === r.name ? [] : [{ label: `${labels[i]}: ${r.name}` }],
+    labels[i] === r.name ? [] : [{ label: `${labels[i]}: ${memberName(r)}` }],
   )
 
   return (
@@ -89,7 +91,7 @@ export function MemberChart({
           caption="Paid vs share per member"
           columns={['Member', 'Paid', 'Share']}
           rows={rows.map((r) => [
-            r.removed ? `${r.name} (removed)` : r.name,
+            r.removed ? `${memberName(r)} (removed)` : memberName(r),
             money(r.paid, currency, locale),
             money(r.share, currency, locale),
           ])}
@@ -171,11 +173,20 @@ export function MemberChart({
                 key={r.memberId}
                 x={M.left - 10}
                 y={M.top + i * ROW + 8 + BAR + 2}
-                dy="0.32em"
+                dy={r.accountDeleted ? '-0.3em' : '0.32em'}
                 textAnchor="end"
                 className="fill-text-primary text-sm"
               >
                 {labels[i]}
+                {r.accountDeleted && (
+                  <tspan
+                    x={M.left - 10}
+                    dy="1.3em"
+                    className="fill-text-secondary text-xs"
+                  >
+                    {DELETED_ACCOUNT_MARK}
+                  </tspan>
+                )}
               </text>
             ))}
           </g>

@@ -304,6 +304,47 @@ describe('add expense', () => {
     ).toBeNull()
   })
 
+  it('an untouched split drops members whose accounts were deleted since (#28)', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(screen.getByText(/split equally/))
+    const box = (name: string) => screen.getByRole('checkbox', { name })
+    expect(box('Ben')).toBeChecked()
+    const gone = {
+      ...ctx,
+      members: ctx.members.map((m) =>
+        m.id === ALEX ? m : { ...m, accountDeleted: true },
+      ),
+    }
+    rerender(<Page context={gone} />)
+    expect(box('Alex')).toBeChecked()
+    expect(box('Ben')).not.toBeChecked()
+    expect(box('Cara')).not.toBeChecked()
+    // Still choosable; a pick then sticks through the next refresh.
+    await user.click(box('Ben'))
+    rerender(<Page context={{ ...gone }} />)
+    expect(box('Ben')).toBeChecked()
+  })
+
+  it('a split the user changed keeps their picks when an account is deleted (#28)', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(screen.getByText(/split equally/))
+    await user.click(screen.getByRole('checkbox', { name: 'Cara' }))
+    rerender(
+      <Page
+        context={{
+          ...ctx,
+          members: ctx.members.map((m) =>
+            m.id === BEN ? { ...m, accountDeleted: true } : m,
+          ),
+        }}
+      />,
+    )
+    expect(screen.getByRole('checkbox', { name: 'Ben' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Cara' })).not.toBeChecked()
+  })
+
   it("an untouched date follows today's move to the browser's date", async () => {
     const user = userEvent.setup()
     const { rerender } = render(<Page />)

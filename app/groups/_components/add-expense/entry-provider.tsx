@@ -217,6 +217,10 @@ function EntryState({
   // Whether the draft's date is still the default (today). Only then does
   // it follow a change of "today"; a restored or picked date never moves.
   const dateDefaulted = useRef(true)
+  // Whether the split (participants, method, inputs) is still the default.
+  // Only then does it follow a refreshed group: a member whose account was
+  // deleted since (#28) drops out of the default, as in a fresh draft.
+  const splitDefaulted = useRef(true)
   // False once this page's state is gone (another group, sign-out): a save
   // that answers late still settles its own storage record (settle closes
   // over its own ctx), but must not navigate or move focus.
@@ -245,6 +249,7 @@ function EntryState({
       setDraft(draftFromRequest(stored.args, ctx))
       if (stored.args.p_split_type) setSplitOpen(true)
       dateDefaulted.current = false
+      splitDefaulted.current = false
       setUnconfirmed(stored.args)
       edited.current = false
       setPending([
@@ -317,12 +322,15 @@ function EntryState({
     const active = new Set(ctx.members.filter((m) => m.active).map((m) => m.id))
     setDraft((d) => {
       if (unconfirmedRef.current && !edited.current) return d
-      const participantIds = d.participantIds.filter((id) => active.has(id))
+      const participantIds = splitDefaulted.current
+        ? defaultDraft(ctx, null).participantIds
+        : d.participantIds.filter((id) => active.has(id))
       const payerId = active.has(d.payerId) ? d.payerId : ctx.meId
       const categoryId = ctx.categories.some((c) => c.id === d.categoryId)
         ? d.categoryId
         : defaultDraft(ctx, null).categoryId
       return participantIds.length === d.participantIds.length &&
+        participantIds.every((id, i) => id === d.participantIds[i]) &&
         payerId === d.payerId &&
         categoryId === d.categoryId
         ? d
@@ -394,6 +402,12 @@ function EntryState({
       if (inFlight.current) return
       edited.current = true
       if (field === 'occurredOn') dateDefaulted.current = false
+      if (
+        field === 'participantIds' ||
+        field === 'splitType' ||
+        field === 'splitInputs'
+      )
+        splitDefaulted.current = false
       setDraft((d) => ({ ...d, [field]: value }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
@@ -421,6 +435,7 @@ function EntryState({
     (type: SplitType) => {
       if (inFlight.current) return
       edited.current = true
+      splitDefaulted.current = false
       setDraft((d) => ({
         ...d,
         splitType: type,
@@ -531,6 +546,7 @@ function EntryState({
       // when this save was sent: midnight may have passed meanwhile (#65).
       setDraft({ ...defaultDraft(latestCtx.current, args.p_category_id) })
       dateDefaulted.current = true
+      splitDefaulted.current = true
       setErrors({})
       setFormMessage(null)
       setStale(false)
@@ -561,6 +577,7 @@ function EntryState({
       // and must not drift (an untouched Try again resends it as stored).
       // Only a fresh draft after a save defaults it again.
       dateDefaulted.current = false
+      splitDefaulted.current = false
       setPending((rows) => [
         ...rows.filter((r) => r.requestId !== args.p_request_id),
         { requestId: args.p_request_id, args, state: 'saving' },

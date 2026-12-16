@@ -572,3 +572,125 @@ describe('GroupNav', () => {
     ).toHaveAttribute('aria-expanded', 'false')
   })
 })
+
+describe('a deleted account (#28)', () => {
+  // delete_account_data keeps the member, name only: not removed.
+  const withDeleted = [
+    ...members.filter((m) => m.id !== 'taylor'),
+    member('taylor', 'Taylor Kim', { accountDeleted: true, sortOrder: 2 }),
+  ]
+  const theirs: ExpenseItem = {
+    ...expense,
+    payerId: 'taylor',
+    splits: [
+      { expenseId: 'e1', memberId: 'alex', share: 1200n, owed: 804n },
+      { expenseId: 'e1', memberId: 'taylor', share: 1200n, owed: 804n },
+    ],
+  }
+
+  it('marks them as payer, in the shares and as not in the split', async () => {
+    const { rerender } = render(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withDeleted}
+        activity={[theirs]}
+      />,
+    )
+    const row = screen.getAllByRole('listitem')[0]
+    expect(row).toHaveTextContent('paid by Taylor Kim (deleted account)')
+    await userEvent.click(screen.getByText('Osaka Castle entry'))
+    const shares = within(
+      screen.getByRole('list', { name: 'Shares' }),
+    ).getAllByRole('listitem')
+    expect(shares.map((s) => s.textContent)).toEqual([
+      'Alex Chen (you)¥1,200 (converted: ≈ $8.04)',
+      'Taylor Kim (deleted account)¥1,200 (converted: ≈ $8.04)',
+    ])
+
+    rerender(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withDeleted}
+        activity={[expense]}
+      />,
+    )
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(
+      'Not in this split: Taylor Kim (deleted account)',
+    )
+  })
+
+  it('marks them on a settlement, either way round', () => {
+    render(
+      <ActivityList
+        locale="en-US"
+        group={group}
+        members={withDeleted}
+        activity={[
+          { ...settlement, id: 's2', from: 'taylor', to: 'alex' },
+          { ...settlement, id: 's3', from: 'jordan', to: 'taylor' },
+        ]}
+      />,
+    )
+    const rows = screen.getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent(
+      'Taylor Kim (deleted account) paid Alex Chen (you)',
+    )
+    expect(rows[1]).toHaveTextContent(
+      'Jordan Park paid Taylor Kim (deleted account)',
+    )
+  })
+
+  it('marks them in the member balances, removed or not', () => {
+    const { rerender } = render(
+      <MemberBalances
+        locale="en-US"
+        group={group}
+        members={withDeleted}
+        balances={map(
+          balance('alex', { paid: 300n, owed: 200n }),
+          balance('jordan', { paid: 0n, owed: 100n }),
+          balance('taylor'),
+        )}
+      />,
+    )
+    const list = screen.getByRole('region', { name: 'Member balances' })
+    expect(within(list).getAllByRole('listitem')[2]).toHaveTextContent(
+      'Taylor Kim (deleted account)settled up',
+    )
+
+    const removed = withDeleted.map((m) =>
+      m.id === 'taylor' ? { ...m, removed: true } : m,
+    )
+    rerender(
+      <MemberBalances
+        locale="en-US"
+        group={group}
+        members={removed}
+        balances={map(
+          balance('alex', { paid: 300n, owed: 200n }),
+          balance('jordan', { paid: 0n, owed: 200n }),
+          balance('taylor', { owed: 0n, paid: 100n }),
+        )}
+      />,
+    )
+    expect(within(list).getAllByRole('listitem')[2]).toHaveTextContent(
+      'Taylor Kim (deleted account) (removed)',
+    )
+  })
+
+  it('names them, marked, in the header’s member list', () => {
+    render(
+      <GroupHeader
+        locale="en-US"
+        group={group}
+        members={withDeleted}
+        activity={[]}
+      />,
+    )
+    expect(screen.getByRole('banner')).toHaveTextContent(
+      '3 members: Alex Chen, Jordan Park, Taylor Kim (deleted account)',
+    )
+  })
+})

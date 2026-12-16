@@ -122,4 +122,19 @@ describe('groupExpensesCsv', () => {
     )
     expect(lines[3]).toBe('')
   })
+
+  it('keeps a deleted account’s stored name, marked, in its column and as payer (#28)', () => {
+    const members = [
+      member(1, 'Alex'),
+      { ...member(2, 'Ben'), accountDeleted: true },
+    ]
+    const csv = groupExpensesCsv(members, [expense({ payerId: id(2) })])
+    const lines = csv.replace(/^\uFEFF/, '').split('\r\n')
+    expect(lines[0]).toBe(
+      'Date,Description,Amount,Currency,Category,Paid by,Split type,Alex,Ben (deleted account)',
+    )
+    expect(lines[1]).toBe(
+      '2024-03-20,Dinner,30.00,USD,Food & Drink,Ben (deleted account),Equal,15.00,15.00',
+    )
+  })
 })

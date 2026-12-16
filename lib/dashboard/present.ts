@@ -57,6 +57,33 @@ export function formatDay(day: string): string {
   return dayFormat.format(new Date(`${day}T00:00:00Z`))
 }
 
+/**
+ * #28: a member whose account was deleted stays in history by name only,
+ * marked in words (so the mark is part of the accessible name, never a
+ * colour alone). Every surface that names a member uses this mark.
+ */
+export const DELETED_ACCOUNT_MARK = '(deleted account)'
+
+/** A member's name as shown, with the deleted-account mark if any. */
+export function memberName(m: {
+  name: string
+  accountDeleted?: boolean
+}): string {
+  return m.accountDeleted ? `${m.name} ${DELETED_ACCOUNT_MARK}` : m.name
+}
+
+/** A member in a list of everyone (the filters): who is you or removed. */
+export function memberLabel(m: {
+  name: string
+  isYou: boolean
+  removed: boolean
+  accountDeleted?: boolean
+}): string {
+  if (m.isYou) return `${m.name} (you)`
+  if (m.removed) return `${memberName(m)} (removed)`
+  return memberName(m)
+}
+
 export function initials(name: string): string {
   return name
     .trim()

@@ -3,6 +3,7 @@
  * file's name. The writing itself is expenses-csv.ts (#60).
  */
 import type { DashboardFilters } from '@/lib/dashboard/filters'
+import { memberName } from '@/lib/dashboard/present'
 import type { ExpenseItem, Member } from '@/lib/dashboard/rows'
 import { expensesToCsv } from './expenses-csv'
 
@@ -10,6 +11,10 @@ import { expensesToCsv } from './expenses-csv'
  * The expenses as CSV, in the order given (the page's: newest first, after
  * the active filters). A share column for every active member, and for a
  * removed member only when they pay or share in an exported expense.
+ *
+ * A deleted account (#28) keeps its stored name with " (deleted account)"
+ * appended, in its column header and in Paid by, as the app shows it: a
+ * spreadsheet has no other way to tell that member apart.
  */
 export function groupExpensesCsv(
   members: readonly Member[],
@@ -23,7 +28,7 @@ export function groupExpensesCsv(
   return expensesToCsv({
     members: members
       .filter((m) => !m.removed || appear.has(m.id))
-      .map((m) => ({ id: m.id, name: m.name })),
+      .map((m) => ({ id: m.id, name: memberName(m) })),
     expenses: expenses.map((e) => ({
       occurredOn: e.occurredOn,
       description: e.description,

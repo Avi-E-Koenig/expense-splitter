@@ -29,7 +29,8 @@ export type ChartSettlement = Pick<
 
 export type ChartActivity = ChartExpense | ChartSettlement
 
-export type ChartMember = Pick<Member, 'id' | 'name' | 'removed'>
+export type ChartMember = Pick<Member, 'id' | 'name' | 'removed'> &
+  Partial<Pick<Member, 'accountDeleted'>>
 
 /**
  * The dashboard's active filters (#14), all combinable. Dates are inclusive
