@@ -178,3 +178,43 @@ export function updatePasswordOutcome(
       return { message: GENERIC_ERROR }
   }
 }
+
+/**
+ * A guest asking to save their demo as an account (#18): updateUser({
+ * email }) on the anonymous user. Unlike sign-up, an address that already
+ * has an account is said plainly: the guest must sign in to it instead,
+ * and nothing is merged (D1).
+ */
+export function guestSaveOutcome(
+  e: AuthErrorLike | null,
+): { sent: true } | Failure {
+  if (!e) return { sent: true }
+  if (isSessionGone(e)) {
+    return {
+      message:
+        'Your guest session has ended, so there is no demo to save. Start a new one or sign in.',
+    }
+  }
+  switch (e.code) {
+    case 'email_exists':
+    case 'user_already_exists':
+      return {
+        fields: {
+          email:
+            'That email already has an account. Sign in to it instead; your demo stays in this browser until you do.',
+        },
+      }
+    case 'over_email_send_rate_limit':
+      return {
+        message:
+          'We sent a link moments ago. Wait a minute before asking for another.',
+      }
+    case 'validation_failed':
+    case 'email_address_invalid':
+      return { fields: { email: BAD_EMAIL } }
+    case 'over_request_rate_limit':
+      return { message: TOO_MANY }
+    default:
+      return { message: GENERIC_ERROR }
+  }
+}

@@ -5,6 +5,7 @@ import {
   RESET_SENT,
   checkEmail,
   checkNewPassword,
+  guestSaveOutcome,
   resetOutcome,
   signInOutcome,
   signUpOutcome,
@@ -142,4 +143,44 @@ describe('updatePasswordOutcome', () => {
     ).toMatchObject({ message: expect.stringMatching(/new reset link/) })
   })
   it('success', () => expect(updatePasswordOutcome(null)).toEqual({ ok: true }))
+})
+
+describe('guestSaveOutcome: a guest asks to save their demo (#18)', () => {
+  it('no error: the link is on its way', () => {
+    expect(guestSaveOutcome(null)).toEqual({ sent: true })
+  })
+  it.each(['email_exists', 'user_already_exists'])(
+    '%s: refused, never merged (D1), with a way to the other account',
+    (code) => {
+      const out = guestSaveOutcome({ code, status: 422 })
+      expect(out).toEqual({
+        fields: {
+          email: expect.stringMatching(/already has an account.*Sign in/),
+        },
+      })
+    },
+  )
+  it('a second request within a minute waits', () => {
+    expect(
+      guestSaveOutcome({ code: 'over_email_send_rate_limit', status: 429 }),
+    ).toEqual({ message: expect.stringMatching(/Wait a minute/) })
+  })
+  it.each(['validation_failed', 'email_address_invalid'])(
+    '%s: an email field error',
+    (code) => {
+      expect(guestSaveOutcome({ code, status: 400 })).toEqual({
+        fields: { email: expect.stringMatching(/name@example\.com/) },
+      })
+    },
+  )
+  it('a session that is gone says so', () => {
+    expect(guestSaveOutcome({ name: 'AuthSessionMissingError' })).toEqual({
+      message: expect.stringMatching(/guest session has ended/),
+    })
+  })
+  it('an outage is generic', () => {
+    expect(
+      guestSaveOutcome({ name: 'AuthRetryableFetchError', status: 0 }),
+    ).toEqual({ message: GENERIC_ERROR })
+  })
 })
