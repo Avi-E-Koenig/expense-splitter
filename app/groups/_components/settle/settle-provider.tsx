@@ -77,7 +77,12 @@ export type SettleNotice =
       rateNote?: string
     }
   | { kind: 'unknown' }
-  | { kind: 'rejected'; text: string }
+  | {
+      kind: 'rejected'
+      text: string
+      /** The field the refusal named: editing it makes the notice obsolete. */
+      field?: SettleField
+    }
 
 interface SettleApi {
   ctx: SettleContext
@@ -266,6 +271,8 @@ function SettleState({
     setErrors({})
     setFormMessage(null)
     setConfirmingNew(false)
+    // A refusal's "Fix it" would reopen this new draft, not the refused one.
+    setNotice((n) => (n?.kind === 'rejected' ? null : n))
     // Only when the pair (or open state) changes, not on every ctx render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pair])
@@ -417,6 +424,11 @@ function SettleState({
           ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
           : e,
       )
+      // The refusal those errors came from is obsolete with them: closing
+      // the sheet must not bring its "Not recorded … Fix it" back.
+      setNotice((n) =>
+        n?.kind === 'rejected' && n.field && stale.includes(n.field) ? null : n,
+      )
     },
     [prefill, ctx],
   )
@@ -485,7 +497,11 @@ function SettleState({
         } else {
           setFormMessage(outcome.message)
         }
-        setNotice({ kind: 'rejected', text: outcome.message })
+        setNotice({
+          kind: 'rejected',
+          text: outcome.message,
+          ...(outcome.field && { field: outcome.field }),
+        })
         setAnnouncement(`Not recorded. ${outcome.message}`)
         return
       }

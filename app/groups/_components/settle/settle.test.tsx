@@ -260,6 +260,35 @@ describe('settle up', () => {
     expect(to).toHaveAccessibleDescription(/no longer owed anything/)
   })
 
+  it('a refusal shown after closing is dropped once another pair is opened', async () => {
+    nav.search = pair(ME, ALEX)
+    action.mockResolvedValue({
+      status: 'rejected',
+      code: 'AMOUNT_EXCEEDS_BALANCE',
+      field: 'amount',
+      message: 'At most $5.00 can be settled now.',
+    })
+    const user = userEvent.setup()
+    const { rerender } = render(<Page />)
+    await user.click(submit())
+    await screen.findAllByText(/At most \$5\.00/)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page />)
+    expect(screen.getByRole('button', { name: 'Fix it' })).toBeInTheDocument()
+    // Another pair replaces the refused draft: "Fix it" would open it.
+    await user.click(screen.getByRole('button', { name: 'Pay Sam' }))
+    nav.search = pair(ME, SAM)
+    rerender(<Page />)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page />)
+    expect(
+      screen.queryByText(/Not recorded:/, { selector: 'p:not([aria-live])' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix it' })).toBeNull()
+  })
+
   it('retries an unanswered payment unchanged, under the same request id', async () => {
     nav.search = pair(ME, ALEX)
     action.mockResolvedValueOnce({ status: 'unknown' })

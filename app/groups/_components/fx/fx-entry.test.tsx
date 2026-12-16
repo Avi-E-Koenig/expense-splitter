@@ -589,6 +589,35 @@ describe('settle up in another currency', () => {
     expect(screen.queryByText(/No payment in EUR fits/)).toBeNull()
   })
 
+  it('an RPC "no payment fits" fixed by a new rate leaves no stale notice after closing', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<SettlePage />)
+    await user.selectOptions(currency(), 'EUR')
+    await user.type(screen.getByLabelText('Amount'), '1')
+    await screen.findByText('≈ $1.10')
+    settle.mockResolvedValue({
+      status: 'rejected',
+      code: 'NO_PAYMENT_FITS',
+      field: 'currency',
+      message:
+        "No payment in EUR fits this balance at this rate. Record it in the group's currency instead.",
+    })
+    await user.click(screen.getByRole('button', { name: 'Record payment' }))
+    await waitFor(() => expect(currency()).toHaveFocus())
+    // The fix: another rate. The refusal is obsolete with its error.
+    await user.click(screen.getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.2')
+    expect(currency()).not.toHaveAccessibleDescription(/No payment/)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<SettlePage />)
+    expect(screen.queryByLabelText('Amount')).toBeNull()
+    expect(
+      screen.queryByText(/Not recorded:/, { selector: 'p:not([aria-live])' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix it' })).toBeNull()
+  })
+
   it('back to the group currency prefills the cap again', async () => {
     const user = userEvent.setup()
     render(<SettlePage />)
