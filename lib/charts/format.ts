@@ -70,19 +70,23 @@ const decimalsFor = (step: number) =>
 
 /**
  * A short axis label in major units ("$1.5K", "$0.05"), with just enough
- * decimals that neighbouring ticks `step` apart never read the same.
+ * decimals that neighbouring ticks `step` apart never read the same in
+ * en-US's thousands-based units. Other locales group differently (en-IN:
+ * lakh, 1e5; ja-JP: 万, 1e4), so `extra` adds compact decimals on top;
+ * moneyAxis raises it until the labels differ.
  */
 export function axisMoney(
   major: number,
   currency: CurrencyCode,
   step: number,
   locale: string = LOCALE,
+  extra = 0,
 ): string {
   const unit = COMPACT.find((u) => Math.abs(major) >= u) ?? 1
   const digits =
     unit === 1
       ? Math.min(minorUnits(currency), decimalsFor(step))
-      : decimalsFor(step / unit)
+      : Math.min(MAX_FRACTION_DIGITS, decimalsFor(step / unit) + extra)
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
@@ -91,6 +95,12 @@ export function axisMoney(
     maximumFractionDigits: digits,
   }).format(major)
 }
+
+/** Intl's limit on fraction digits. */
+const MAX_FRACTION_DIGITS = 20
+
+const allDifferent = (labels: string[]) =>
+  new Set(labels).size === labels.length
 
 /**
  * A money axis from zero: ticks never closer than one minor unit (no
@@ -104,10 +114,15 @@ export function moneyAxis(
 ): { ticks: number[]; labels: string[] } {
   const ticks = niceTicks(0, Math.max(0, maxMajor), count, minorStep(currency))
   const step = ticks[1] - ticks[0]
-  return {
-    ticks,
-    labels: ticks.map((t) => axisMoney(t, currency, step, locale)),
+  // The locale's compact units may be coarser than en-US's at this
+  // magnitude ($1L for both 100,000 and 120,000 in en-IN): add decimals
+  // until neighbouring labels differ.
+  let labels: string[] = []
+  for (let extra = 0; extra <= MAX_FRACTION_DIGITS; extra++) {
+    labels = ticks.map((t) => axisMoney(t, currency, step, locale, extra))
+    if (allDifferent(labels)) break
   }
+  return { ticks, labels }
 }
 
 /** 0.3333 → "33.3%", 0.0004 → "<0.1%", 0 → "0%". */
