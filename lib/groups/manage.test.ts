@@ -1,6 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
 import {
   manageOutcomeOfError,
+  RPC_REFUSALS,
   nextSwatch,
   settlesRequest,
   SWATCHES,
@@ -136,8 +138,31 @@ describe('settlesRequest', () => {
       'SESSION_CHANGED',
       'BAD_REQUEST',
       'HTTP_404',
+      'JWT expired',
+      'PGRST301',
     ]) {
       expect(settlesRequest(rejected(code))).toBe(false)
     }
+  })
+
+  it('a PostgREST 401 "JWT expired" keeps the request open', () => {
+    const outcome = manageOutcomeOfError({ message: 'JWT expired' }, 401)
+    expect(outcome.status).toBe('rejected')
+    expect(settlesRequest(outcome)).toBe(false)
+  })
+
+  it('allows exactly the codes the group-write RPCs raise, less NOT_AUTHENTICATED', () => {
+    const sql = readFileSync(
+      'supabase/migrations/20261215200005_group_writes.sql',
+      'utf8',
+    )
+    // seed_guest's own refusal lives in this file too, but no form calls it.
+    const raised = new Set(
+      [...sql.matchAll(/raise exception '([A-Z_]+)'/g)].map((m) => m[1]!),
+    )
+    raised.delete('NOT_AUTHENTICATED')
+    raised.delete('NOT_ANONYMOUS')
+    // Raised by helpers the RPCs call (clean_name, authorize_group …) too.
+    expect([...RPC_REFUSALS].sort()).toEqual([...raised].sort())
   })
 })

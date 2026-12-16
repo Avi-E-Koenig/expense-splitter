@@ -117,24 +117,50 @@ const MESSAGES: Record<string, { message: string; field?: ManageField }> = {
 }
 
 /**
+ * The refusals the group-write RPCs raise themselves
+ * (supabase/migrations/20261215200005_group_writes.sql), less
+ * NOT_AUTHENTICATED (a session problem, not an answer about the request).
+ * Each one settles a request: input checks are deterministic on the same
+ * arguments (had an earlier send committed, it passed them), limits and
+ * state checks run after the receipt lookup (a committed request would
+ * have been replayed instead), and IDEMPOTENCY_CONFLICT means an earlier
+ * send did commit. The test keeps this list in step with the migration.
+ */
+export const RPC_REFUSALS = new Set([
+  'NULL_INPUT',
+  'NAME_INVALID',
+  'DESCRIPTION_INVALID',
+  'UNSUPPORTED_CURRENCY',
+  'AVATAR_INVALID',
+  'INVALID_REVISION',
+  'NOT_OWNER',
+  'NOT_A_MEMBER',
+  'GROUP_LIMIT',
+  'MEMBER_LIMIT',
+  'DUPLICATE_NAME',
+  'RESTORE_REQUIRES_ID',
+  'MEMBER_NOT_FOUND',
+  'MEMBER_NOT_REMOVED',
+  'OWNER_MEMBER',
+  'BALANCE_NOT_ZERO',
+  'GROUP_NOT_SETTLED',
+  'STALE_REVISION',
+  'CURRENCY_LOCKED',
+  'IDEMPOTENCY_CONFLICT',
+])
+
+/**
  * Whether an outcome settles the request it answered, so its id may be
- * dropped. A save does; so does a refusal from the RPC itself (validation
- * and limits run before or after the receipt check on the same arguments,
- * and IDEMPOTENCY_CONFLICT means an earlier attempt did commit). A refusal
- * that never reached the RPC (no session, another user, a malformed call,
- * a bare HTTP status) says nothing about an earlier unconfirmed attempt:
- * the id is kept, so the next retry still replays rather than duplicates.
+ * dropped: a save, or a refusal on the allow-list above. Anything else
+ * (a PostgREST 401 "JWT expired", no session, another user, a malformed
+ * call, any unrecognised text) says nothing about an earlier unconfirmed
+ * send: the id is kept, so the next retry replays rather than duplicates.
  */
 export function settlesRequest(outcome: ManageOutcome<unknown>): boolean {
   if (outcome.status === 'saved') return true
   if (outcome.status === 'unknown') return false
-  return !(NOT_FROM_RPC.has(outcome.code) || outcome.code.startsWith('HTTP_'))
+  return RPC_REFUSALS.has(outcome.code)
 }
-const NOT_FROM_RPC = new Set([
-  'NOT_AUTHENTICATED',
-  'SESSION_CHANGED',
-  'BAD_REQUEST',
-])
 
 /**
  * The outcome of a failed RPC call. `status` is the HTTP status (0 when

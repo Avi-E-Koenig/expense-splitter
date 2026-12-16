@@ -303,6 +303,28 @@ describe('MembersManager', () => {
     expect(new Set(ids.slice(0, 3)).size).toBe(1)
     expect(ids[3]).not.toBe(ids[0])
   })
+
+  it('unknown → a PostgREST 401 "JWT expired" → the retry reuses the id', async () => {
+    action.addMemberAction
+      .mockResolvedValueOnce({ status: 'unknown' })
+      .mockResolvedValueOnce({
+        status: 'rejected',
+        code: 'JWT expired',
+        message: "That change couldn't be saved. Check it and try again.",
+      })
+      .mockResolvedValueOnce(saved({ member_id: 'm9', restored: false }))
+    renderIt()
+    await userEvent.type(screen.getByLabelText('Name'), 'Robin{Enter}')
+    await screen.findByText(/We couldn't confirm that change/)
+    await userEvent.click(screen.getByRole('button', { name: 'Add member' }))
+    await screen.findByText(
+      "That change couldn't be saved. Check it and try again.",
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Add member' }))
+    await screen.findByText('Robin added.')
+    const ids = action.addMemberAction.mock.calls.map((c) => c[1].p_request_id)
+    expect(new Set(ids).size).toBe(1)
+  })
 })
 
 describe('GroupDetailsForm', () => {
