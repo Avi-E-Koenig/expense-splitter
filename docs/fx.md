@@ -2,9 +2,11 @@
 
 Status: **contract for review**. Nothing here is built yet beyond `lib/fx/` (#50). Three PRs, all "Part of #12":
 
-1. **DB** (L1's queue, after #27, and after #76, #78 and #11, since it rewrites `save_expense` and `record_settlement`): tables, RPCs, tests.
-2. **Refresher** (L2): the route that fills the cache.
-3. **UI** (L2): preview, override, freshness, rows and details.
+1. **DB** (the schema slot, after #114): tables, RPCs, tests. It rewrites `save_expense`, `record_settlement` and `update_expense`, whose earlier changes (#76, #10's split types, #11's edits) are already on main.
+2. **Refresher**: the route that fills the cache.
+3. **UI**: preview, override, freshness, rows and details.
+
+All three are owned by one desktop worker (W20) since the laptop lanes retired.
 
 Decisions taken (orchestrator, 2026-12-16):
 
@@ -17,7 +19,7 @@ Approved (2026-12-16):
 - The `proxy.ts` matcher exclusion for `api/fx`, kept minimal and with a proxy test (orchestrator).
 - `CURRENCY_API_BASE_URL` is already gone from Vercel.
 
-Still open (Avi): provisioning the three production variables (§0).
+Done (Avi, 2026-12-16): the three production variables (§0) exist, Sensitive and Production only, checked by name in the Vercel project (values never read).
 
 No new dependency and no paid plan.
 
@@ -30,7 +32,7 @@ No new dependency and no paid plan.
 
 **Found 2026-12-16** (the orchestrator's read-only check of the Vercel project):
 
-- Production has none of the three variables the refresher needs. `docs/env-inventory.md` said "Set" for all three; that was wrong, and this PR corrects it.
+- Production had none of the three variables the refresher needs. `docs/env-inventory.md` had said "Set" for all three; main corrected that to "Not set yet", and this PR marks them set now that Avi has added them (below).
 - No app code uses a secret key today:
   - the guest seed runs as the signed-in user, through `seed_guest()`;
   - `lib/supabase/` has only the session clients (`server.ts`, `browser.ts`, `proxy.ts`);
@@ -44,7 +46,7 @@ No new dependency and no paid plan.
 
 All three are marked **Sensitive** in Vercel, which means write-only: nobody can read them back. `lib/deploy-env.ts` already fails any preview or local build that has one of them.
 
-**How Avi adds them.** These are Avi's commands. Neither the orchestrator nor any worker ever sees a value, and **a value must never be typed into a `!` command**, because `!` output lands in the conversation.
+**How Avi adds them** (done once on 2026-12-16; kept for rotation). These are Avi's commands. Neither the orchestrator nor any worker ever sees a value, and **a value must never be typed into a `!` command**, because `!` output lands in the conversation.
 
 1. **`CRON_SECRET`**: generate it straight into a private file, and pipe it from there. The value is never printed, so this one is safe as a `!` command:
    ```sh
@@ -250,11 +252,11 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
 
 - **`max_original`** is the largest original-currency minor amount `x` with `convert(x) ≤ cap` and `x ≤ 999,999,999,999,999`.
   - It comes from the closed form `floor(cap / rate)` in exact integers, then corrected by at most one step around the half-even tie, checked with `money.convert` itself.
-  - It is returned as the `AMOUNT_EXCEEDS_BALANCE` detail, **in the payment's currency**. For a group-currency payment that equals today's cap, so nothing breaks. The settle UI (and #11's code, L3) must read the detail in the payment currency from now on.
+  - It is returned as the `AMOUNT_EXCEEDS_BALANCE` detail, **in the payment's currency**. For a group-currency payment that equals today's cap, so nothing breaks. The settle UI (and #11's code) must read the detail in the payment currency from now on.
 - **`NO_PAYMENT_FITS`**: when even 1 minor unit converts above the cap, or rounds to 0, no positive payment in that currency fits. The form says so and offers the group currency.
 - **No exact-payoff promise**: a foreign payment can't promise an exact payoff. A suggestion recorded in another currency shows "about" and the remainder that rounding leaves. "Settle in full" is offered in the group currency only.
 
-## 7. UI (L2's third PR)
+## 7. UI (the third PR)
 
 - **Entry**:
   - The currency selector sits beside the amount (story 57).
