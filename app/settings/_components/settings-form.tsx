@@ -209,6 +209,9 @@ export function SettingsForm({
     event.preventDefault()
     if (pending || disabled) return
     const changes = pendingChanges(saved, effective, unconfirmed)
+    // No row yet: a theme chosen here is sent even when it equals the
+    // default baseline (System), or a local Dark would stay in effect.
+    if (!hasRow && themeTouched) changes.theme = effective.theme
     if (Object.keys(changes).length === 0) {
       setStatus({ kind: 'nothing' })
       return

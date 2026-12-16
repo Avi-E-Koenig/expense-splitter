@@ -338,27 +338,25 @@ describe('SettingsForm: no profiles row yet', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
   })
 
-  it('choosing System there is saved as System and clears the local choice', async () => {
+  it('choosing only System there is saved as System and clears the local choice', async () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'dark')
-    action.savePreferencesAction.mockResolvedValueOnce(
-      saved({ defaultCurrency: 'EUR' }),
-    )
+    document.documentElement.setAttribute('data-theme', 'dark')
+    action.savePreferencesAction.mockResolvedValueOnce(saved({}))
     renderNew()
+    // No other edit: System equals the default baseline, but it isn't
+    // what this device shows, so it must still be sent.
     await userEvent.click(screen.getByRole('radio', { name: /^System/ }))
-    await userEvent.selectOptions(
-      screen.getByLabelText('Default currency'),
-      'EUR',
-    )
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     expect(action.savePreferencesAction).toHaveBeenCalledWith('u1', {
-      p_default_currency: 'EUR',
+      p_default_currency: null,
       p_number_format: null,
-      p_theme: null,
+      p_theme: 'system',
     })
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Settings saved.',
     )
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+    expect(document.documentElement).not.toHaveAttribute('data-theme')
   })
 
   it('no local choice: System, and nothing to save until something changes', async () => {
