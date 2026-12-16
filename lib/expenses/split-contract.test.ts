@@ -15,6 +15,7 @@ import {
   splitWeights,
   type SplitRow,
   SplitError,
+  inputValueOfWire,
 } from './split-contract'
 
 const id = (n: number) =>
@@ -368,5 +369,31 @@ describe('splitInputFromSnapshot: rebuilds what was typed', () => {
       true,
     )
     expect(isSplitType('percent')).toBe(false)
+  })
+})
+
+describe('inputValueOfWire: a sent value as the snapshot stores it', () => {
+  it.each([
+    ['exact', '0', 'USD', '0.00'],
+    ['exact', '7', 'USD', '0.07'],
+    ['exact', '1000', 'USD', '10.00'],
+    ['exact', '0', 'JPY', '0'],
+    ['exact', '250', 'JPY', '250'],
+    ['percentage', '0', 'USD', '0'],
+    ['percentage', '33.30', 'USD', '33.3'],
+    ['percentage', '100', 'USD', '100'],
+    ['shares', '0', 'USD', '0'],
+    ['shares', '2', 'USD', '2'],
+  ] as const)('%s %j (%s) → %j', (type, wire, currency, want) => {
+    const got = inputValueOfWire(type, wire, currency)
+    expect(got).toBe(want)
+    // And the editor reads it back (a blank or leading zero once didn't).
+    expect(splitInputFromSnapshot(type, got, currency)).toBe(want)
+  })
+
+  it('throws on a value the server refuses', () => {
+    expect(() => inputValueOfWire('shares', '1001', 'USD')).toThrow()
+    expect(() => inputValueOfWire('percentage', '100.5', 'USD')).toThrow()
+    expect(() => inputValueOfWire('exact', '', 'USD')).toThrow()
   })
 })

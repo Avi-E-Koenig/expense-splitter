@@ -28,6 +28,7 @@ const expense = (over: Partial<ExpenseItem>): ExpenseItem => ({
   groupAmount: 3000n,
   fxRate: '1',
   splitType: 'equal',
+  version: 1,
   recurring: null,
   notes: null,
   category: { name: 'Food & Drink', icon: 'utensils' },

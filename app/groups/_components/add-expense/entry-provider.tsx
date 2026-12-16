@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react'
 import { saveExpenseAction } from '@/app/groups/[id]/expense-actions'
+import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import {
   defaultDraft,
   draftFromRequest,
@@ -50,6 +51,8 @@ import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 /** The URL that opens the form: ?add=expense (other params kept). */
 export const ADD_PARAM = 'add'
 export const ADD_VALUE = 'expense'
+/** The URL that opens the edit sheet: ?edit=<expense id> (#11). */
+export const EDIT_PARAM = 'edit'
 /** The always-present Add button: focus falls back to it on close. */
 export const ADD_BUTTON_ID = 'add-expense-button'
 
@@ -72,7 +75,9 @@ export type Notice =
   | { kind: 'unknown' }
   | { kind: 'rejected'; text: string }
 
-interface EntryApi {
+export interface EntryApi {
+  /** add (default) or edit: the form's labels follow it. */
+  mode?: 'add' | 'edit'
   ctx: EntryContext
   isOpen: boolean
   open: (invoker?: HTMLElement | null) => void
@@ -110,6 +115,24 @@ interface EntryApi {
 }
 
 const EntryContextReact = createContext<EntryApi | null>(null)
+
+/**
+ * Drives the same form with another state (the edit sheet, #11): the
+ * form only knows EntryApi.
+ */
+export function EntryApiProvider({
+  value,
+  children,
+}: {
+  value: EntryApi
+  children: ReactNode
+}) {
+  return (
+    <EntryContextReact.Provider value={value}>
+      {children}
+    </EntryContextReact.Provider>
+  )
+}
 
 export function useEntry(): EntryApi {
   const api = useContext(EntryContextReact)
@@ -319,21 +342,27 @@ function EntryState({
   const urlWith = useCallback(
     (open: boolean) => {
       const next = new URLSearchParams(params.toString())
-      if (open) next.set(ADD_PARAM, ADD_VALUE)
-      else next.delete(ADD_PARAM)
+      if (open) {
+        next.set(ADD_PARAM, ADD_VALUE)
+        // One sheet at a time: adding closes an open edit (#11).
+        next.delete(EDIT_PARAM)
+      } else next.delete(ADD_PARAM)
       const q = next.toString()
       return q ? `${pathname}?${q}` : pathname
     },
     [params, pathname],
   )
 
+  const editLock = useEditLock()
   const open = useCallback(
     (from?: HTMLElement | null) => {
+      // Opening closes the editor: not while its save is pending (#11).
+      if (!mayReplaceEditor(editLock)) return
       invoker.current = from?.id || null
       // push: Back closes the form.
       router.push(urlWith(true), { scroll: false })
     },
-    [router, urlWith],
+    [router, urlWith, editLock],
   )
 
   // Where focus goes once the sheet has closed. Moved in an effect after

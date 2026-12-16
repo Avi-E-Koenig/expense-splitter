@@ -249,6 +249,33 @@ export function splitRefusal(
   }
 }
 
+/**
+ * A sent split value (the wire's: exact in minor units, a percentage, a
+ * share count) as the snapshot's input_value will hold it: exact in major
+ * units at the currency's decimals, a percentage with trailing zeros
+ * trimmed, shares as a count. Normalized through the weight, so a blank
+ * (sent as 0) or a leading zero round-trips. Throws SplitError when the
+ * value isn't one the server takes.
+ */
+export function inputValueOfWire(
+  type: Exclude<SplitType, 'equal'>,
+  value: string,
+  currency: CurrencyCode,
+): string {
+  const w = valueWeight(type, '', value)
+  if (type === 'shares') return String(w)
+  if (type === 'percentage') {
+    const fraction = String(w % 100n)
+      .padStart(2, '0')
+      .replace(/0+$/, '')
+    return `${w / 100n}${fraction ? `.${fraction}` : ''}`
+  }
+  const decimals = minorUnits(currency)
+  if (decimals === 0) return String(w)
+  const unit = 10n ** BigInt(decimals)
+  return `${w / unit}.${String(w % unit).padStart(decimals, '0')}`
+}
+
 const NUMERIC = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/
 
 /**
