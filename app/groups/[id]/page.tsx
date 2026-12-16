@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { DashboardSkeleton } from '../_components/dashboard-skeleton'
 import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
 import {
@@ -71,10 +72,10 @@ export default function GroupPage({
   searchParams,
 }: PageProps<'/groups/[id]'>) {
   return (
-    <main>
-      <Suspense
-        fallback={<p className="text-text-secondary">Loading the group…</p>}
-      >
+    // At least a viewport tall, so the footer below starts under the fold
+    // and doesn't jump when the dashboard streams in (#95).
+    <main className="min-h-svh">
+      <Suspense fallback={<DashboardSkeleton />}>
         <Dashboard params={params} searchParams={searchParams} />
       </Suspense>
     </main>
