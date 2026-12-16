@@ -153,6 +153,11 @@ jobs:
           # admin client (#28). supabaseAdminConfig accepts it only with a
           # local Supabase URL.
           export SUPABASE_SECRET_KEY="$SECRET_KEY"
+          # A throwaway value generated per run, not a secret (#18 part
+          # B): the server signs the Google flow record with it, and
+          # auth-google.spec.ts seals test records with the same value.
+          AUTH_FLOW_SECRET="$(openssl rand -base64 32)"
+          export AUTH_FLOW_SECRET
           # Auth flows (#17) and account deletion (#28) in one shard, the
           # group dashboard (#25) in the other.
           npx playwright test ${{ matrix.specs }} --project=chromium

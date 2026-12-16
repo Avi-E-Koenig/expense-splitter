@@ -24,6 +24,9 @@ test('signed out, with the flag off, sign-in and sign-up show no Google button',
 })
 
 const FLOW = '0123456789abcdef0123456789abcdef'
+// The server's AUTH_FLOW_SECRET: CI's stack job generates a throwaway one
+// per run and exports it to both the server and this spec.
+const FLOW_SECRET = process.env.AUTH_FLOW_SECRET ?? ''
 // What supabase-js stores (JSON) as @supabase/ssr encodes it.
 const VERIFIER = `base64-${Buffer.from(JSON.stringify('e2e-verifier')).toString('base64url')}`
 
@@ -43,7 +46,10 @@ async function startedFlow(
   )
   const key = session!.name.replace(/\.0$/, '')
   const verifier = `${key}-flow-${FLOW}-code-verifier`
-  const record = { ...JSON.parse(sealGoogleFlow(flow, VERIFIER)), ...edit }
+  const record = {
+    ...JSON.parse(sealGoogleFlow(flow, VERIFIER, FLOW_SECRET)),
+    ...edit,
+  }
   await context.addCookies([
     { name: verifier, value: VERIFIER, url: baseURL! },
     {
@@ -106,6 +112,10 @@ test.describe('a guest', () => {
       context,
       baseURL,
     }) => {
+      test.skip(
+        FLOW_SECRET.length < 32,
+        'needs AUTH_FLOW_SECRET, shared with the server (CI generates one)',
+      )
       const guest = await seededGuest()
       await signInAs(context, baseURL, guest)
       const verifier = await startedFlow(
@@ -123,8 +133,8 @@ test.describe('a guest', () => {
       expect(cache).toMatch(/(^|, )no-store(,|$)/)
       const to = new URL(res.headers()['location'])
       expect(to.pathname + to.search).toBe(landing)
-      // No session cookie is written; the flow record and the verifier
-      // are gone from the browser.
+      // No session cookie is written; the flow record is gone from the
+      // browser, and so is this flow's verifier.
       const setCookie = res
         .headersArray()
         .filter((h) => h.name.toLowerCase() === 'set-cookie')
@@ -139,7 +149,9 @@ test.describe('a guest', () => {
         await context.cookies(new URL('/auth/callback', baseURL).href)
       ).map((c) => c.name)
       expect(left).not.toContain('es-google-flow')
-      expect(left).not.toContain(verifier)
+      // An edited record's flow id isn't trusted: its verifier is left.
+      if ('mode' in edit) expect(left).toContain(verifier)
+      else expect(left).not.toContain(verifier)
       // Same user, still a guest: no email came from Google.
       expect(await identityOf(context)).toMatchObject({
         id: guest.userId,
