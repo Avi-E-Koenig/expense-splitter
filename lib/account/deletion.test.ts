@@ -4,6 +4,7 @@ import {
   isConfirmed,
   isRecentSignIn,
   parseAffectedGroups,
+  rpcFailure,
   signedInAt,
 } from './deletion'
 
@@ -123,5 +124,33 @@ describe('parseAffectedGroups', () => {
     expect(parseAffectedGroups([{ ...row, unsettled: 'no' }])).toBeNull()
     expect(parseAffectedGroups([{ ...row, name: 3 }])).toBeNull()
     expect(parseAffectedGroups([{ ...row, group_id: 'x' }])).toBeNull()
+  })
+})
+
+describe('rpcFailure', () => {
+  it('is refused when the database answered with a code (rolled back)', () => {
+    expect(rpcFailure({ code: '42501', message: 'NOT_AUTHENTICATED' })).toBe(
+      'refused',
+    )
+    expect(rpcFailure({ code: '22023', message: 'PLAN_CHANGED' })).toBe(
+      'refused',
+    )
+    expect(rpcFailure({ code: '57014', message: 'canceling statement' })).toBe(
+      'refused',
+    )
+    // PostgREST refused before running it (missing function, bad JWT).
+    expect(rpcFailure({ code: 'PGRST202', message: '' })).toBe('refused')
+    expect(rpcFailure({ code: 'PGRST301', message: '' })).toBe('refused')
+  })
+
+  it('is unknown when the answer was lost or the connection broke', () => {
+    expect(rpcFailure({ code: '', message: 'TypeError: fetch failed' })).toBe(
+      'unknown',
+    )
+    expect(rpcFailure({ message: 'x' })).toBe('unknown')
+    expect(rpcFailure({ code: '502', message: 'Bad Gateway' })).toBe('unknown')
+    // Connection exceptions: the commit may have happened.
+    expect(rpcFailure({ code: '08006', message: '' })).toBe('unknown')
+    expect(rpcFailure({ code: 'PGRST001', message: '' })).toBe('unknown')
   })
 })

@@ -109,11 +109,33 @@ describe('deleteAccount', () => {
     expect(rpc).not.toHaveBeenCalled()
   })
 
-  it('stops before the Auth delete when the data step fails', async () => {
-    rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202' } })
+  it('a definite refusal: nothing deleted, no Auth delete', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: 'PGRST202', message: '' },
+    })
     const state = await submit()
     expect(state.message).toMatch(/Nothing was deleted/)
     expect(deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('a lost answer is not "nothing deleted" (GPT #4)', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: '', message: 'TypeError: fetch failed' },
+    })
+    const state = await submit()
+    expect(state.unknown).toBe(true)
+    expect(state.message).toMatch(/couldn’t confirm/)
+    expect(state.message).not.toMatch(/Nothing was deleted/)
+    expect(deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('a refusal on a retry after a partial deletion stays partial', async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: '57014', message: '' } })
+    const state = await deleteAccount({ partial: true }, form())
+    expect(state.partial).toBe(true)
+    expect(state.message).not.toMatch(/Nothing was deleted/)
   })
 
   it('says so when the data is gone but the Auth delete failed', async () => {

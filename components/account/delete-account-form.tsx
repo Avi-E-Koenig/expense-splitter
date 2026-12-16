@@ -74,8 +74,9 @@ export function DeleteAccountForm({ user }: { user: string }) {
   )
 }
 
+// The action may have run before the answer was lost (GPT #4 on #115).
 const UNREACHABLE =
-  'We couldn’t reach the server. Check your connection and try again.'
+  'We couldn’t confirm whether your account was deleted. Check your connection, then reload the page to see where things stand.'
 
 /** Transport failures (offline, a 503) keep the form and say so. */
 async function submit(previous: DeleteState, data: FormData) {

@@ -78,7 +78,7 @@ describe('DeleteAccountForm', () => {
     await submit()
     await submit('Try again')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
-    expect(screen.getByText(/couldn’t reach the server/)).toBeVisible()
+    expect(screen.getByText(/couldn’t confirm whether/)).toBeVisible()
   })
 
   it('disables the button once the shown account is gone', async () => {

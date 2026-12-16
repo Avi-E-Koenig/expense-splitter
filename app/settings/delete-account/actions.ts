@@ -2,7 +2,11 @@
 
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
-import { isConfirmed, isRecentSignInNow } from '@/lib/account/deletion'
+import {
+  isConfirmed,
+  isRecentSignInNow,
+  rpcFailure,
+} from '@/lib/account/deletion'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createActionClient } from '@/lib/supabase/server'
 
@@ -15,6 +19,8 @@ export type DeleteState = {
   stale?: boolean
   /** The data is gone but the Auth user is not: a retry finishes it. */
   partial?: boolean
+  /** The data step's answer was lost: it may or may not have run. */
+  unknown?: boolean
   /** The account shown isn't the one signed in any more. */
   ended?: boolean
 }
@@ -38,7 +44,7 @@ const text = (data: FormData, name: string) => {
  * under 10 minutes old (amr), checked here, not only on the page.
  */
 export async function deleteAccount(
-  _: DeleteState,
+  previous: DeleteState,
   data: FormData,
 ): Promise<DeleteState> {
   if (!isConfirmed(text(data, 'confirm'))) {
@@ -66,7 +72,16 @@ export async function deleteAccount(
   }
 
   const { error } = await supabase.rpc('delete_account_data')
-  if (error) return { message: NOTHING_DELETED }
+  if (error) {
+    if (rpcFailure(error) === 'unknown') {
+      return { unknown: true, message: UNCERTAIN }
+    }
+    // Rolled back. After a partial deletion the data is already gone, so
+    // "nothing was deleted" would be false: stay on the partial path.
+    return previous.partial
+      ? { partial: true, message: PARTIAL }
+      : { message: NOTHING_DELETED }
+  }
 
   if (!(await deleteAuthUser(admin, user.id))) {
     return { partial: true, message: PARTIAL }
@@ -121,6 +136,8 @@ const SIGNED_OUT =
   'You’re no longer signed in to the account shown. Reload the page.'
 const UNAVAILABLE =
   'Deleting an account isn’t available here. Nothing was deleted.'
+const UNCERTAIN =
+  'We couldn’t confirm whether your account was deleted. Reload the page to see where things stand.'
 const NOTHING_DELETED =
   'We couldn’t delete your account. Nothing was deleted. Try again in a moment.'
 const PARTIAL =

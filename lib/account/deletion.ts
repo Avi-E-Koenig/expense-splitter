@@ -102,3 +102,21 @@ export function parseAffectedGroups(data: unknown): AffectedGroup[] | null {
 export function isRecentSignInNow(claims: { amr?: unknown }): boolean {
   return isRecentSignIn(claims, Date.now() / 1000)
 }
+
+/**
+ * What a failed delete_account_data() call means (GPT #4 on #115):
+ * - refused: the database or PostgREST answered with an error code, so
+ *   the transaction rolled back (or never ran). Nothing changed.
+ * - unknown: no code (the response was lost: network, gateway) or a
+ *   connection exception (class 08, PGRST001). The commit may have
+ *   happened, so the user can't be told "nothing was deleted".
+ */
+export function rpcFailure(error: {
+  code?: unknown
+  message?: unknown
+}): 'refused' | 'unknown' {
+  const code = typeof error.code === 'string' ? error.code : ''
+  if (code.startsWith('08') || code === 'PGRST001') return 'unknown'
+  if (/^[0-9A-Z]{5}$/.test(code) || /^PGRST\d+$/.test(code)) return 'refused'
+  return 'unknown'
+}
