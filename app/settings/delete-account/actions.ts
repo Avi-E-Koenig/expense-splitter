@@ -56,10 +56,19 @@ export async function deleteAccount(
     return { stale: true }
   }
 
+  // Built before anything is deleted: without it (a preview, a missing
+  // key) step 2 can't run, so step 1 must not either.
+  let admin: ReturnType<typeof createAdminClient>
+  try {
+    admin = createAdminClient()
+  } catch {
+    return { message: UNAVAILABLE }
+  }
+
   const { error } = await supabase.rpc('delete_account_data')
   if (error) return { message: NOTHING_DELETED }
 
-  if (!(await deleteAuthUser(user.id))) {
+  if (!(await deleteAuthUser(admin, user.id))) {
     return { partial: true, message: PARTIAL }
   }
 
@@ -74,12 +83,14 @@ export async function signInAgain() {
 }
 
 /** True when the Auth user is gone (now or by an earlier attempt). */
-async function deleteAuthUser(id: string): Promise<boolean> {
+async function deleteAuthUser(
+  admin: ReturnType<typeof createAdminClient>,
+  id: string,
+): Promise<boolean> {
   try {
-    const { error } = await createAdminClient().auth.admin.deleteUser(id)
+    const { error } = await admin.auth.admin.deleteUser(id)
     return !error || error.status === 404
   } catch {
-    // No secret key, or not allowed here (supabaseAdminConfig).
     return false
   }
 }
@@ -107,6 +118,8 @@ async function clearSession() {
 
 const SIGNED_OUT =
   'You’re no longer signed in to the account shown. Reload the page.'
+const UNAVAILABLE =
+  'Deleting an account isn’t available here. Nothing was deleted.'
 const NOTHING_DELETED =
   'We couldn’t delete your account. Nothing was deleted. Try again in a moment.'
 const PARTIAL =

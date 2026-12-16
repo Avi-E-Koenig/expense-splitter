@@ -124,11 +124,15 @@ describe('deleteAccount', () => {
     expect(auth.signOut).not.toHaveBeenCalled()
   })
 
-  it('treats a missing secret key like a failed Auth delete', async () => {
+  it('without an admin client, deletes nothing (GPT #2)', async () => {
     createAdminClient.mockImplementationOnce(() => {
       throw new Error('SUPABASE_SECRET_KEY missing or not a secret key')
     })
-    expect((await submit()).partial).toBe(true)
+    const state = await submit()
+    expect(state.message).toMatch(/isn’t available here/)
+    expect(state.partial).toBeUndefined()
+    expect(rpc).not.toHaveBeenCalled()
+    expect(deleteUser).not.toHaveBeenCalled()
   })
 
   it('a retry after a partial failure finishes (the data step is a no-op)', async () => {

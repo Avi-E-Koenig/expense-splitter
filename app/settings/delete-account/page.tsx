@@ -12,6 +12,7 @@ import {
   parseAffectedGroups,
 } from '@/lib/account/deletion'
 import { currentClaims } from '@/lib/auth/session'
+import { hasAdminConfig } from '@/lib/deploy-env'
 import { createReadOnlyClient } from '@/lib/supabase/server'
 
 export const metadata: Metadata = {
@@ -58,6 +59,17 @@ async function DeleteAccount() {
         <p className="mt-4">{STALE_SIGN_IN}</p>
         <SignInAgain />
       </>
+    )
+  }
+
+  // The action needs the admin client for its second step; without one
+  // (a preview, a missing key) offer nothing rather than half a deletion.
+  if (!hasAdminConfig(process.env)) {
+    return (
+      <Notice>
+        Deleting an account isn’t available on this deployment. Nothing has been
+        changed.
+      </Notice>
     )
   }
 
