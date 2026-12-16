@@ -5,11 +5,14 @@ import { plural } from './activity-list'
 import { Avatar, Money } from './money'
 
 export function GroupHeader({
+  locale,
   group,
   members,
   activity,
   action,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   group: Group
   members: Member[]
   activity: ActivityItem[]
@@ -40,7 +43,7 @@ export function GroupHeader({
         <div className="flex items-baseline gap-1.5">
           <dt className="sr-only">Total spent</dt>
           <dd className="font-semibold">
-            <Money minor={total} currency={group.currency} />
+            <Money locale={locale} minor={total} currency={group.currency} />
           </dd>
           <dd aria-hidden="true" className="text-text-secondary">
             total spent

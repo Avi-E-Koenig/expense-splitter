@@ -250,6 +250,7 @@ describe('SpendingBreakdown', () => {
   it('lists every category with its total and share, and the total', () => {
     render(
       <SpendingBreakdown
+        locale="en-US"
         group={group}
         expenses={[
           expense('Food & Drink', 'utensils', 3000n),
@@ -274,6 +275,7 @@ describe('SpendingBreakdown', () => {
   it('says so when nothing matches', () => {
     render(
       <SpendingBreakdown
+        locale="en-US"
         group={group}
         expenses={[]}
         emptyMessage="Nothing matches these filters."

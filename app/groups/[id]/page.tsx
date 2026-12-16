@@ -20,6 +20,8 @@ import {
 import { money } from '@/lib/dashboard/present'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
+import { NumberLocaleProvider } from '@/lib/money/number-locale'
+import { pageLocale } from '@/lib/preferences/server'
 import { isUuid } from '@/lib/uuid'
 import { ActivityList } from '../_components/activity-list'
 import {
@@ -94,9 +96,10 @@ async function Dashboard({
 
   // RLS returns the group only to an active member: anyone else gets a
   // 404, the same as for a group that doesn't exist.
-  const [dashboard, userId] = await Promise.all([
+  const [dashboard, userId, locale] = await Promise.all([
     loadDashboard(id),
     currentUserId(),
+    pageLocale(),
   ])
   if (!dashboard || !userId) notFound()
   const { group, members, balances, activity } = dashboard
@@ -121,9 +124,10 @@ async function Dashboard({
   const memberNames = new Map(members.map((m) => [m.id, m.name]))
   const you = members.find((m) => m.isYou)
   const yourBalance = you && balances?.get(you.id)
-  const ctx = you && entryContext(dashboard, userId, you.id)
+  const ctx = you && entryContext(dashboard, userId, you.id, locale)
   // Payments need checked balances (one per member, summing to zero).
-  const settleCtx = balances && settleContext(dashboard, userId, you?.id)
+  const settleCtx =
+    balances && settleContext(dashboard, userId, you?.id, locale)
 
   // Source order is the reading order: your position first, then the
   // members, then activity, then the charts. From lg up, activity moves to the wide left
@@ -132,6 +136,7 @@ async function Dashboard({
   const page = (
     <>
       <GroupHeader
+        locale={locale}
         group={group}
         members={members}
         activity={activity}
@@ -150,8 +155,13 @@ async function Dashboard({
           {settleCtx && <SettleSheet />}
           {balances && yourBalance ? (
             <>
-              <BalanceCard group={group} balance={yourBalance} />
+              <BalanceCard
+                locale={locale}
+                group={group}
+                balance={yourBalance}
+              />
               <MemberBalances
+                locale={locale}
                 group={group}
                 members={members}
                 balances={balances}
@@ -196,12 +206,14 @@ async function Dashboard({
                 shownExpenses,
                 group.currency,
                 filtering ? describeFilters(filters, memberNames) : null,
+                locale,
               )}
             />
           </section>
           {settleCtx && <PendingSettlements />}
           {ctx && <PendingExpenses />}
           <ActivityList
+            locale={locale}
             group={group}
             members={members}
             activity={shown}
@@ -215,6 +227,7 @@ async function Dashboard({
             filters={toChartFilters(filters)}
           />
           <SpendingBreakdown
+            locale={locale}
             group={group}
             expenses={shownExpenses}
             emptyMessage={emptyMessage ?? 'No expenses yet.'}
@@ -248,17 +261,24 @@ async function Dashboard({
   ) : (
     page
   )
-  if (!settleCtx) return withExpenses
+  // Client components (the sheets, charts, suggestions) read the same
+  // locale the server rendered with.
   return (
-    <GroupSettleEntry
-      ctx={settleCtx}
-      knownSettlementIds={activity
-        .filter((item) => item.kind === 'settlement')
-        .map((item) => item.id)}
-      ledgerRevision={dashboard.ledgerRevision}
-    >
-      {withExpenses}
-    </GroupSettleEntry>
+    <NumberLocaleProvider locale={locale}>
+      {settleCtx ? (
+        <GroupSettleEntry
+          ctx={settleCtx}
+          knownSettlementIds={activity
+            .filter((item) => item.kind === 'settlement')
+            .map((item) => item.id)}
+          ledgerRevision={dashboard.ledgerRevision}
+        >
+          {withExpenses}
+        </GroupSettleEntry>
+      ) : (
+        withExpenses
+      )}
+    </NumberLocaleProvider>
   )
 }
 
@@ -271,6 +291,7 @@ function settleContext(
   dashboard: DashboardData,
   userId: string,
   meId: string | undefined,
+  locale: string,
 ): SettleContext | null {
   const { balances } = dashboard
   if (!balances) return null
@@ -291,6 +312,7 @@ function settleContext(
     userId,
     groupId: dashboard.group.id,
     currency: dashboard.group.currency,
+    locale,
     meId: meId ?? null,
     today: new Date().toISOString().slice(0, 10),
     members,
@@ -306,11 +328,13 @@ function entryContext(
   dashboard: DashboardData,
   userId: string,
   meId: string,
+  locale: string,
 ): EntryContext {
   return {
     userId,
     groupId: dashboard.group.id,
     currency: dashboard.group.currency,
+    locale,
     meId,
     today: new Date().toISOString().slice(0, 10),
     members: dashboard.members.map((m) => ({
@@ -347,12 +371,14 @@ function resultMessage(
   expenses: readonly ExpenseItem[],
   currency: DashboardData['group']['currency'],
   description: string | null,
+  locale: string,
 ): string {
   const n = expenses.length
   const count = `${n} expense${n === 1 ? '' : 's'}`
   const total = money(
     expenses.reduce((sum, e) => sum + e.groupAmount, 0n),
     currency,
+    locale,
   )
   return description === null
     ? `All ${count}, ${total}`

@@ -2,15 +2,17 @@ import { expect, test } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { dashboardGuests, signInAs } from './support/guest'
 
-// #27: amounts format with the page's locale (en-US until settings land),
-// never the browser's own. Before, the add-expense sheet formatted with
-// the runtime default, so a German browser saw "1.000,00 $" there while
-// the server-rendered page said "$1,000.00".
+// #27: amounts format with the page's locale, resolved on the server and
+// shared with client components. With no saved number format (Automatic)
+// it follows the request's Accept-Language, so a German browser sees
+// German amounts everywhere on the page: the server-rendered parts and
+// the add-expense sheet alike. (Static pages stay en-US: the build's
+// route table shows none of them became dynamic.)
 
 test.beforeEach(needsStack)
 test.use({ locale: 'de-DE' })
 
-test('a German browser sees en-US amounts in the server page and the sheet', async ({
+test('Automatic: a German browser sees German amounts in the page and the sheet', async ({
   page,
   baseURL,
 }) => {
@@ -26,31 +28,24 @@ test('a German browser sees en-US amounts in the server page and the sheet', asy
     page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
   ).toBeVisible()
 
-  // Control: the browser's own default really is German, so the checks
-  // below would fail if a formatter fell back to it.
-  // (Intl puts a no-break space before the symbol: compare as plain spaces.)
-  expect(
-    await page.evaluate(() =>
-      new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
-      })
-        .format(1000)
-        .replace(/\s/g, ' '),
-    ),
-  ).toBe('1.000,00 $')
-
+  // Server-rendered: the balance card and the sidebar.
+  // (Intl puts a no-break space before the symbol: \s matches it.)
   await expect(
     page.getByRole('region', { name: 'Your balance' }),
-  ).toContainText('+$216.46')
+  ).toContainText(/\+216,46\s\$/)
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Groups' })
+      .getByRole('link', { name: /Trip to Japan/ }),
+  ).toContainText(/\+216,46\s\$/)
 
+  // Client-rendered from the same locale: the split preview. Nothing is
+  // saved: only the preview is read.
   await page.locator('#add-expense-button').click()
   await page.getByLabel('Amount').fill('4000')
-  // $4,000.00 between the group's 4 members: $1,000.00 each. Nothing is
-  // saved: only the preview is read.
   const preview = page.getByRole('region', { name: 'Split preview' })
-  await expect(preview).toContainText('$1,000.00')
-  await expect(preview).not.toContainText('1.000,00')
+  await expect(preview).toContainText(/1\.000,00\s\$/)
+  await expect(preview).not.toContainText('$1,000.00')
 
   expect(errors.filter((e) => /hydrat/i.test(e))).toEqual([])
 })

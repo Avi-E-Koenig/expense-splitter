@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { loadGroupList } from '@/lib/dashboard/queries'
+import { pageLocale } from '@/lib/preferences/server'
 import { GroupNav } from './_components/group-nav'
 
 /**
@@ -49,5 +50,6 @@ function PrivacyLink() {
 async function Nav() {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
-  return <GroupNav groups={await loadGroupList()} />
+  const [groups, locale] = await Promise.all([loadGroupList(), pageLocale()])
+  return <GroupNav groups={groups} locale={locale} />
 }
