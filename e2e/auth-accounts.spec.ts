@@ -198,6 +198,10 @@ test.describe('with the local stack', () => {
     await page.goto(await appEmailLink(email, 'recovery'))
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page).toHaveURL(`${baseURL}/update-password`)
+    // The server action's redirect is a client navigation: Next streams the
+    // new page's <title> in after the URL changes, and axe would otherwise
+    // see an empty one (document-title).
+    await expect(page).toHaveTitle('Choose a new password · Expense Splitter')
     await expectNoAxeViolations(page)
 
     const password = randomPassword()
