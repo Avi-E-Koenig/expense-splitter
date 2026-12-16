@@ -8,6 +8,7 @@
  */
 import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
+import { formatterCache } from '@/lib/money/formatter-cache'
 import { niceTicks } from './scale'
 import { naturalPeriod, type Granularity, type TimeBucket } from './shape'
 
@@ -22,7 +23,7 @@ export function money(
   return formatMoney(minor, currency, locale)
 }
 
-const centerCompact = new Map<string, Intl.NumberFormat>()
+const centerCompact = formatterCache<Intl.NumberFormat>()
 
 /**
  * A total short enough for the donut's hole: exact up to 9 characters
@@ -36,17 +37,17 @@ export function centerMoney(
 ): string {
   const exact = money(minor, currency, locale)
   if (exact.length <= 9) return exact
-  const key = `${locale}|${currency}`
-  let format = centerCompact.get(key)
-  if (!format) {
-    format = new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      notation: 'compact',
-      maximumSignificantDigits: 3,
-    })
-    centerCompact.set(key, format)
-  }
+  const format = centerCompact.get(
+    locale,
+    currency,
+    () =>
+      new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency,
+        notation: 'compact',
+        maximumSignificantDigits: 3,
+      }),
+  )
   return format.format(toMajor(minor, currency))
 }
 

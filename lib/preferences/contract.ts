@@ -43,6 +43,12 @@ export const STYLE_LOCALE: Record<Exclude<NumberFormat, 'auto'>, string> = {
 /** Where nothing else says otherwise: static pages, and Auto without a header. */
 export const FALLBACK_LOCALE = 'en-US'
 
+/** The locales the app itself formats with: their formatters are kept. */
+export const KNOWN_LOCALES: ReadonlySet<string> = new Set([
+  FALLBACK_LOCALE,
+  ...Object.values(STYLE_LOCALE),
+])
+
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T =>
   typeof v === 'string' && (list as readonly string[]).includes(v)
 
@@ -65,10 +71,47 @@ export function mergePreferences(row: unknown): Preferences {
   }
 }
 
+/** An RFC 9110 qvalue: 0 to 1, at most three decimals. */
+const QVALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/
+
+/** Entries read from one header; the rest are ignored. */
+const MAX_ENTRIES = 16
+
+/**
+ * A language range's quality: 1 when it has none, null when its weight is
+ * malformed or out of range (the entry is then ignored). `q` is matched
+ * case-insensitively.
+ */
+function quality(params: string[]): number | null {
+  const q = params.map((p) => p.trim()).find((p) => /^q\s*=/i.test(p))
+  if (q === undefined) return 1
+  const value = q.slice(q.indexOf('=') + 1).trim()
+  return QVALUE.test(value) ? Number(value) : null
+}
+
+/**
+ * A tag as Intl will format with it, or null: extensions and private-use
+ * subtags are dropped (Intl.Locale's baseName) and the result is the
+ * locale Intl actually resolves, so the set of locales formatters are made
+ * for stays bounded by Intl's own data.
+ */
+function normalised(tag: string): string | null {
+  try {
+    const [supported] = Intl.NumberFormat.supportedLocalesOf(
+      new Intl.Locale(tag).baseName,
+    )
+    return supported
+      ? new Intl.NumberFormat(supported).resolvedOptions().locale
+      : null
+  } catch {
+    return null // A malformed tag.
+  }
+}
+
 /**
  * The first locale of an Accept-Language header that Intl supports, or
- * the fallback. Quality values are honoured; '*' and malformed tags are
- * skipped.
+ * the fallback. Weights are honoured; an entry whose weight is malformed
+ * or out of range is ignored, q=0 means "not this one", and '*' is skipped.
  */
 export function acceptLanguageLocale(
   header: string | null | undefined,
@@ -76,24 +119,19 @@ export function acceptLanguageLocale(
   if (!header) return FALLBACK_LOCALE
   const ranked = header
     .split(',')
+    .slice(0, MAX_ENTRIES)
     .map((part, index) => {
       const [tag = '', ...params] = part.trim().split(';')
-      const q = params.map((p) => p.trim()).find((p) => p.startsWith('q='))
-      const quality = q ? Number(q.slice(2)) : 1
-      return { tag: tag.trim(), quality, index }
+      return { tag: tag.trim(), quality: quality(params), index }
     })
     .filter(
-      (l) =>
-        l.tag && l.tag !== '*' && Number.isFinite(l.quality) && l.quality > 0,
+      (l): l is { tag: string; quality: number; index: number } =>
+        l.tag !== '' && l.tag !== '*' && l.quality !== null && l.quality > 0,
     )
     .sort((a, b) => b.quality - a.quality || a.index - b.index)
   for (const { tag } of ranked) {
-    try {
-      const [supported] = Intl.NumberFormat.supportedLocalesOf(tag)
-      if (supported) return supported
-    } catch {
-      // A malformed tag: try the next.
-    }
+    const locale = normalised(tag)
+    if (locale) return locale
   }
   return FALLBACK_LOCALE
 }
@@ -119,16 +157,18 @@ export interface SetPreferencesArgs {
 }
 
 /**
- * The arguments that change only the fields given. A currency of null
- * (in `changes`) means "clear it", sent as ''; a field left out is sent as
- * null, which set_preferences leaves as it is.
+ * The arguments that change only the fields given. A field left out, or
+ * undefined, is sent as null, which set_preferences leaves as it is. Only
+ * an explicit null currency means "clear it", sent as ''.
  */
 export function preferenceArgs(
   changes: Partial<Preferences>,
 ): SetPreferencesArgs {
   return {
     p_default_currency:
-      'defaultCurrency' in changes ? (changes.defaultCurrency ?? '') : null,
+      changes.defaultCurrency === undefined
+        ? null
+        : (changes.defaultCurrency ?? ''),
     p_number_format: changes.numberFormat ?? null,
     p_theme: changes.theme ?? null,
   }
