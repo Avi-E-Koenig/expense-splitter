@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { FxPairResult } from '@/app/groups/[id]/fx-actions'
 import type { EntryContext, SaveOutcome } from '@/lib/expenses/types'
@@ -281,6 +281,39 @@ describe('add expense in another currency', () => {
         'There is no market rate for this currency right now. Enter the rate you used.',
     })
     await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    await waitFor(() => expect(rateInput()).toHaveFocus())
+    expect(rateInput()).toHaveAccessibleDescription(/right now/)
+  })
+
+  it('a rate refusal after the sheet closed: "Fix it" reopens on the rate field', async () => {
+    let resolve!: (o: SaveOutcome) => void
+    save.mockReturnValue(new Promise((r) => (resolve = r)))
+    const user = userEvent.setup()
+    const { rerender } = render(<ExpensePage />)
+    await user.type(screen.getByLabelText('Amount'), '2400')
+    await user.type(screen.getByLabelText('Description'), 'Ramen')
+    await user.selectOptions(currency(), 'JPY')
+    await screen.findByText('≈ $16.08')
+    await user.click(screen.getByRole('button', { name: 'Save expense' }))
+    // #8's design: the sheet may close while the save is pending.
+    await user.keyboard('{Escape}')
+    expect(nav.replace).toHaveBeenCalled()
+    nav.search = ''
+    rerender(<ExpensePage />)
+    expect(screen.queryByLabelText('Amount')).toBeNull()
+    await act(async () =>
+      resolve({
+        status: 'rejected',
+        code: 'FX_RATE_REQUIRED',
+        field: 'rate',
+        message:
+          'There is no market rate for this currency right now. Enter the rate you used.',
+      }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Fix it' }))
+    expect(nav.push).toHaveBeenCalled()
+    nav.search = 'add=expense'
+    rerender(<ExpensePage />)
     await waitFor(() => expect(rateInput()).toHaveFocus())
     expect(rateInput()).toHaveAccessibleDescription(/right now/)
   })
