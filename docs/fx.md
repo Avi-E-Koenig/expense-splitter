@@ -44,7 +44,7 @@ No new dependency and no paid plan.
 | `CURRENCY_API_KEY`    | **Production only** | The ExchangeRate-API key (already held privately).                                                                                                                          | Avi                                                        |
 | `SUPABASE_SECRET_KEY` | **Production only** | A **dedicated** Supabase secret key named `vercel-fx-refresher`, so it can be revoked without touching the others. The refresher uses it only for the three refresher RPCs. | Avi, in the Supabase dashboard (API keys → new secret key) |
 
-All three are marked **Sensitive** in Vercel, which means write-only: nobody can read them back. `lib/deploy-env.ts` already fails any preview or local build that has one of them.
+All three are marked **Sensitive** in Vercel, which means write-only: nobody can read them back. What is actually enforced in code (`lib/deploy-env.ts`): a **preview** build that has any of them fails, and any `NEXT_PUBLIC_*` credential fails every build. A **local** build may hold them (the local stack's secret key, a test `CRON_SECRET`), and nothing checks that production has them: that is the job of the check below.
 
 **How Avi adds them** (done once on 2026-12-16; kept for rotation). These are Avi's commands. Neither the orchestrator nor any worker ever sees a value, and **a value must never be typed into a `!` command**, because `!` output lands in the conversation.
 
@@ -65,7 +65,7 @@ All three are marked **Sensitive** in Vercel, which means write-only: nobody can
 - **`CRON_SECRET`** (new):
   - Format check: 64 hex characters.
   - Then `GET https://split.avi-koenig.dev/api/fx/refresh?check=1` with the bearer. In check mode the route checks the secret and whether its three variables are present, and answers 204, or 503 naming the missing variable. It claims no lease, calls no provider and spends no budget.
-  - That proves the deployed values without spending quota.
+  - What that proves: `CRON_SECRET` is the deployed value, and the other two are **present**. It does not prove `CURRENCY_API_KEY` or `SUPABASE_SECRET_KEY` are valid; the `check-keys.mjs` entries above (run from Avi's env file) and the first real run do that.
 
 **`.env.example`** already lists all three (local: the stack's secret key, an optional API key since tests stub the provider, and any string for `CRON_SECRET`). The refresher PR adds a comment there pointing to this section.
 
@@ -80,7 +80,7 @@ All three are marked **Sensitive** in Vercel, which means write-only: nobody can
 
 ExchangeRate-API v6, `GET https://v6.exchangerate-api.com/v6/latest/USD` with `Authorization: Bearer <CURRENCY_API_KEY>` ([docs](https://www.exchangerate-api.com/docs/authentication)).
 
-- The key goes in the header only, never in the path. `scripts/check-keys.mjs` moves to the header form too.
+- The key goes in the header only, never in the path. Today `lib/fx/server.ts` (with `lib/fx/endpoint.mjs`) still puts it in the URL path: the **refresher PR** moves it to the Bearer header there, and `scripts/check-keys.mjs` to the header form too.
 - `redirect: 'error'`, `cache: 'no-store'`.
 - `lib/fx/provider.ts` keeps its strict parsing, size cap and redacted `FxError`.
 - One call a day ≈ 31 a month on the 1,500 free tier. The budget in §4 caps every trigger.
@@ -92,31 +92,33 @@ A snapshot is one provider answer: its `time_last_update_unix`, its `time_next_u
 ```
 fx_snapshots(
   id bigint identity primary key,
-  provider_updated_at timestamptz not null unique,
-  next_update_at timestamptz not null,       -- stored capped (policy.ts)
-  fetched_at timestamptz not null default now()
+  provider_updated_at timestamptz not null unique check (isfinite(...)),
+  next_update_at timestamptz not null check (isfinite(...)),  -- stored capped (policy.ts)
+  fetched_at timestamptz not null default now() check (isfinite(...)),
+  check (next_update_at between provider_updated_at and provider_updated_at + 25 h)
 )
 fx_snapshot_rates(
-  snapshot_id bigint references fx_snapshots,
-  quote text check (money.minor_units(quote) >= 0),
+  snapshot_id bigint not null references fx_snapshots,
+  quote text collate "C" not null
+    check (quote <> 'USD' and money.minor_units(quote) >= 0),
   rate numeric not null  -- 1 USD = rate quote; same checks as expenses.fx_rate
     check (rate <> 'NaN' and rate > 0 and rate <= 1000000000 and scale(rate) <= 12),
   primary key (snapshot_id, quote)
 )
 ```
 
-USD itself is implicit (rate 1) and never stored.
+USD itself is implicit (rate 1) and never stored (`quote <> 'USD'`). `quote` is `COLLATE "C"` so `fx_pair`'s byte-wise lookups use the primary key. This is what #125 builds.
 
 **Pair rule:**
 
 - The rate for A→B comes from **the newest snapshot that holds both legs**. Both legs always come from that one snapshot, and the pair's freshness is that snapshot's times.
 - When the newest snapshot omits a leg, the pair falls back to the last snapshot that had both, with **that** snapshot's (older) freshness. A stale leg is never shown as fresh.
-- Snapshots are kept (≈ 13 rows a day). Pruning, if ever, keeps the newest snapshot that holds each quote.
+- Snapshots are kept (≈ 12 rate rows a day). Pruning, if ever, keeps for **every supported pair** the newest **complete** snapshot for it, i.e. the newest one holding both legs (for a USD pair, the one leg). Keeping only the newest snapshot per quote is not enough: after partial answers, two quotes' newest snapshots can differ, and the pair would lose its whole-snapshot fallback.
 
 **Reads:**
 
 - RLS gives `authenticated` SELECT on both tables (market rates aren't secret; guests are authenticated). No API role has any write grant.
-- The app reads rates only through `fx_pair` (§3), so the preview and the write share one SQL path.
+- The app reads rates only through `fx_pair` (§3), so the preview and the write share one SQL path: the **preview shows and converts with the rate `fx_pair` returns**.
 - `fx_pair` is `SECURITY DEFINER`, `STABLE`, read-only, `search_path ''`, executable by `authenticated`. It needs `money.round_half_even`, and the `money` schema is owner-only, as with #27.
 
 ## 3. Cross rates: exact, rounded once
@@ -124,17 +126,21 @@ USD itself is implicit (rate 1) and never stored.
 Each stored leg has at most 12 decimals, so it is an integer coefficient over 10¹²: `usd[A] = a / 10¹²` and `usd[B] = b / 10¹²`.
 
 - **The rate**:
-  - A→B = b / a, rounded **once**, half-even, to 12 decimals: `money.round_half_even(b × 10¹², a) / 10¹²`. Integers only in, which is what `round_half_even` takes.
+  - A→B = b / a, rounded **once**, half-even, to 12 decimals: `r = money.round_half_even(b × 10¹², a)`, then `rate = r × 0.000000000001` (`money.cross_rate`). Integers only in, which is what `round_half_even` takes.
+  - Bounds: legs are in (0, 1e9] with ≤ 12 decimals, so `a, b ∈ [1, 10²¹]`, `b × 10¹² ≤ 10³³` and `r ≤ 10³³`; all exact in `numeric`. The scaling is a **multiplication**, never `÷ 10¹²`: Postgres numeric division keeps only about 16 significant digits (`999999999123456789012 / 10¹²` gives `999999999.12345679`).
   - A = USD: the rate is `usd[B]` exactly.
   - B = USD: `10¹² / a`, rounded the same way.
   - Same currency: 1.
-- **Rejected**: a rounded rate of 0 or above 1e9 counts as no rate (`missing`), never a clamped one.
-- **Conversion**: that stored 12-decimal rate is what goes on the row (`fx_rate`) and into `money.convert(amount, rate × 10¹², 10¹², from, to)`. The rate shown, stored and used is the same number.
+- **Rejected**: a rounded rate of 0 or above 1e9 counts as no rate (`missing`), never a clamped one. Exactly 1e9 is a rate.
+- **Rate domains**, one per use, the same in every layer:
+  - **Stored** (columns, `fx_pair` output): > 0, **≤ 1e9 inclusive**, ≤ 12 decimals. A server rate is never re-validated with the entry rule below: the client parses rates it receives with the stored domain. Today `lib/money/convert.ts` `parseRate` (9 integer digits) rejects exactly 1e9; the **later #12 PR** adds that stored-domain parse for server rates.
+  - **Entry** (manual rate, provider rate): > 0, **< 1e9** (at most 9 integer digits), ≤ 12 decimals, plain digits with an optional fraction (`0.5`; `.5`, `+1`, exponents and spaces are refused, as `lib/money/decimal.ts` does), at most 24 characters. The SQL validation of `p_manual_rate` (§5) applies exactly this rule, so the form and the RPC refuse the same strings.
+- **Conversion**: that stored 12-decimal rate is what goes on the row (`fx_rate`) and into `money.convert(amount, rate × 10¹², 10¹², from, to)`. The rate shown, stored and used is the same number. The row keeps it as entered; after a currency rebase, group-currency figures are composed at read time (§9).
 - **Allocation**:
   - The original total is allocated by the weights (shares, original currency).
   - The converted total is converted **once**, then allocated by the **same** weights (owed, group currency).
   - Neither allocation is derived from the other.
-- **TS mirror**: `lib/fx/cross.ts`, used in the form preview. It is checked against the SQL by a differential property test, as convert and allocate are today.
+- **TS mirror**: `lib/fx/cross.ts` exists **only for the differential property test** against `money.cross_rate` (as convert and allocate are tested today). The preview never computes a cross rate itself: it uses `fx_pair`'s.
 - **Boundary tests**:
   - half-even ties at the 12th decimal;
   - 0-decimal (JPY, KRW) and 3-decimal (KWD, BHD) currencies, both ways;
@@ -171,11 +177,14 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
    - caps `next_update_at` at updated + 25 h;
    - filters the quotes:
      - Only supported codes (`money.minor_units`) are kept. Unknown codes are **ignored**, not an error: the v6 answer carries about 160 codes. `provider.ts` already sends only supported ones, so this is a second line of defence.
+     - **USD is dropped before the insert** (the answer carries `USD: 1`; the column refuses it).
      - A supported quote that is **missing** doesn't fail the snapshot. What is there gets stored, and pairs fall back by the rule in §2.
      - A supported quote with an **invalid** rate rejects the whole snapshot, as `provider.ts` does: one tampered value means none is trusted.
-     - A snapshot with no supported quote at all is rejected;
+     - A snapshot with no supported **non-USD** quote is rejected (USD doesn't count);
    - inserts the snapshot and its rates, updates the state (`last_success_at`, failures reset) and releases the lease.
-4. **Or on failure**, `fx_record_failure(p_token, p_code)` (same token rule) records the code. Quota or credential errors open the breaker for 24 h. Anything else waits at least 15 minutes, subject to the budget.
+4. **Or on failure**, `fx_record_failure(p_token, p_code)` (same token rule) records the code. Two kinds, never mixed:
+   - **Quota or credential errors** (`quota-reached`, `invalid-key`, `inactive-account`, `MISSING_KEY`, `INVALID_KEY_FORMAT`) open the **breaker for 24 h**.
+   - **Anything else** (timeout, outage, 5xx, a refused redirect, an invalid answer) is **transient**: no breaker, only the 15-minute retry cooldown, subject to the budget.
 
 Every refresher RPC is `service_role` only. That's a deliberate carve-out in the post-migrate privilege check, which today forbids `service_role` EXECUTE on every public function: these three are allow-listed by name. Authenticated tests show that users can't call them and can't write either table.
 
@@ -209,7 +218,7 @@ Every refresher RPC is `service_role` only. That's a deliberate carve-out in the
 
 ## 5. Writes: `save_expense`, `record_settlement` (and #11's update)
 
-**New parameter** `p_manual_rate text default null`: a decimal string, validated in SQL (> 0, ≤ 1e9, ≤ 12 decimals), canonicalised (no leading or trailing zeros), with direction "1 currency = rate group currency".
+**New parameter** `p_manual_rate text default null`: a decimal string, validated in SQL with the **entry** domain of §3 (the same rule as the form), canonicalised (no leading or trailing zeros), with direction "1 currency = rate group currency".
 
 **Order inside the RPC:**
 
@@ -227,22 +236,27 @@ Resolving after the receipt lookup means a replay returns the stored result what
 
 - Unchanged (`'v', 1`, same keys) when `p_manual_rate` is null, so existing receipts still match.
 - When present, the key `manual_rate` is added with the canonical text.
-- Tests: a legacy receipt without FX fields replays, and a manual rate written as `0.50` or `.5` hashes the same.
+- Tests: a legacy receipt without FX fields replays, and a manual rate written as `0.50` or `0.5` hashes the same (`.5` is refused before hashing, §3).
 
 **Resolution:**
 
-1. Same currency: rate 1, source `market`, no timestamp. A manual rate here is **rejected** (`FX_RATE_NOT_ALLOWED`).
-2. A manual rate is given: source `manual`, no provider timestamp. **The cache is never touched.**
-3. A pair exists in the cache (§2–3): source `market`, `fx_provider_ts` = that snapshot's `provider_updated_at`. A stale pair is still used.
+1. **Expense in the group currency**: rate 1, source `market`, no timestamp. A manual rate here is **rejected** (`FX_RATE_NOT_ALLOWED`).
+2. Foreign currency, a manual rate is given: source `manual`, no provider timestamp. **The cache is never touched.**
+3. Foreign currency, a pair exists in the cache (§2–3): source `market`, `fx_provider_ts` = that snapshot's `provider_updated_at`. A stale pair is still used.
 4. Otherwise: `FX_RATE_REQUIRED`.
+
+**Stale at save is stored, not reconstructed.** The RPC decides whether the market pair it used was stale (the `lib/fx/policy.ts` rule, mirrored in SQL on the DB clock) and stores that **boolean beside the rate** on the expense or settlement row (false for identity and manual rates). The details view (§7) shows that stored value; it is never recomputed later from `fx_provider_ts`, because the rule and the clock it was judged against would no longer be the same. The column goes on `expenses`/`settlements` in the write-RPC PR, not on the FX tables.
 
 **Source is decided by the server.** The signature has no source, converted amount, rate-for-market or allocation parameter. There is nothing to forge, and a test passes extra JSON fields to prove it.
 
 **Edits (#11's update RPC):**
 
-- Same currency: the stored snapshot is kept, whatever the cache holds (story 87).
-- Currency changed: resolved afresh as above (story 88).
-- Same currency with a new manual rate: the snapshot is replaced by that rate.
+Two different "same currency" cases, kept apart:
+
+- **Expense currency unchanged, and it is the group currency**: the rate stays 1. A manual rate is rejected (`FX_RATE_NOT_ALLOWED`), as for a new expense.
+- **Expense currency unchanged, and it is foreign**: the stored rate, source, `fx_provider_ts` and stale-at-save flag are all kept, whatever the cache holds (story 87).
+  - With a new manual rate: the stored rate is replaced by it (source `manual`, stale-at-save false). Only a foreign-currency expense can take one.
+- **Currency changed**: resolved afresh as above (story 88), with a fresh stale-at-save flag.
 
 **Response** (adds to today's): the authoritative `fx_rate` (text), `fx_source`, `fx_provider_ts`, `group_amount_minor`, and each member's `share_minor` and `owed_minor`. Every bigint is a string, so nothing is lost in JSON. The client compares these with its preview and announces any difference (story 73).
 
@@ -250,10 +264,12 @@ Resolving after the receipt lookup means a replay returns the stored result what
 
 The cap is in the group currency: `min(|payer net|, recipient net)`. A payment in another currency must fit after its half-even conversion.
 
-- **`max_original`** is the largest original-currency minor amount `x` with `convert(x) ≤ cap` and `x ≤ 999,999,999,999,999`.
-  - It comes from the closed form `floor(cap / rate)` in exact integers, then corrected by at most one step around the half-even tie, checked with `money.convert` itself.
+- **`max_original`** is the largest payment-currency minor amount `x` with `1 ≤ conv(x) ≤ cap` and `1 ≤ x ≤ 999,999,999,999,999`, where `cap ≤ 999,999,999,999,999` (group minor units) too.
+  - `conv(x)` is exactly `money.convert`'s formula: `round_half_even(x × num, den)`, with the rate as `num / den` (`rate × 10¹² / 10¹²`) and the currency scales folded in (`num × 10^(exp(group) − exp(payment))`, or `den × 10^(exp(payment) − exp(group))` when negative). It is evaluated without `convert`'s range check, so a too-large `x` just doesn't fit instead of raising.
+  - **No closed form.** `floor(cap / rate)` is wrong near ties: at rate 0.01 (same scales) and cap 2, `x = 250` converts to 2.5 → **2** (half-even) and fits, so the max is 250, not 200.
+  - **Exact bounded binary search** over `x ∈ [1, 999,999,999,999,999]`: `conv` is non-decreasing in `x`, so search the largest `x` with `conv(x) ≤ cap`. At most 50 steps (⌈log₂ 10¹⁵⌉), each in exact `numeric`; a code-level step bound raises if exceeded.
   - It is returned as the `AMOUNT_EXCEEDS_BALANCE` detail, **in the payment's currency**. For a group-currency payment that equals today's cap, so nothing breaks. The settle UI (and #11's code) must read the detail in the payment currency from now on.
-- **`NO_PAYMENT_FITS`**: when even 1 minor unit converts above the cap, or rounds to 0, no positive payment in that currency fits. The form says so and offers the group currency.
+- **`NO_PAYMENT_FITS`**: only when **no** positive payment converts to a positive amount within the cap, i.e. the largest `x` with `conv(x) ≤ cap` has `conv(x) = 0` (or doesn't exist). A small `x` that rounds to 0 alone is not enough: a larger one may convert to 1. The form says so and offers the group currency. A payment that converts to 0 is refused as `AMOUNT_CONVERTS_TO_ZERO`.
 - **No exact-payoff promise**: a foreign payment can't promise an exact payoff. A suggestion recorded in another currency shows "about" and the remainder that rounding leaves. "Settle in full" is offered in the group currency only.
 
 ## 7. UI (the third PR)
@@ -265,14 +281,14 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
   - A manual rate shows a "Manual rate" flag. A rate outside 0.01×–100× of market gets a warning (not a block), linked by `aria-describedby`.
   - No rate: the rate input shows from the start, required, with the reason.
 - **After save**: the preview is compared with the RPC response. A difference is announced: "Saved at the current rate: $16.10 (the preview said $16.08)".
-- **Rows**: the original amount and the converted amount (already there).
+- **Rows**: the original amount and the converted amount (already there). After a rebase the converted amount is the read-time composition (§9); the stored row is unchanged.
 - **Details**:
   - the rate with its direction;
   - its source (Market, updated …; Manual rate; Sample data);
-  - outdated when the stored snapshot was stale at save time.
+  - outdated when the row's stored stale-at-save flag (§5) is set.
 - **Screen readers**: currency codes are expanded ("Japanese yen") by `lib/fx/display.ts`, everywhere a code is shown (story 127).
 - **Small balances (story 110)**: the under-USD 1 threshold uses a **fresh** USD pair only. When the pair is stale or missing, every balance is shown.
-- **CSV** (#23 note): an `Amount (<group currency>)` column from `group_amount_minor`.
+- **CSV** (#23 note): an `Amount (<group currency>)` column: `group_amount_minor` at epoch 0, the read-time composition (§9) after a rebase.
 
 ## 8. Tests
 
@@ -290,7 +306,7 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
   - lease fencing (an expired or foreign token is rejected; two claims, one winner);
   - future and out-of-order snapshots rejected;
   - the budget;
-  - the breaker;
+  - the breaker (quota and credential codes only) versus the 15-minute transient cooldown;
   - users can't call any refresher RPC or write any FX table;
   - a manual rate leaves the cache byte-identical;
 - the TS↔SQL cross-rate differential.
@@ -299,7 +315,8 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
 
 - no secret → 503;
 - wrong secret → 401 (timing-safe);
-- provider outage, quota or credential error → breaker;
+- quota or credential error (`quota-reached`, `invalid-key`, `inactive-account`, missing or malformed key) → 24 h breaker;
+- outage, timeout, 5xx or an invalid answer → transient: no breaker, next claim refused for 15 minutes, then allowed (budget permitting);
 - a redirect is refused;
 - no key in any thrown or logged text.
 
@@ -311,3 +328,16 @@ The cap is in the group currency: `min(|payer net|, recipient net)`. A payment i
 - the required rate when missing;
 - the announcement when the confirmed amount differs;
 - axe and 320px/200% for the new states.
+
+## 9. Currency rebasing (#20): what #12 must keep possible
+
+Avi's decisions on #20 ([comment](https://github.com/Avi-E-Koenig/expense-splitter/issues/20#issuecomment-7773630553), 2026-12-16):
+
+- **Rows are kept as entered.** An expense or settlement keeps its amount, currency, `fx_rate`, `fx_quote_ccy`, epoch and stale-at-save flag. A rebase never re-converts or rewrites them.
+- **Composed at read time.** Balances, the group snapshot, the CSV export and charts take each row's stored group amount at its epoch and compose the rebase rates of every **later** epoch.
+  - The composition is an exact fraction (numerator and denominator in `numeric`), rounded **once**, half-even, to the current group currency's minor units.
+  - **Precision bounds**: each epoch's rate has `num ≤ 10²¹` over `den = 10¹²`, so after `k` epochs `num ≤ 10^(21k)` and `den = 10^(12k)`, times an amount ≤ 10¹⁵. The #20 PR sets an explicit maximum `k` (a cap on rebases per group), keeps every intermediate within that bound, and tests at it. Balances aggregate in `numeric` and are range-checked before narrowing to bigint (#6's rule).
+- **Reopened balances: warn and allow.** The rebase preview lists the balances that rounding would reopen; the owner confirms anyway.
+- **Manual rebase rate**: allowed only when no **fresh** snapshot exists for the pair (freshness by the SQL twin of `policy.ts`). It is recorded as manual in the rebase's **member-visible audit history**.
+
+What #12 provides for this: append-only snapshots with ids, and `fx_pair` returning the snapshot id and its times, so a rebase can record which snapshot it used and judge freshness in SQL.
