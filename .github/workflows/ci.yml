@@ -113,7 +113,17 @@ jobs:
           cache: npm
       - run: npm ci
       # The documented command, unchanged: proves a fresh clone can start the stack.
-      - run: npm run db:start
+      # Hosted runners sometimes still hold a 5432x port at start ("address
+      # already in use", seen 3 times on 2026-12-16), so a failed start logs
+      # the listeners, stops what started, and tries once more.
+      - name: Start the stack
+        run: |
+          if npm run db:start; then exit 0; fi
+          echo "::warning::supabase start failed; listeners on 5432x:"
+          sudo ss -ltnp | grep -E ':5432[0-9]' || true
+          npx supabase stop --no-backup || true
+          sleep 15
+          npm run db:start
       # Rebuilds the database from supabase/migrations: a migration that
       # fails here never reaches staging or production.
       - name: Migrations apply to a clean database
