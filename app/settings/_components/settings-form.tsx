@@ -20,6 +20,11 @@ import {
   type ThemePreference,
 } from '@/lib/preferences/contract'
 import { applyThemePreference, savedTheme, subscribeToTheme } from '@/lib/theme'
+import {
+  beginThemeWrite,
+  endThemeWrite,
+  isLatestThemeWrite,
+} from '@/lib/theme-writes'
 import { input, primary } from '@/app/groups/_components/manage/ui'
 import { savePreferencesAction } from '../actions'
 
@@ -218,6 +223,10 @@ export function SettingsForm({
     }
     setPending(true)
     refocus.current = true
+    // Every answer carries the stored theme: it is applied only if no
+    // newer theme write (the header toggle) began meanwhile.
+    const write = beginThemeWrite(userId)
+    let wrote = false
     try {
       const outcome = await savePreferencesAction(
         userId,
@@ -230,7 +239,11 @@ export function SettingsForm({
         setForm(outcome.preferences)
         setUnconfirmed(new Set())
         setHasRow(true)
-        if (outcome.preferences.theme !== savedTheme()) {
+        wrote = true
+        if (
+          isLatestThemeWrite(userId, write) &&
+          outcome.preferences.theme !== savedTheme()
+        ) {
           applyThemePreference(outcome.preferences.theme)
         }
         setStatus({ kind: 'saved' })
@@ -244,6 +257,7 @@ export function SettingsForm({
       markUnconfirmed(changes)
       failed(UNCONFIRMED)
     } finally {
+      endThemeWrite(userId, wrote)
       setPending(false)
     }
   }

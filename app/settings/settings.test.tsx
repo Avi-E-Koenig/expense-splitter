@@ -359,6 +359,45 @@ describe('SettingsForm: no profiles row yet', () => {
     expect(document.documentElement).not.toHaveAttribute('data-theme')
   })
 
+  it('a slow save never undoes a header toggle made while it was pending', async () => {
+    let answer!: (v: unknown) => void
+    action.savePreferencesAction
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+      )
+      .mockResolvedValue(saved({ theme: 'dark' }))
+    render(
+      <>
+        <ThemeSync userId="u1" theme="system" />
+        <SettingsForm
+          userId="u1"
+          initial={DEFAULT_PREFERENCES}
+          stored
+          currencies={['USD', 'EUR']}
+          autoLocale="en-US"
+          disabled={false}
+        />
+      </>,
+    )
+    await userEvent.selectOptions(
+      screen.getByLabelText('Default currency'),
+      'EUR',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    // The header toggle, while the currency save is pending.
+    act(() => chooseTheme('dark'))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    // The older save answers with the row as it was then (System).
+    await act(async () => answer(saved({ defaultCurrency: 'EUR' })))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Settings saved.',
+    )
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
+
   it('no local choice: System, and nothing to save until something changes', async () => {
     renderNew()
     expect(screen.getByRole('radio', { name: /^System/ })).toBeChecked()
@@ -469,6 +508,40 @@ describe('ThemeSync', () => {
     await act(async () => answer(saved({ theme: 'light' })))
     rerender(<ThemeSync userId="u1" theme="light" />)
     rerender(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+  })
+
+  it("another account's pending toggle never holds back this account's read", async () => {
+    let answer!: (v: unknown) => void
+    action.savePreferencesAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const { rerender } = render(<ThemeSync userId="a" theme="dark" />)
+    chooseTheme('light') // A's write is unresolved
+    // B signs in: B's saved dark applies at once.
+    rerender(<ThemeSync userId="b" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    // A's write settles (failed): nothing of A's is reapplied on B's page.
+    await act(async () => answer({ status: 'unknown' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+  })
+
+  it('a read deferred behind a failed toggle runs when it settles', async () => {
+    let answer!: (v: unknown) => void
+    action.savePreferencesAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const { rerender } = render(<ThemeSync userId="u1" theme={null} />)
+    chooseTheme('light')
+    // A read (dark) arrives mid-write: deferred, not applied.
+    rerender(<ThemeSync userId="u1" theme="dark" />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    // The toggle wasn't saved: the profile's dark is the truth again.
+    await act(async () => answer({ status: 'unknown' }))
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 
