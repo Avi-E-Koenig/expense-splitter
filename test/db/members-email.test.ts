@@ -15,7 +15,12 @@ import {
   rpc,
   type CreateResult,
 } from './groups'
-import { pgError, snapshot, stillPending, userTransaction } from './ledger'
+import {
+  pgError,
+  snapshot,
+  userTransaction,
+  waitsOnAdvisoryLock,
+} from './ledger'
 import { pool } from './pool'
 
 type Claimed = { group_id: string; group_name: string; member_id: string }
@@ -91,6 +96,56 @@ async function invited(
   const res = await addWithEmail(owner, g.group_id, name, email)
   expect(res.status).toBe(200)
   return (res.body as { member_id: string }).member_id
+}
+
+async function backendPid(client: { query: typeof pool.query }) {
+  const { rows } = await client.query<{ pid: number }>(
+    'select pg_backend_pid() as pid',
+  )
+  return rows[0]!.pid
+}
+
+/** Whether backend `pid` waits on any ungranted lock (a row lock included). */
+async function waitsOnAnyLock(pid: number, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    const { rows } = await pool.query(
+      'select 1 from pg_catalog.pg_locks where pid = $1 and not granted',
+      [pid],
+    )
+    if (rows.length > 0) return true
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return false
+}
+
+/**
+ * An uncommitted transaction as `user` (role authenticated) with extra JWT
+ * claims: delete_account_data needs a fresh amr, which userTransaction
+ * doesn't set.
+ */
+async function claimsTransaction(user: User, extra: Record<string, unknown>) {
+  const client = await pool.connect()
+  await client.query('begin')
+  await client.query(`select set_config('request.jwt.claims', $1, true)`, [
+    JSON.stringify({
+      sub: user.id,
+      role: 'authenticated',
+      is_anonymous: user.anonymous,
+      ...extra,
+    }),
+  ])
+  await client.query('set local role authenticated')
+  return {
+    query: (sql: string, params: unknown[] = []) => client.query(sql, params),
+    done: async (how: 'commit' | 'rollback') => {
+      try {
+        await client.query(how)
+      } finally {
+        client.release()
+      }
+    },
+  }
 }
 
 /** Whether some backend running `fn` waits on an advisory lock. */
@@ -316,6 +371,39 @@ describe('claim_member_links', () => {
       user_id: null,
       invite_pending: true,
     })
+  })
+
+  it("#28: a deleted identity can't be relinked by a new account with its email", async () => {
+    const owner = await permanentUser()
+    const g = await newGroup(owner)
+    const first = await invitee()
+    const id = await invited(owner, g, 'Phoenix', first.email)
+    expect((await claim(first)).body).toHaveLength(1)
+
+    // The account is deleted the way the app does it: data, then Auth.
+    const plan = (
+      (await rpc(first, 'account_deletion_preview', {})).body as {
+        plan: string | null
+      }
+    ).plan
+    expect(
+      (await rpc(first, 'delete_account_data', { p_plan: plan })).status,
+    ).toBe(200)
+    await pool.query('delete from auth.users where id = $1', [first.id])
+    const deleted = await row(id)
+    expect(deleted).toMatchObject({ user_id: null, email: null })
+    expect(deleted.account_deleted_at).not.toBeNull()
+
+    // Someone signs up with the same address and claims.
+    const second = await invitee(first.email)
+    expect((await claim(second)).body).toEqual([])
+    expect(await row(id)).toMatchObject({ user_id: null, email: null })
+    // And the owner can't point the row at the address again.
+    expectError(
+      await setEmail(owner, g.group_id, id, first.email),
+      '22023',
+      'MEMBER_ACCOUNT_DELETED',
+    )
   })
 
   it("links nothing while #28's deletion marker exists", async () => {
@@ -715,21 +803,37 @@ describe('races', () => {
     expect((await row(id)).account_deleted_at).not.toBeNull()
   })
 
-  it('delete_account_data first: the claim links nothing while the Auth user remains', async () => {
+  it('delete_account_data first: a waiting claim then links nothing while the Auth user remains', async () => {
     const owner = await permanentUser()
     const g = await newGroup(owner)
     const who = await invitee()
+    const id = await invited(owner, g, 'Late', who.email)
     const plan = (
       (await rpc(who, 'account_deletion_preview', {})).body as {
         plan: string | null
       }
     ).plan
-    expect(
-      (await rpc(who, 'delete_account_data', { p_plan: plan })).status,
-    ).toBe(200)
-    const id = await invited(owner, g, 'Late', who.email)
-    expect((await claim(who)).body).toEqual([])
+    // The deletion, held uncommitted with the owned-groups lock and the
+    // marker written. A fresh sign-in (amr) is part of its contract.
+    const deletion = await claimsTransaction(who, {
+      amr: [{ method: 'password', timestamp: Math.floor(Date.now() / 1000) }],
+    })
+    try {
+      await deletion.query('select public.delete_account_data($1)', [plan])
+      const claiming = claim(who)
+      expect(await blockedOnAdvisoryLock('claim_member_links')).toBe(true)
+      await deletion.done('commit')
+      expect((await claiming).body).toEqual([])
+    } catch (e) {
+      await deletion.done('rollback').catch(() => {})
+      throw e
+    }
     expect((await row(id)).user_id).toBeNull()
+    const { rows: users } = await pool.query(
+      'select 1 from auth.users where id = $1',
+      [who.id],
+    )
+    expect(users).toHaveLength(1)
     await pool.query('delete from auth.users where id = $1', [who.id])
     const { rows } = await pool.query(
       'select 1 from public.account_deletions where user_id = $1',
@@ -738,31 +842,76 @@ describe('races', () => {
     expect(rows).toEqual([])
   })
 
-  it('an Auth email change waits for the claim; a later claim matches only the new address', async () => {
+  it('an Auth email change waits for the claim; the next claim matches only the new address', async () => {
     const owner = await permanentUser()
-    const g = await newGroup(owner)
+    const g1 = await newGroup(owner)
+    const g2 = await newGroup(owner)
     const who = await invitee()
-    const oldRow = await invited(owner, g, 'Old', who.email)
+    const oldRow = await invited(owner, g1, 'Old', who.email)
     const fresh = address('new')
-    const newRow = await invited(owner, g, 'New', fresh)
+    const newRow = await invited(owner, g2, 'New', fresh)
     const tx = await userTransaction(who)
     const other = await pool.connect()
     try {
-      await tx.query('select public.claim_member_links()')
+      const otherPid = await backendPid(other)
+      const first = await tx.query<{ r: Claimed[] }>(
+        'select public.claim_member_links() as r',
+      )
+      expect(first.rows[0]!.r.map((c) => c.member_id)).toEqual([oldRow])
       const change = other.query(
         'update auth.users set email = $1 where id = $2',
         [fresh, who.id],
       )
-      expect(await stillPending(change)).toBe(true)
+      // A real lock wait on the claim's FOR SHARE row lock.
+      expect(await waitsOnAnyLock(otherPid)).toBe(true)
       await tx.done('commit')
       await change
+    } catch (e) {
+      await tx.done('rollback').catch(() => {})
+      throw e
     } finally {
       other.release()
     }
     expect((await row(oldRow)).user_id).toBe(who.id)
-    // Already a member of this group now: the new address's row stays pending.
-    expect((await claim(who)).body).toEqual([])
-    expect((await row(newRow)).user_id).toBeNull()
+    expect((await claim(who)).body).toEqual([
+      expect.objectContaining({ group_id: g2.group_id, member_id: newRow }),
+    ])
+    expect((await row(newRow)).user_id).toBe(who.id)
+  })
+
+  it('an email confirmation waits for the claim; the next claim links', async () => {
+    const owner = await permanentUser()
+    const g = await newGroup(owner)
+    const who = await invitee()
+    const id = await invited(owner, g, 'Confirm', who.email)
+    await pool.query(
+      'update auth.users set email_confirmed_at = null where id = $1',
+      [who.id],
+    )
+    const tx = await userTransaction(who)
+    const other = await pool.connect()
+    try {
+      const otherPid = await backendPid(other)
+      const first = await tx.query<{ r: Claimed[] }>(
+        'select public.claim_member_links() as r',
+      )
+      expect(first.rows[0]!.r).toEqual([])
+      const confirm = other.query(
+        'update auth.users set email_confirmed_at = now() where id = $1',
+        [who.id],
+      )
+      expect(await waitsOnAnyLock(otherPid)).toBe(true)
+      await tx.done('commit')
+      await confirm
+    } catch (e) {
+      await tx.done('rollback').catch(() => {})
+      throw e
+    } finally {
+      other.release()
+    }
+    expect((await row(id)).user_id).toBeNull()
+    expect((await claim(who)).body).toHaveLength(1)
+    expect((await row(id)).user_id).toBe(who.id)
   })
 
   it('a claim waits for remove_member, then links nothing', async () => {
@@ -828,7 +977,8 @@ describe('races', () => {
       const b = second.query<{ r: Claimed[] }>(
         'select public.claim_member_links() as r',
       )
-      expect(await stillPending(b)).toBe(true)
+      // Postgres itself says the second claim waits on an advisory lock.
+      expect(await waitsOnAdvisoryLock(second.pid)).toBe(true)
       await first.done('commit')
       expect((await b).rows[0]!.r).toEqual([])
       await second.done('commit')
