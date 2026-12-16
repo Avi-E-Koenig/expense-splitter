@@ -27,7 +27,7 @@ import { Avatar, Money } from './money'
 // A Map, not an object: a name like "constructor" must not find an
 // inherited property. Anything else (custom categories, #13) gets
 // Ellipsis until they get a picker.
-const CATEGORY_ICONS = new Map<string, LucideIcon>([
+export const CATEGORY_ICONS = new Map<string, LucideIcon>([
   ['utensils', Utensils],
   ['car', Car],
   ['bed', Bed],
@@ -87,11 +87,14 @@ function Day({ day }: { day: string }) {
  * the group currency (the figure the balances use).
  */
 function Amounts({
+  locale,
   amount,
   currency,
   groupAmount,
   group,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   amount: bigint
   currency: ExpenseItem['currency']
   groupAmount: bigint
@@ -99,11 +102,20 @@ function Amounts({
 }) {
   return (
     <span className="flex flex-col items-end text-right">
-      <Money minor={amount} currency={currency} className="font-medium" />
+      <Money
+        locale={locale}
+        minor={amount}
+        currency={currency}
+        className="font-medium"
+      />
       {currency !== group.currency && (
         <span className="text-xs text-text-secondary">
           <span className="sr-only">converted: </span>≈{' '}
-          <Money minor={groupAmount} currency={group.currency} />
+          <Money
+            locale={locale}
+            minor={groupAmount}
+            currency={group.currency}
+          />
         </span>
       )}
     </span>
@@ -111,10 +123,13 @@ function Amounts({
 }
 
 function ExpenseRow({
+  locale,
   item,
   group,
   members,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   item: ExpenseItem
   group: Group
   members: Members
@@ -152,6 +167,7 @@ function ExpenseRow({
           </span>
         </span>
         <Amounts
+          locale={locale}
           amount={item.amount}
           currency={item.currency}
           groupAmount={item.groupAmount}
@@ -171,12 +187,21 @@ function ExpenseRow({
             >
               <span>{name(members, s.memberId)}</span>
               <span className="text-right">
-                <Money minor={s.share} currency={item.currency} />
+                <Money
+                  locale={locale}
+                  minor={s.share}
+                  currency={item.currency}
+                />
                 {foreign && (
                   <span className="text-text-secondary">
                     {' '}
                     (<span className="sr-only">converted: </span>≈{' '}
-                    <Money minor={s.owed} currency={group.currency} />)
+                    <Money
+                      locale={locale}
+                      minor={s.owed}
+                      currency={group.currency}
+                    />
+                    )
                   </span>
                 )}
               </span>
@@ -201,10 +226,13 @@ function ExpenseRow({
 }
 
 function SettlementRow({
+  locale,
   item,
   group,
   members,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   item: SettlementItem
   group: Group
   members: Members
@@ -233,6 +261,7 @@ function SettlementRow({
         )}
       </span>
       <Amounts
+        locale={locale}
         amount={item.amount}
         currency={item.currency}
         groupAmount={item.groupAmount}
@@ -244,12 +273,15 @@ function SettlementRow({
 
 /** Expenses and settlements, newest first. Read-only: entries come in #8. */
 export function ActivityList({
+  locale,
   group,
   members,
   activity,
   emptyMessage = 'No expenses or settlements yet.',
   exportHref,
 }: {
+  /** The page's number-format locale (#27). */
+  locale: string
   group: Group
   members: Member[]
   activity: ActivityItem[]
@@ -294,9 +326,19 @@ export function ActivityList({
           {activity.map((item) => (
             <li key={`${item.kind}-${item.id}`}>
               {item.kind === 'expense' ? (
-                <ExpenseRow item={item} group={group} members={byId} />
+                <ExpenseRow
+                  item={item}
+                  group={group}
+                  members={byId}
+                  locale={locale}
+                />
               ) : (
-                <SettlementRow item={item} group={group} members={byId} />
+                <SettlementRow
+                  item={item}
+                  group={group}
+                  members={byId}
+                  locale={locale}
+                />
               )}
             </li>
           ))}

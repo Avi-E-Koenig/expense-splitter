@@ -1,9 +1,11 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { useEffect, useId, useRef } from 'react'
 import { formatMoney } from '@/lib/money/format'
 import type { DraftField } from '@/lib/expenses/types'
 import { useEntry } from './entry-provider'
+import { METHOD_LABEL, SplitMethod } from './split-method'
 
 const input =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
@@ -22,6 +24,7 @@ const chip =
  * meanwhile. Close (in the sheet, outside the form) stays live.
  */
 export function ExpenseForm() {
+  const locale = useNumberLocale()
   const e = useEntry()
   const { ctx, draft, errors } = e
   const uid = useId()
@@ -46,7 +49,14 @@ export function ExpenseForm() {
       ?.focus()
   }, [e.focusRequest])
 
-  const active = ctx.members.filter((m) => m.active)
+  // A restored unconfirmed save can name members removed since: they stay
+  // listed (and chosen), marked, so the form shows what Try again sends.
+  const shown = ctx.members.filter(
+    (m) =>
+      m.active || m.id === draft.payerId || draft.participantIds.includes(m.id),
+  )
+  const label = (m: { name: string; active: boolean }) =>
+    m.active ? m.name : `${m.name} (no longer in the group)`
   const name = (id: string) => ctx.members.find((m) => m.id === id)?.name ?? ''
   const selected = draft.participantIds.length
 
@@ -119,14 +129,16 @@ export function ExpenseForm() {
                   {s.memberId === draft.payerId ? ' (paid)' : ''}
                 </span>
                 <span className="tabular-nums">
-                  {formatMoney(s.minor, ctx.currency)}
+                  {formatMoney(s.minor, ctx.currency, locale)}
                 </span>
               </li>
             ))}
           </ul>
         ) : (
           <p className="text-text-secondary">
-            Enter an amount to see each share.
+            {draft.splitType !== 'equal' && e.preview === null && draft.amount
+              ? 'Each share shows once the split adds up.'
+              : 'Enter an amount to see each share.'}
           </p>
         )}
       </section>
@@ -139,8 +151,9 @@ export function ExpenseForm() {
         className="rounded-md border border-border-subtle"
       >
         <summary className="flex min-h-11 cursor-pointer items-center px-3 font-semibold">
-          Details: {name(draft.payerId)} paid, split equally, {selected} of{' '}
-          {active.length}
+          Details: {name(draft.payerId)} paid,{' '}
+          {METHOD_LABEL[draft.splitType].toLowerCase()}, {selected} of{' '}
+          {shown.length}
         </summary>
         <div className="flex flex-col gap-4 p-3">
           <fieldset
@@ -150,7 +163,7 @@ export function ExpenseForm() {
           >
             <legend className="text-sm font-semibold">Paid by</legend>
             <div className="mt-2 flex flex-wrap gap-2">
-              {active.map((m, i) => (
+              {shown.map((m, i) => (
                 <label key={m.id} className={chip}>
                   <input
                     type="radio"
@@ -161,7 +174,7 @@ export function ExpenseForm() {
                     onChange={() => e.setField('payerId', m.id)}
                     data-field={i === 0 ? 'payerId' : undefined}
                   />
-                  {m.name}
+                  {label(m)}
                 </label>
               ))}
             </div>
@@ -177,17 +190,19 @@ export function ExpenseForm() {
               .join(' ')}
           >
             <legend className="text-sm font-semibold">
-              Split equally between
+              {draft.splitType === 'equal'
+                ? 'Split equally between'
+                : 'Split between'}
             </legend>
             <p
               id={`${fid('participantIds')}-count`}
               aria-live="polite"
               className="text-sm text-text-secondary"
             >
-              {selected} of {active.length} selected
+              {selected} of {shown.length} selected
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              {active.map((m, i) => (
+              {shown.map((m, i) => (
                 <label key={m.id} className={chip}>
                   <input
                     type="checkbox"
@@ -204,7 +219,7 @@ export function ExpenseForm() {
                     }
                     data-field={i === 0 ? 'participantIds' : undefined}
                   />
-                  {m.name}
+                  {label(m)}
                 </label>
               ))}
             </div>
@@ -213,6 +228,9 @@ export function ExpenseForm() {
               text={errors.participantIds}
             />
           </fieldset>
+
+          <SplitMethod errorId={`${fid('split')}-error`} />
+          <FieldError id={`${fid('split')}-error`} text={errors.split} />
 
           <div className="flex flex-col gap-1.5">
             <label

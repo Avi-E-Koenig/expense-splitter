@@ -38,6 +38,15 @@ export async function createActionClient() {
 }
 
 /**
+ * Detached: no session in, no cookies out. For a call whose session must
+ * be checked before anything is written, such as verifying a guest's
+ * email link (#18); the caller commits a checked session itself.
+ */
+export function createDetachedClient() {
+  return createSessionClient({ getAll: () => [], setAll: () => {} })
+}
+
+/**
  * Route Handlers: the handler builds its own response, so cookie writes
  * and cache headers are queued and copied onto it with apply().
  */

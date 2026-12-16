@@ -1,25 +1,41 @@
 import Link from 'next/link'
 import { connection } from 'next/server'
 import { signOut } from '@/app/(account)/actions'
-import { currentAccount } from '@/lib/auth/session'
+import { currentClaims } from '@/lib/auth/session'
 
 const BUTTON =
   'inline-flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-semibold hover:bg-bg-tertiary'
 
 /**
- * The header's account area: "Sign in", or the account's email and
- * "Sign out" (a POST: a link could be triggered by a prefetch or another
- * site). A guest sees "Sign in".
+ * The header's account area: "Sign in"; for a guest, "Save your demo"
+ * (#18); or the account's email and "Sign out" (a POST: a link could be
+ * triggered by a prefetch or another site). A guest gets no "Sign out":
+ * one click would lose the demo for good.
  */
 export async function AuthNav() {
   await connection()
-  const account = await currentAccount()
-  if (!account) {
+  const claims = await currentClaims()
+  if (!claims) {
     return (
       <Link href="/sign-in" className={BUTTON}>
         Sign in
       </Link>
     )
+  }
+  if (claims.is_anonymous) {
+    return (
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="hidden text-sm text-text-secondary sm:inline">
+          Guest
+        </span>
+        <Link href="/sign-up" className={BUTTON}>
+          Save your demo
+        </Link>
+      </div>
+    )
+  }
+  const account = {
+    email: typeof claims.email === 'string' ? claims.email : '',
   }
   return (
     <div className="flex min-w-0 items-center gap-3">
@@ -29,12 +45,18 @@ export async function AuthNav() {
       >
         {account.email}
       </span>
-      <form action={signOut}>
-        <button type="submit" className={BUTTON}>
-          Sign out
-        </button>
-      </form>
+      <SignOutButton />
     </div>
+  )
+}
+
+function SignOutButton() {
+  return (
+    <form action={signOut}>
+      <button type="submit" className={BUTTON}>
+        Sign out
+      </button>
+    </form>
   )
 }
 

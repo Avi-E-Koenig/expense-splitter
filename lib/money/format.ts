@@ -9,30 +9,27 @@
  */
 import { minorUnits, type CurrencyCode } from './currencies'
 import { decimalToString } from './decimal'
+import { formatterCache } from './formatter-cache'
 
 type CurrencyDisplay = 'symbol' | 'narrowSymbol' | 'code' | 'name'
 
-const formatters = new Map<string, Intl.NumberFormat>()
+export const formatters = formatterCache<Intl.NumberFormat>()
 
 function formatter(
   currency: CurrencyCode,
   locale: string | undefined,
   currencyDisplay: CurrencyDisplay,
 ): Intl.NumberFormat {
-  const key = `${locale ?? ''}|${currency}|${currencyDisplay}`
-  let cached = formatters.get(key)
-  if (!cached) {
+  return formatters.get(locale, `${currency}|${currencyDisplay}`, () => {
     const digits = minorUnits(currency)
-    cached = new Intl.NumberFormat(locale, {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
       currencyDisplay,
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     })
-    formatters.set(key, cached)
-  }
-  return cached
+  })
 }
 
 /**

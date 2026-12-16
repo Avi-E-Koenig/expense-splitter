@@ -111,7 +111,8 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker). */}
+      {/* Checked against #7/#25 (guest seed, sign-in cookie, demo marker)
+          and #18 (saving the demo: same user id, email, password). */}
       <Section id="guest" title="Guest mode">
         <p>
           <strong>Try as guest</strong> creates a guest account. No email
@@ -139,13 +140,19 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Keeping a guest&apos;s data by creating an account isn&apos;t
-          available through the app yet.
+          To keep your demo, choose <strong>Save your demo</strong>: you give an
+          email address, confirm it from the link we send, and set a password.
+          The guest account becomes your account, and everything in the demo
+          stays, under the same account. From then on, your email is stored as
+          for any account (see Accounts). An email that already has an account
+          can&apos;t be used: the two are never merged.
         </p>
       </Section>
 
       {/* Checked against #7: @supabase/ssr's sb-<ref>-auth-token cookies
-          (path /, SameSite Lax, Secure on https, 400 days). */}
+          (path /, SameSite Lax, Secure on https, 400 days). And #51:
+          last_group (httpOnly, SameSite Lax, Secure on Vercel, 180 days,
+          app/api/last-group/route.ts). */}
       <Section id="storage" title="Browser storage and cookies">
         <ul>
           <li>
@@ -156,6 +163,15 @@ export default function Privacy() {
             sign out or a new demo replaces it. Revoking a session is best
             effort: a short-lived sign-in token already issued stays valid until
             it expires (about an hour).
+          </li>
+          <li>
+            <strong>Your last-visited group</strong>: a cookie holding the id of
+            the group you opened most recently in this browser, so your next
+            sign-in opens it. Only the server can read it. It expires 180 days
+            after your last group visit, and it stays when you sign out, since
+            signing back in is when it&apos;s used. It only ever opens a group
+            the person signing in can already see; for anyone else it does
+            nothing. Clearing your cookies removes it.
           </li>
           <li>
             <strong>Your theme</strong> (light or dark), if you choose one, is
@@ -206,21 +222,38 @@ export default function Privacy() {
         </p>
       </Section>
 
-      {/* TODO-verify(#28): rewrite as current behaviour once it ships. Until
-          then, no promised outcome: groups.owner_id and
-          ledger_receipts.created_by are non-null references to auth.users. */}
+      {/* #28: matches delete_account_data and the delete-account action. */}
       <Section id="delete" title="Deleting your account">
         <p>
-          <strong>Deleting your account from settings is planned.</strong> Until
-          it&apos;s available, deletion is on request: email <Mail /> from your
-          account&apos;s address. We handle each request by hand, and we&apos;ll
-          tell you what we deleted and anything we had to keep, and why.
+          You can{' '}
+          <Link href="/settings/delete-account">delete your account</Link> from
+          your settings. If your last sign-in was more than 10 minutes ago, we
+          ask you to sign in again first. Before you confirm, the page lists
+          what happens to each group you own.
         </p>
+        <ul>
+          <li>
+            <strong>Deleted:</strong> your sign-in, your email address (also
+            where a group owner added it for you), your settings, and your
+            membership of every group.
+          </li>
+          <li>
+            <strong>Kept:</strong> your name stays in the groups you were in,
+            together with the expenses and settlements you shared. They&apos;re
+            part of the other members&apos; records, and without them their
+            balances wouldn&apos;t still add up.
+          </li>
+          <li>
+            <strong>Groups you own:</strong> ownership passes to the member who
+            joined it first among the others who are still in the group and have
+            their own account (not a guest). If there&apos;s no such member, the
+            group is deleted with all its records, even if it&apos;s not
+            settled.
+          </li>
+        </ul>
         <p>
-          Expenses and settlements you shared with a group are also part of the
-          other members&apos; records, so deleting them can affect those
-          members. We&apos;ll explain the options for your groups when you
-          write.
+          Guest accounts can&apos;t be deleted from the app yet: guest deletion
+          is on request. Email <Mail /> and we&apos;ll handle it by hand.
         </p>
       </Section>
 

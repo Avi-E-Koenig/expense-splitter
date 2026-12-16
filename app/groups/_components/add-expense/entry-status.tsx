@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { formatMoney } from '@/lib/money/format'
 import { useEntry } from './entry-provider'
 
@@ -10,6 +11,7 @@ import { useEntry } from './entry-provider'
  * drops it (reconciled by id).
  */
 export function PendingExpenses() {
+  const locale = useNumberLocale()
   const { pending, ctx, isOpen, open } = useEntry()
   if (pending.length === 0) return null
   return (
@@ -27,7 +29,7 @@ export function PendingExpenses() {
           </span>
           <span className="flex items-center gap-2">
             <span className="tabular-nums">
-              {formatMoney(BigInt(p.args.p_amount_minor), ctx.currency)}
+              {formatMoney(BigInt(p.args.p_amount_minor), ctx.currency, locale)}
             </span>
             {p.state === 'unknown' && !isOpen && (
               <button

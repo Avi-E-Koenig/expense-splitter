@@ -66,6 +66,17 @@ async function SignIn({
           to get a new one.
         </Notice>
       )}
+      {error === 'unfinished' && (
+        // A guest's email link was verified, but the new session couldn't
+        // be written (#18): the save happened; a reset link finishes it.
+        <Notice>
+          Your email is confirmed, but we couldn’t finish signing you in. Use{' '}
+          <Link href="/forgot-password" className="text-accent underline">
+            Forgot your password?
+          </Link>{' '}
+          with that email to set a password and finish.
+        </Notice>
+      )}
       {claims?.is_anonymous && <GuestNotice action="Signing in" />}
       <SignInForm next={next} />
       <p className="mt-6 flex flex-col gap-2 text-sm text-text-secondary">

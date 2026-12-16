@@ -175,7 +175,7 @@ test.describe('with the local stack', () => {
     const { email } = await signedInAccount('ui-wrong')
     await page.goto('/sign-in')
     await signInViaForm(page, email, 'not-the-password')
-    const message = page.getByText('The email or password is wrong.')
+    const message = page.getByText(/^The email or password is wrong\./)
     await expect(message).toBeVisible()
     await expect(page.getByLabel('Email')).toHaveValue(email)
     await expect(page.getByLabel('Password')).toHaveValue('')
@@ -198,6 +198,10 @@ test.describe('with the local stack', () => {
     await page.goto(await appEmailLink(email, 'recovery'))
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page).toHaveURL(`${baseURL}/update-password`)
+    // The server action's redirect is a client navigation: Next streams the
+    // new page's <title> in after the URL changes, and axe would otherwise
+    // see an empty one (document-title).
+    await expect(page).toHaveTitle('Choose a new password · Expense Splitter')
     await expectNoAxeViolations(page)
 
     const password = randomPassword()

@@ -37,7 +37,8 @@ export function nextSwatch(used: readonly string[]): string {
   return (SWATCHES.find((s) => !taken.has(s.hex)) ?? SWATCHES[0]).hex
 }
 
-export type ManageField = 'name' | 'description' | 'currency' | 'color'
+export type ManageField =
+  'name' | 'description' | 'currency' | 'color' | 'icon' | 'email'
 
 export interface RpcError {
   code?: string
@@ -114,6 +115,27 @@ const MESSAGES: Record<string, { message: string; field?: ManageField }> = {
   NULL_INPUT: {
     message: 'Something was missing. Check the form and try again.',
   },
+  // #19, members by email (docs/members-email.md).
+  EMAIL_INVALID: {
+    field: 'email',
+    message: 'Enter an email address like name@example.com.',
+  },
+  DUPLICATE_EMAIL: {
+    field: 'email',
+    message: 'Someone in this group already has that email.',
+  },
+  MEMBER_LINKED: {
+    message: 'That member is already linked to an account. Reload to see it.',
+  },
+  MEMBER_ACCOUNT_DELETED: {
+    message: 'That member’s account was deleted, so it can’t take an email.',
+  },
+  MEMBER_REMOVED: {
+    message: 'Restore this member first, then add their email.',
+  },
+  ANONYMOUS_USER: {
+    message: 'Sign up to add members by email.',
+  },
 }
 
 /**
@@ -147,6 +169,31 @@ export const RPC_REFUSALS = new Set([
   'STALE_REVISION',
   'CURRENCY_LOCKED',
   'IDEMPOTENCY_CONFLICT',
+  // #19 (20261215200012_members_email.sql).
+  'EMAIL_INVALID',
+  'DUPLICATE_EMAIL',
+  'MEMBER_LINKED',
+  'MEMBER_ACCOUNT_DELETED',
+  'MEMBER_REMOVED',
+  'ANONYMOUS_USER',
+])
+
+/**
+ * The same, for the category RPCs (20261215200007_category_writes.sql,
+ * #14): what they raise, plus NAME_INVALID (clean_name), NOT_A_MEMBER
+ * (authorize_group) and IDEMPOTENCY_CONFLICT (group_receipt). The test keeps it in step.
+ */
+export const CATEGORY_REFUSALS = new Set([
+  'NULL_INPUT',
+  'NAME_INVALID',
+  'ICON_INVALID',
+  'INVALID_REVISION',
+  'NOT_A_MEMBER',
+  'DUPLICATE_NAME',
+  'CATEGORY_LIMIT',
+  'CATEGORY_NOT_FOUND',
+  'STALE_REVISION',
+  'IDEMPOTENCY_CONFLICT',
 ])
 
 /**
@@ -159,7 +206,7 @@ export const RPC_REFUSALS = new Set([
 export function settlesRequest(outcome: ManageOutcome<unknown>): boolean {
   if (outcome.status === 'saved') return true
   if (outcome.status === 'unknown') return false
-  return RPC_REFUSALS.has(outcome.code)
+  return RPC_REFUSALS.has(outcome.code) || CATEGORY_REFUSALS.has(outcome.code)
 }
 
 /**

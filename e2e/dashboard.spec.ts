@@ -41,9 +41,10 @@ test('/guest → dashboard: a new demo opens on Trip to Japan', async ({
     page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
   ).toBeVisible()
   const nav = page.getByRole('navigation', { name: 'Groups' })
-  // The five sample groups, then New group (#16).
-  await expect(nav.getByRole('link')).toHaveCount(6)
-  await expect(nav.getByRole('link').last()).toHaveAccessibleName('New group')
+  // The five sample groups, then New group (#16) and Settings (#27).
+  await expect(nav.getByRole('link')).toHaveCount(7)
+  await expect(nav.getByRole('link').nth(5)).toHaveAccessibleName('New group')
+  await expect(nav.getByRole('link').last()).toHaveAccessibleName('Settings')
   await expect(
     nav.getByRole('link', { name: /Trip to Japan/ }),
   ).toHaveAttribute('aria-current', 'page')

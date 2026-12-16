@@ -95,6 +95,29 @@ describe('outcomeOfError', () => {
     })
   })
 
+  it('split refusals point at the split, in plain words (#10)', () => {
+    expect(
+      outcomeOfError({ message: 'PERCENT_NOT_100', details: '9500' }, 400),
+    ).toEqual({
+      status: 'rejected',
+      code: 'PERCENT_NOT_100',
+      field: 'split',
+      message: 'Percentages must add up to 100%. Currently: 95%.',
+    })
+    expect(
+      outcomeOfError(
+        { message: 'SPLIT_VALUES_INVALID', details: 'length' },
+        400,
+      ),
+    ).toMatchObject({
+      field: 'split',
+      message: 'Check how the expense is split.',
+    })
+    expect(outcomeOfError({ message: 'ZERO_TOTAL_WEIGHT' }, 400)).toMatchObject(
+      { field: 'split', message: 'Give at least one person a share.' },
+    )
+  })
+
   it('an unrecognised 4xx is a plain rejection', () => {
     expect(outcomeOfError({ message: 'PGRST999' }, 404)).toMatchObject({
       status: 'rejected',

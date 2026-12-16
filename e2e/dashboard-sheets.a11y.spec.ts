@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { dashboardGuests, signInAs } from './support/guest'
+import { expectNoOverflow } from './support/layout'
+import { motionSources } from './support/motion'
 
 // #22 acceptance gaps (docs/acceptance.md, stories 128 and 129) on the
 // group page, as the shared owner on Trip to Japan. Read-only: nothing is
@@ -25,26 +27,6 @@ async function expectNoAxeViolations(page: Page, state: string) {
   expect(violations, state).toEqual([])
 }
 
-/** No sideways scroll, nothing past the right edge, no clipped amount. */
-async function expectNoOverflow(page: Page, state: string) {
-  const overflow = await page.evaluate(() => {
-    const root = document.documentElement
-    const wide = [...document.querySelectorAll('body *')]
-      .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1)
-      .map(
-        (el) =>
-          el.tagName +
-          (el.id ? `#${el.id}` : '') +
-          ` "${el.textContent?.slice(0, 20)}"`,
-      )
-    const clipped = [...document.querySelectorAll('.tabular-nums')]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1)
-      .map((el) => el.textContent)
-    return { scroll: root.scrollWidth - root.clientWidth, wide, clipped }
-  })
-  expect(overflow, state).toEqual({ scroll: 0, wide: [], clipped: [] })
-}
-
 // Story 129 (WCAG 1.4.4 + 1.4.10): both sheets, open with their details
 // and errors, at 320 CSS px with 200% text.
 for (const scheme of ['light', 'dark'] as const) {
@@ -59,11 +41,13 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // Add expense: the preview, and Details open.
     await page.locator('#add-expense-button-mobile').click()
-    await page.getByLabel('Amount').fill('4000')
+    await page.getByLabel('Amount', { exact: true }).fill('4000')
     await page.locator('summary', { hasText: /^Details:/ }).click()
     await expect(
       page.getByRole('region', { name: 'Split preview' }),
     ).toContainText('$1,000.00')
+    // The client navigation (?add=expense) streams the title back in.
+    await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
     await expectNoOverflow(page, 'add expense, details open')
     await expectNoAxeViolations(page, 'add expense, details open')
     await page.keyboard.press('Escape')
@@ -77,60 +61,15 @@ for (const scheme of ['light', 'dark'] as const) {
       .getByRole('button', { name: / paid you$/ })
       .first()
       .click()
-    await page.getByLabel('Amount').fill('999999')
+    await page.getByLabel('Amount', { exact: true }).fill('999999')
     await page
       .getByRole('button', { name: 'Record payment', exact: true })
       .click()
     await expect(page.getByText(/^At most \$/)).toBeVisible()
+    // The client navigation (?add=settlement) streams the title back in.
+    await expect(page).toHaveTitle('Trip to Japan · Expense Splitter')
     await expectNoOverflow(page, 'settle, with the cap error')
     await expectNoAxeViolations(page, 'settle, with the cap error')
-  })
-}
-
-/**
- * Every visible element (and its ::before/::after) whose computed style
- * carries a transition with a duration or a CSS animation, whatever the
- * property: read from computed style, not from timing, so a short
- * transition can't slip past. Colour fades count too; under reduced motion
- * nothing on the page may have any.
- */
-async function motionSources(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const timed = (durations: string) =>
-      durations.split(',').some((d) => parseFloat(d) > 0)
-    // The transitioned properties that have a duration ('none' has none,
-    // whatever transition-duration says). Durations repeat to match.
-    const transitioned = (style: CSSStyleDeclaration) => {
-      const durations = style.transitionDuration.split(',')
-      return style.transitionProperty
-        .split(',')
-        .map((p) => p.trim())
-        .filter(
-          (p, i) =>
-            p !== 'none' && parseFloat(durations[i % durations.length]) > 0,
-        )
-    }
-    const found: string[] = []
-    for (const el of document.querySelectorAll('body *')) {
-      if (!el.checkVisibility()) continue
-      for (const pseudo of [null, '::before', '::after']) {
-        const style = getComputedStyle(el, pseudo)
-        if (pseudo && style.content === 'none') continue
-        const what = [
-          transitioned(style).length > 0 &&
-            `transition ${transitioned(style).join(', ')}`,
-          style.animationName !== 'none' &&
-            timed(style.animationDuration) &&
-            `animation ${style.animationName}`,
-        ].filter(Boolean)
-        if (what.length) {
-          found.push(
-            `${what.join(', ')} on ${el.tagName}${pseudo ?? ''}.${el.getAttribute('class') ?? ''}`,
-          )
-        }
-      }
-    }
-    return found
   })
 }
 
@@ -184,6 +123,6 @@ test('reduced motion: nothing on the group page transitions or animates; the con
   expect(await motionSources(page), 'the group list open').toEqual([])
   await list.click()
   await page.locator('#add-expense-button-mobile').click()
-  await expect(page.getByLabel('Amount')).toBeFocused()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
   expect(await motionSources(page), 'the add-expense sheet open').toEqual([])
 })

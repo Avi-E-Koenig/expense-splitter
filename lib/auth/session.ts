@@ -17,9 +17,3 @@ export async function currentClaims() {
   const { data } = await supabase.auth.getClaims()
   return data?.claims ?? null
 }
-
-/** A signed-in account (not a guest) or null. */
-export async function currentAccount() {
-  const claims = await currentClaims()
-  return claims && !claims.is_anonymous ? claims : null
-}

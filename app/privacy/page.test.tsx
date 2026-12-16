@@ -1,5 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import Privacy from './page'
+
+import { LAST_GROUP_MAX_AGE } from '@/lib/auth/last-group'
 
 it('has a single h1', () => {
   render(<Privacy />)
@@ -49,20 +51,45 @@ it('names the operator and gives a private contact address', () => {
   expect(screen.queryByRole('link', { name: /github/i })).toBeNull()
 })
 
-it('marks account deletion as planned, not live', () => {
-  render(<Privacy />)
-  expect(section(/deleting your account/i)).toHaveTextContent(/planned/i)
-})
-
-// The schema can't yet guarantee an outcome (non-null FKs to auth.users):
-// deletion is on request and handled by hand until #28.
-it('makes deletion on request, with no promised outcome', () => {
+// #28: deletion is self-service for accounts; the page says what goes,
+// what stays in other people's groups and why, and what guests can do.
+it('describes self-service deletion from settings', () => {
   render(<Privacy />)
   const del = section(/deleting your account/i)
+  expect(del).not.toHaveTextContent(/planned/i)
+  expect(del).toHaveTextContent(/settings/i)
+  expect(
+    within(del).getByRole('link', { name: /delete your account/i }),
+  ).toHaveAttribute('href', '/settings/delete-account')
+  expect(del).toHaveTextContent(/sign in again/i)
+})
+
+it('says what deletion removes and what it keeps, and why', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/email address/i)
+  expect(del).toHaveTextContent(/your name stays/i)
+  expect(del).toHaveTextContent(/still add up/i)
+  expect(del).toHaveTextContent(/passes to/i)
+  expect(del).toHaveTextContent(/even if.*not settled/i)
+})
+
+// GPT #7 on #115: only what's deployed, and the SQL's successor rule.
+it('promises no deleted-account marker; the successor rule matches the SQL', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).not.toHaveTextContent(/marked as a deleted account/i)
+  expect(del).toHaveTextContent(/joined it first/i)
+  expect(del).toHaveTextContent(/still in the group/i)
+  expect(del).toHaveTextContent(/not a guest/i)
+})
+
+it('keeps guest deletion on request', () => {
+  render(<Privacy />)
+  const del = section(/deleting your account/i)
+  expect(del).toHaveTextContent(/guest/i)
   expect(del).toHaveTextContent(/on request/i)
-  expect(del).toHaveTextContent(/by hand/i)
   expect(del).toHaveTextContent(CONTACT)
-  expect(del).not.toHaveTextContent(/stay in the group/i)
 })
 
 // GDPR Art. 13: legal bases, retention, rights, complaint.
@@ -135,6 +162,16 @@ it('separates the rolling cookie lifetime from how long a session is valid', () 
   expect(storage).toHaveTextContent(/session can end sooner/i)
 })
 
+// #51: the last-visited group cookie, as the route sets it.
+it('discloses the last-group cookie: purpose, 180 days, kept on sign-out', () => {
+  render(<Privacy />)
+  const storage = section(/browser storage/i)
+  expect(storage).toHaveTextContent(/last-visited group/i)
+  expect(storage).toHaveTextContent(/180 days/i)
+  expect(storage).toHaveTextContent(/stays when you sign out/i)
+  expect(LAST_GROUP_MAX_AGE).toBe(180 * 24 * 60 * 60)
+})
+
 it('describes the demo marker as choosing the button the demo page offers', () => {
   render(<Privacy />)
   const storage = section(/browser storage/i)
@@ -192,9 +229,13 @@ it('makes revoking the replaced demo session best effort', () => {
   expect(text).not.toMatch(/makes the cookie useless/i)
 })
 
-it('says guest conversion and Google linking are not in the app UI yet', () => {
+it('says how a guest keeps the demo (#18), and that Google linking is not in the app yet', () => {
   render(<Privacy />)
-  expect(section(/guest mode/i)).toHaveTextContent(/through the app yet/i)
+  const guest = section(/guest mode/i)
+  expect(guest).toHaveTextContent(/Save your demo/)
+  expect(guest).toHaveTextContent(/under the same account/i)
+  expect(guest).toHaveTextContent(/never merged/i)
+  expect(guest).not.toHaveTextContent(/through the app yet/i)
   expect(section(/google sign-in/i)).toHaveTextContent(/through the app yet/i)
 })
 

@@ -1,5 +1,5 @@
 <h2>Confirm your new email address</h2>
-<p>Confirm the change of your Expense Splitter email from {{ .Email }} to {{ .NewEmail }}.</p>
+{{ if .Email }}<p>Confirm the change of your Expense Splitter email from {{ .Email }} to {{ .NewEmail }}.</p>{{ else }}<p>Confirm {{ .NewEmail }} to save your Expense Splitter demo as an account.</p>{{ end }}
 <p><a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=email_change">Confirm the change</a></p>
 <p>If you didn’t ask for this, you can ignore this email.</p>
 <p>Expense Splitter</p>

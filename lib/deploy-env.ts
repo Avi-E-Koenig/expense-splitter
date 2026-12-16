@@ -26,11 +26,11 @@ const CREDENTIAL_NAME =
   /SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|ACCESS_TOKEN|DATABASE_URL|POSTGRES_/
 
 /**
- * Extra names that are never public. Server-side these stay allowed by
- * name (Vercel's own VERCEL_OIDC_TOKEN is one), but in a browser variable
- * an API key or token is always a leak. PUBLISHABLE_KEY and SITE_KEY pass.
+ * API key and token names. In a browser variable always a leak; server-side
+ * a credential too, except Vercel's own listed system tokens
+ * (VERCEL_SYSTEM_TOKENS). PUBLISHABLE_KEY and SITE_KEY pass.
  */
-const PUBLIC_CREDENTIAL_NAME = /API_KEY|TOKEN/
+const API_KEY_OR_TOKEN_NAME = /API_KEY|TOKEN/
 /** Values that must never ship in a NEXT_PUBLIC_* (browser) variable. */
 const SECRET_VALUE = /^sb_secret_|^eyJ[\w-]*\.eyJ[\w-]*\.[\w-]*$/
 const PUBLISHABLE_KEY = /^sb_publishable_[\w-]+$/
@@ -93,6 +93,19 @@ export function supabaseRefOf(env: Env): string | null {
   return HOSTED_SUPABASE_HOST.exec(url.hostname)?.[1] ?? null
 }
 
+/**
+ * Vercel's own system variables whose names look like a credential but
+ * that Vercel itself injects into every deployment, previews included (#38).
+ * By exact name: a new VERCEL_*_TOKEN is not trusted until it's listed.
+ */
+const VERCEL_SYSTEM_TOKENS = new Set([
+  // Runtime: the deployment's OIDC identity token.
+  'VERCEL_OIDC_TOKEN',
+  // Build: Vercel's remote-cache token. Found by this rule in the preview
+  // build of #98 (dpl_EjBQ4EBKWJppaFocuCiqJsJtVVVk).
+  'VERCEL_ARTIFACTS_TOKEN',
+])
+
 /** Names (never values) of set variables that look like credentials. */
 export function credentialNames(env: Env): string[] {
   return Object.keys(env)
@@ -100,7 +113,10 @@ export function credentialNames(env: Env): string[] {
     .filter(
       (name) =>
         FORBIDDEN_OUTSIDE_PRODUCTION.has(name) ||
-        (!name.startsWith('NEXT_PUBLIC_') && CREDENTIAL_NAME.test(name)),
+        (!name.startsWith('NEXT_PUBLIC_') &&
+          (CREDENTIAL_NAME.test(name) ||
+            (API_KEY_OR_TOKEN_NAME.test(name) &&
+              !VERCEL_SYSTEM_TOKENS.has(name)))),
     )
     .sort()
 }
@@ -119,7 +135,7 @@ export function publicCredentialNames(env: Env): string[] {
       return (
         FORBIDDEN_OUTSIDE_PRODUCTION.has(bare) ||
         CREDENTIAL_NAME.test(bare) ||
-        PUBLIC_CREDENTIAL_NAME.test(bare) ||
+        API_KEY_OR_TOKEN_NAME.test(bare) ||
         SECRET_VALUE.test(env[name]!.trim())
       )
     })
@@ -135,6 +151,34 @@ export function canUsePrivileged(env: Env): boolean {
   const vercelEnv = vercelEnvOf(env)
   if (vercelEnv === 'production') return publicConfigProblems(env).length === 0
   return vercelEnv === 'local' && supabaseRefOf(env) === 'local'
+}
+
+const SECRET_KEY = /^sb_secret_[\w-]+$/
+
+/**
+ * The Supabase URL + secret key, for lib/supabase/admin.ts only. Throws
+ * unless canUsePrivileged (production with its own project, or a local
+ * stack) and the key is a Supabase secret key. Messages name no value.
+ */
+export function supabaseAdminConfig(env: Env): { url: string; key: string } {
+  if (!canUsePrivileged(env)) {
+    throw new Error('Privileged Supabase access is not allowed here')
+  }
+  const key = env.SUPABASE_SECRET_KEY ?? ''
+  if (!SECRET_KEY.test(key)) {
+    throw new Error('SUPABASE_SECRET_KEY missing or not a secret key')
+  }
+  return { url: env.NEXT_PUBLIC_SUPABASE_URL!, key }
+}
+
+/** Whether supabaseAdminConfig would succeed (no value leaves). */
+export function hasAdminConfig(env: Env): boolean {
+  try {
+    supabaseAdminConfig(env)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**

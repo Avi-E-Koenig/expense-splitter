@@ -54,6 +54,8 @@ describe('defaultDraft', () => {
       occurredOn: '2026-12-15',
       categoryId: OTHER,
       notes: '',
+      splitType: 'equal',
+      splitInputs: {},
     })
   })
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { useNumberLocale } from '@/lib/money/number-locale'
 import { centerMoney, expenseCount, money, percent } from '@/lib/charts/format'
 import { arcPath, sliceAngles } from '@/lib/charts/scale'
 import type { CategoryBreakdown } from '@/lib/charts/shape'
@@ -31,6 +32,7 @@ export function CategoryDonut({
    * filter never repaints a category. Defaults to this breakdown's order. */
   colorOrder?: readonly string[]
 }) {
+  const locale = useNumberLocale()
   const { slices, total } = breakdown
   const order = colorOrder ?? slices.map((s) => s.name)
   const { props, tooltipProps, shown, focused } = useDataPoints(slices.length)
@@ -39,7 +41,7 @@ export function CategoryDonut({
     const s = slices[i]
     return [
       s.name,
-      `${money(s.total, currency)} · ${percent(s.fraction)} · ${expenseCount(s.count)}`,
+      `${money(s.total, currency, locale)} · ${percent(s.fraction)} · ${expenseCount(s.count)}`,
     ]
   }
 
@@ -50,7 +52,7 @@ export function CategoryDonut({
 
   const top = slices[0]
   const summary = top
-    ? `${money(total, currency)} in ${breakdown.categories} ${breakdown.categories === 1 ? 'category' : 'categories'}. Largest: ${top.name}, ${percent(top.fraction)}.`
+    ? `${money(total, currency, locale)} in ${breakdown.categories} ${breakdown.categories === 1 ? 'category' : 'categories'}. Largest: ${top.name}, ${percent(top.fraction)}.`
     : 'No spending in this range.'
 
   return (
@@ -60,7 +62,7 @@ export function CategoryDonut({
       empty={slices.length === 0}
       emptyMessage={emptyMessage}
       exportLegend={slices.map((s) => ({
-        label: `${s.name}: ${money(s.total, currency)} (${percent(s.fraction)})`,
+        label: `${s.name}: ${money(s.total, currency, locale)} (${percent(s.fraction)})`,
         fill: categoryColor(s.name, order, s.isOther),
       }))}
       table={
@@ -69,7 +71,7 @@ export function CategoryDonut({
           columns={['Category', 'Spent', 'Share', 'Expenses']}
           rows={slices.map((s) => [
             s.name,
-            money(s.total, currency),
+            money(s.total, currency, locale),
             percent(s.fraction),
             String(s.count),
           ])}
@@ -134,7 +136,7 @@ export function CategoryDonut({
               textAnchor="middle"
               className="fill-text-primary font-mono text-sm font-semibold"
             >
-              {centerMoney(total, currency)}
+              {centerMoney(total, currency, locale)}
             </text>
           </svg>
           {shown !== null && drawn[shown] && (
@@ -181,7 +183,7 @@ export function CategoryDonut({
                     it shrink to one character). */}
                 <span className="flex min-w-[min(100%,14ch)] flex-1 justify-end gap-2 font-mono text-text-secondary tabular-nums">
                   <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-                    {money(s.total, currency)}
+                    {money(s.total, currency, locale)}
                   </span>
                   <span className="w-12 shrink-0 text-right">
                     {percent(s.fraction)}
@@ -197,7 +199,7 @@ export function CategoryDonut({
           >
             <span className="flex-1">Total</span>
             <span className="ml-auto min-w-0 font-mono [overflow-wrap:anywhere] tabular-nums">
-              {money(total, currency)}
+              {money(total, currency, locale)}
             </span>
           </div>
         </div>
