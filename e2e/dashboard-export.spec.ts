@@ -110,7 +110,8 @@ test('signed out: the same sign-in redirect for a real group and a random id', a
       return {
         status: res.status(),
         location: location.toString(),
-        body: await res.text(),
+        // The body may echo the redirect URL: same allowance for `next`.
+        body: (await res.text()).replaceAll(encodeURIComponent(path), '<next>'),
       }
     }
     const real = await answer(owner.groups.grp_japan_2024!)
