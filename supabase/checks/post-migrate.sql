@@ -333,6 +333,12 @@ begin
   if n <> 9 then
     raise exception 'ledger: % predefined categories, expected 9', n;
   end if;
+  -- delete_category moves expenses to it (select ... into strict).
+  select count(*) into n from public.categories
+   where group_id is null and name = 'Other';
+  if n <> 1 then
+    raise exception 'ledger: % predefined Other, expected exactly one predefined Other', n;
+  end if;
   select string_agg(b.group_id::text, ', ') into bad
     from (select group_id from public.group_balances
            group by group_id having sum(net_minor) <> 0) b;

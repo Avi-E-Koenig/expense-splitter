@@ -6,9 +6,13 @@
 -- categories are not owner-managed.
 --
 -- create_category(group, request, name, icon):
---   - name trimmed with trim_ws (JS trim's whitespace), 1..40 characters;
---   - unique, case-folded, against the nine predefined categories and the
---     group's own (DUPLICATE_NAME);
+--   - name trimmed with trim_ws (JS trim's whitespace), 1..40 characters,
+--     stored in NFC;
+--   - unique against the nine predefined categories and the group's own
+--     (DUPLICATE_NAME), compared NFC then lower(). Case tables differ by
+--     Unicode version between Postgres and JS, so no SQL fold can match
+--     toLowerCase() exactly: the dashboard filter (lib/dashboard/filters.ts)
+--     takes the exact name first and refuses an ambiguous folded match;
 --   - icon from category_icons(): the Lucide names the UI can render
 --     (app/groups/_components/activity-list.tsx). A picker that adds
 --     icons extends both in one change (ICON_INVALID otherwise);
@@ -74,7 +78,7 @@ begin
      or p_icon is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
-  v_name := public.clean_name(p_name, 40);
+  v_name := normalize(public.clean_name(p_name, 40), NFC);
   if not (p_icon = any (public.category_icons())) then
     raise exception 'ICON_INVALID' using errcode = '22023';
   end if;
@@ -93,7 +97,7 @@ begin
   if exists (
     select 1 from public.categories c
      where (c.group_id is null or c.group_id = p_group_id)
-       and lower(public.trim_ws(c.name)) = lower(v_name)
+       and lower(normalize(public.trim_ws(c.name), NFC)) = lower(v_name)
   ) then
     raise exception 'DUPLICATE_NAME' using errcode = '22023';
   end if;
