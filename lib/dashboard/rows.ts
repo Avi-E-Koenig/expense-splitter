@@ -47,6 +47,12 @@ export interface Split {
   share: bigint
   /** Group currency. */
   owed: bigint
+  /**
+   * The snapshot's input_value (#10): what was typed for an exact (major
+   * units), percentage or shares split; null for equal. Absent from an
+   * older snapshot.
+   */
+  inputValue?: string | null
 }
 
 export interface ExpenseItem {
@@ -168,6 +174,9 @@ export function parseSplitRow(value: unknown): Split {
     memberId: text(row, 'member_id'),
     share: amount(row, 'share_minor'),
     owed: amount(row, 'owed_minor'),
+    ...('input_value' in row && {
+      inputValue: optionalText(row, 'input_value'),
+    }),
   }
 }
 

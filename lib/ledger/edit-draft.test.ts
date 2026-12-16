@@ -49,15 +49,69 @@ const item: ExpenseItem = {
   version: 2,
 }
 
+/** The same expense as an exact 10.00 / 2.50 split, as the snapshot has it. */
+const exactItem: ExpenseItem = {
+  ...item,
+  splitType: 'exact',
+  splits: [
+    { ...item.splits[0]!, share: 1000n, owed: 1000n, inputValue: '10.00' },
+    { ...item.splits[1]!, share: 250n, owed: 250n, inputValue: '2.5' },
+  ],
+}
+const ALL = ['equal', 'exact', 'percentage', 'shares'] as const
+
 describe('editBlock', () => {
   it('allows an equal expense in the group currency', () => {
     expect(editBlock(item, ctx)).toBeNull()
+    expect(editBlock(item, { ...ctx, splitTypes: ['equal'] })).toBeNull()
+  })
+  it('blocks another currency', () => {
+    expect(editBlock({ ...item, currency: 'JPY' }, ctx)).toMatch(/in JPY/)
   })
   it.each([
-    ['another currency', { currency: 'JPY' as const }, /in JPY/],
-    ['an unequal split', { splitType: 'exact' as const }, /unequal split/],
-  ])('blocks %s', (_, patch, reason) => {
-    expect(editBlock({ ...item, ...patch }, ctx)).toMatch(reason)
+    ['exact', '10.00', '2.5'],
+    ['percentage', '80', '20'],
+    ['shares', '4', '1'],
+  ] as const)(
+    'allows %s only when capabilities.split_types lists it',
+    (splitType, x, y) => {
+      const e: ExpenseItem = {
+        ...exactItem,
+        splitType,
+        splits: [
+          { ...exactItem.splits[0]!, inputValue: x },
+          { ...exactItem.splits[1]!, inputValue: y },
+        ],
+      }
+      expect(editBlock(e, { ...ctx, splitTypes: ALL })).toBeNull()
+      expect(editBlock(e, { ...ctx, splitTypes: ['equal', splitType] })).toBe(
+        null,
+      )
+      const only = 'Only equal splits can be edited for now.'
+      // No capabilities (an older RPC): equal only.
+      expect(editBlock(e, ctx)).toBe(only)
+      expect(editBlock(e, { ...ctx, splitTypes: ['equal'] })).toBe(only)
+      expect(
+        editBlock(e, {
+          ...ctx,
+          splitTypes: ALL.filter((t) => t !== splitType),
+        }),
+      ).toBe(only)
+    },
+  )
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['not a number', 'ten'],
+    ['finer than the currency', '10.005'],
+  ])('blocks a stored split it cannot show (input %s)', (_, inputValue) => {
+    const e: ExpenseItem = {
+      ...exactItem,
+      splits: [{ ...exactItem.splits[0]!, inputValue }, exactItem.splits[1]!],
+    }
+    expect(editBlock(e, { ...ctx, splitTypes: ALL })).toBe(
+      "This expense's split can't be edited yet.",
+    )
   })
 })
 
@@ -87,6 +141,31 @@ describe('draftFromExpense', () => {
       splitInputs: {},
     })
   })
+})
+
+describe('draftFromExpense, non-equal splits', () => {
+  it.each([
+    ['exact', ['10.00', '2.5'], { a: '10.00', c: '2.50' }],
+    ['percentage', ['80.50', '19.5'], { a: '80.5', c: '19.5' }],
+    ['shares', ['4', '1.000'], { a: '4', c: '1' }],
+  ] as const)(
+    'opens a %s split with its stored inputs, as the form shows them',
+    (splitType, [x, y], inputs) => {
+      const e: ExpenseItem = {
+        ...exactItem,
+        splitType,
+        splits: [
+          { ...exactItem.splits[0]!, inputValue: x },
+          { ...exactItem.splits[1]!, inputValue: y },
+        ],
+      }
+      expect(draftFromExpense(e, ctx)).toMatchObject({
+        splitType,
+        splitInputs: inputs,
+        participantIds: ['a', 'c'],
+      })
+    },
+  )
 })
 
 describe('settledSince', () => {
@@ -149,5 +228,37 @@ describe('conflictChanges', () => {
 
   it('is empty when the form already matches the latest', () => {
     expect(conflictChanges(item, draftFromExpense(item, ctx), ctx)).toEqual([])
+    expect(
+      conflictChanges(exactItem, draftFromExpense(exactItem, ctx), ctx),
+    ).toEqual([])
+  })
+
+  it('shows a split change: method and per-member values', () => {
+    const mine = {
+      ...draftFromExpense(exactItem, ctx),
+      // Typed differently, same value: not a change on its own.
+      splitInputs: { a: '10', c: '2.5' },
+    }
+    expect(conflictChanges(exactItem, mine, ctx)).toEqual([])
+    expect(
+      conflictChanges(
+        exactItem,
+        { ...mine, splitInputs: { a: '7.50', c: '5' } },
+        ctx,
+      ),
+    ).toEqual([
+      {
+        label: 'Split',
+        latest: 'Exact amounts: Alex 10.00, Casey 2.50',
+        mine: 'Exact amounts: Alex 7.50, Casey 5.00',
+      },
+    ])
+    expect(conflictChanges(item, mine, ctx)).toEqual([
+      {
+        label: 'Split',
+        latest: 'Equally',
+        mine: 'Exact amounts: Alex 10.00, Casey 2.50',
+      },
+    ])
   })
 })

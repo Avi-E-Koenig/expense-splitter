@@ -193,16 +193,19 @@ function Page({
   revision = '5',
   enabled = true,
   filters = DEFAULT_FILTERS,
+  splitTypes,
 }: {
   activity: ActivityItem[]
   revision?: string
   enabled?: boolean
   filters?: DashboardFilters
+  /** capabilities.split_types; absent: equal only. */
+  splitTypes?: EntryContext['splitTypes']
 }) {
   const balances = balancesOf(activity)
   return (
     <ExpenseEntryProvider
-      ctx={ctx}
+      ctx={splitTypes ? { ...ctx, splitTypes } : ctx}
       knownExpenseIds={[]}
       ledgerRevision={revision}
     >
@@ -394,7 +397,7 @@ describe('editing an expense', () => {
     })
     render(<Page activity={[dinner, yen]} />)
     await openRow(user, 'Ramen')
-    expect(screen.queryByRole('button', { name: 'Edit Ramen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit Ramen' })).toBeDisabled()
     expect(screen.getByText(/This expense is in JPY/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Delete Ramen' })).toBeVisible()
     await openRow(user, 'Dinner')
@@ -402,6 +405,142 @@ describe('editing an expense', () => {
     expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${dinner.id}`, {
       scroll: false,
     })
+  })
+
+  const ALL = ['equal', 'exact', 'percentage', 'shares'] as const
+  const exactCab = expense(13, 'Cab', ALEX, 0n, {
+    splitType: 'exact',
+    amount: 1000n,
+    groupAmount: 1000n,
+    splits: [
+      {
+        expenseId: id(13),
+        memberId: ALEX,
+        share: 700n,
+        owed: 700n,
+        inputValue: '7.00',
+      },
+      {
+        expenseId: id(13),
+        memberId: BEN,
+        share: 300n,
+        owed: 300n,
+        inputValue: '3.00',
+      },
+    ],
+  })
+
+  it.each([
+    ['exact', '7.00', '3.00'],
+    ['percentage', '70', '30'],
+    ['shares', '7', '3'],
+  ] as const)(
+    'a %s split: Edit is disabled, with the reason, until capabilities list it; Delete always works',
+    async (splitType, x, y) => {
+      const user = userEvent.setup()
+      const item: ExpenseItem = {
+        ...exactCab,
+        splitType,
+        splits: [
+          { ...exactCab.splits[0]!, inputValue: x },
+          { ...exactCab.splits[1]!, inputValue: y },
+        ],
+      }
+      const { unmount } = render(<Page activity={[item]} />)
+      await openRow(user, 'Cab')
+      const edit = screen.getByRole('button', { name: 'Edit Cab' })
+      expect(edit).toBeDisabled()
+      expect(edit).toHaveAccessibleDescription(
+        'Only equal splits can be edited for now.',
+      )
+      expect(
+        screen.getByText('Only equal splits can be edited for now.'),
+      ).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Delete Cab' })).toBeEnabled()
+      // An ?edit= link to it doesn't open the form either.
+      unmount()
+      nav.search = `edit=${item.id}`
+      const again = render(<Page activity={[item]} />)
+      expect(
+        screen.getByText("This expense can't be edited here yet."),
+      ).toBeVisible()
+      again.unmount()
+
+      nav.search = ''
+      render(<Page activity={[item]} splitTypes={ALL} />)
+      await openRow(user, 'Cab')
+      expect(screen.getByRole('button', { name: 'Edit Cab' })).toBeEnabled()
+      expect(
+        screen.queryByText('Only equal splits can be edited for now.'),
+      ).toBeNull()
+    },
+  )
+
+  it('edits an exact split with its stored amounts, sending the type and values', async () => {
+    const user = userEvent.setup()
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${exactCab.id}`
+    render(<Page activity={[exactCab]} splitTypes={ALL} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(within(sheet).getByLabelText('Amount', { exact: true })).toHaveValue(
+      '10.00',
+    )
+    await user.click(
+      within(sheet).getByRole('button', { name: /Split by exact amounts/ }),
+    )
+    const alex = within(sheet).getByLabelText(/Alex/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    expect(alex).toHaveValue('7.00')
+    await user.clear(alex)
+    await user.type(alex, '6')
+    const ben = within(sheet).getByLabelText(/Ben/, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+    await user.clear(ben)
+    await user.type(ben, '4')
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(actions.update).toHaveBeenCalledWith(
+      ctx.userId,
+      expect.objectContaining({
+        p_amount_minor: '1000',
+        p_split_type: 'exact',
+        p_split_values: ['600', '400'],
+        p_expense_id: exactCab.id,
+      }),
+    )
+    // The optimistic row has the new shares: Alex owes 6, paid 10 → +4.
+    expect(yourBalance()).toHaveTextContent('$4.00')
+  })
+
+  it('SPLIT_TYPE_NOT_EDITABLE is final: says so, rolls back, forgets the request', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue({
+      status: 'rejected',
+      code: 'SPLIT_TYPE_NOT_EDITABLE',
+      message: "This expense's split can't be edited yet.",
+    })
+    nav.search = `edit=${exactCab.id}`
+    render(<Page activity={[exactCab]} splitTypes={ALL} />)
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(sheet).toHaveTextContent(
+        "This expense's split can't be edited yet.",
+      ),
+    )
+    expect(yourBalance()).toHaveTextContent('$3.00')
+    expect(
+      Object.keys(localStorage).filter((k) => k.includes('edit-expense')),
+    ).toEqual([])
+    // Not retried: the next save is a new request (a new id).
+    expect(
+      within(sheet).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull()
   })
 
   it('shows no controls until the snapshot says the RPCs exist', async () => {
@@ -452,6 +591,7 @@ describe('editing an expense', () => {
       p_category_id: FOOD,
       p_description: 'Dinner',
       p_notes: null,
+      p_split_type: 'equal',
       p_expense_id: dinner.id,
       p_expected_version: 2,
     })
@@ -746,6 +886,7 @@ describe('review round 2', () => {
     p_category_id: FOOD,
     p_description: 'Dinner',
     p_notes: null,
+    p_split_type: 'equal',
     p_expense_id: dinner.id,
     p_expected_version: 1,
   }

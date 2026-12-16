@@ -352,7 +352,7 @@ export function LedgerEditProvider({
           </button>
         </div>
       )}
-      <p aria-live="polite" className="sr-only">
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </p>
     </Ctx.Provider>
@@ -472,21 +472,21 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
   const api = useLedgerEdit()
   if (!api || !api.ready) return null
   const block = editBlock(item, api.ctx)
+  const blockId = `edit-block-${item.id}`
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
-      {block ? (
-        <p className="w-full text-xs text-text-secondary">{block}</p>
-      ) : (
-        <button
-          type="button"
-          id={editButtonId(item.id)}
-          aria-label={`Edit ${item.description}`}
-          onClick={(ev) => api.startEdit(item.id, ev.currentTarget)}
-          className="min-h-11 rounded-md border border-border px-4 font-semibold"
-        >
-          Edit
-        </button>
-      )}
+      {/* Not editable (yet): the button stays, disabled, and says why. */}
+      <button
+        type="button"
+        id={editButtonId(item.id)}
+        aria-label={`Edit ${item.description}`}
+        aria-describedby={block ? blockId : undefined}
+        disabled={block !== null}
+        onClick={(ev) => api.startEdit(item.id, ev.currentTarget)}
+        className="min-h-11 rounded-md border border-border px-4 font-semibold disabled:cursor-not-allowed disabled:border-dashed disabled:text-text-secondary"
+      >
+        Edit
+      </button>
       <button
         type="button"
         id={`delete-expense-${item.id}`}
@@ -498,6 +498,11 @@ export function ExpenseActions({ item }: { item: ExpenseItem }) {
       >
         Delete
       </button>
+      {block && (
+        <p id={blockId} className="w-full text-xs text-text-secondary">
+          {block}
+        </p>
+      )}
     </div>
   )
 }
