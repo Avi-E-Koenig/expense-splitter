@@ -201,7 +201,7 @@ describe('CategoriesManager: adding', () => {
     ).toBeVisible()
   })
 
-  it('the limit reached meanwhile: the form stays off until a refresh shows room', async () => {
+  it('the limit reached meanwhile: off until a fresh revision has room (49→50→49)', async () => {
     const own = (n: number): GroupCategory[] =>
       Array.from({ length: n }, (_, i) => ({
         id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
@@ -226,12 +226,29 @@ describe('CategoriesManager: adding', () => {
     // Still the old snapshot (49): no second try against a full group.
     expect(name).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add category' })).toBeDisabled()
-    // The refresh shows 50: full.
-    rerender(<CategoriesManager {...props} categories={own(50)} counts={{}} />)
+    // The refresh shows 50 at a new revision: full.
+    rerender(
+      <CategoriesManager
+        {...props}
+        ledgerRevision="18"
+        categories={own(50)}
+        counts={{}}
+      />,
+    )
     expect(name).toBeDisabled()
-    // Someone deleted meanwhile: room again.
-    rerender(<CategoriesManager {...props} categories={own(48)} counts={{}} />)
+    // Someone deletes one (49 again, newer revision): room again, and the
+    // old refusal no longer shows.
+    rerender(
+      <CategoriesManager
+        {...props}
+        ledgerRevision="19"
+        categories={own(49)}
+        counts={{}}
+      />,
+    )
     expect(name).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add category' })).toBeEnabled()
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
   })
 })
 

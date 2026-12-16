@@ -198,6 +198,7 @@ export function CategoriesManager({
         userId={userId}
         groupId={groupId}
         ownCount={own.length}
+        ledgerRevision={ledgerRevision}
         onAdded={(name) => setSaid({ text: `Added “${name}”.`, focus: false })}
         onEdit={() => setSaid((s) => (s.text ? { text: '', focus: false } : s))}
       />
@@ -278,6 +279,7 @@ function AddCategory({
   userId,
   groupId,
   ownCount,
+  ledgerRevision,
   onAdded,
   onEdit,
 }: {
@@ -285,6 +287,8 @@ function AddCategory({
   groupId: string
   /** How many categories of its own the group has, as this page read it. */
   ownCount: number
+  /** The revision ownCount was read at. */
+  ledgerRevision: string
   onAdded: (name: string) => void
   onEdit: () => void
 }) {
@@ -295,12 +299,18 @@ function AddCategory({
   const [icon, setIcon] = useState('ellipsis')
   const [nameError, setNameError] = useState<string>()
   const create = useWrite(createCategoryAction, userId)
-  // CATEGORY_LIMIT came back while the page still showed room: the count
-  // it was refused at. Adding stays off until a refresh shows another
-  // count (room again after a delete, or full).
-  const [refusedAt, setRefusedAt] = useState<number | null>(null)
+  // CATEGORY_LIMIT came back while the page still showed room: the
+  // revision it was refused at. Adding stays off until a refresh brings a
+  // newer one; then `full` decides, and the old refusal goes. Every
+  // category write bumps the revision, so 49 → 50 → 49 is three of them.
+  const [refusedAt, setRefusedAt] = useState<string | null>(null)
+  if (refusedAt !== null && refusedAt !== ledgerRevision) {
+    // Adjusting state while rendering (React's "reset on prop change").
+    setRefusedAt(null)
+    if (create.rejection?.code === 'CATEGORY_LIMIT') create.reset()
+  }
   const full = ownCount >= CATEGORY_LIMIT
-  const blocked = full || refusedAt === ownCount
+  const blocked = full || refusedAt === ledgerRevision
   // After a send, focus goes to the name (saved: ready for the next one;
   // refused on the name) or to the chosen icon (refused on the icon). Both
   // are disabled while the send is pending: focus once that's over.
@@ -350,7 +360,7 @@ function AddCategory({
       outcome.status === 'rejected' &&
       outcome.code === 'CATEGORY_LIMIT'
     ) {
-      setRefusedAt(ownCount)
+      setRefusedAt(ledgerRevision)
       router.refresh()
     }
   }
