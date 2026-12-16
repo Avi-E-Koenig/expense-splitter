@@ -20,10 +20,10 @@ Releases run one at a time (`concurrency.queue: max`): a new run waits instead o
 
 ## Environments and credentials
 
-| GitHub environment | Branches  | Secrets                                | Variables                                                                                                             |
-| ------------------ | --------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `staging`          | main only | `SUPABASE_DB_PASSWORD`                 | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
-| `production`       | main only | `SUPABASE_DB_PASSWORD`, `VERCEL_TOKEN` | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`                               |
+| GitHub environment | Branches  | Secrets                                | Variables                                                                                                                       |
+| ------------------ | --------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `staging`          | main only | `SUPABASE_DB_PASSWORD`                 | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`           |
+| `production`       | main only | `SUPABASE_DB_PASSWORD`, `VERCEL_TOKEN` | `SUPABASE_PROJECT_REF`, `SUPABASE_DB_POOLER_HOST`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
 
 Secrets are set with `scripts/setup-deploy-secrets.sh`, which reads the maintainer's private env file and prints names only. The full inventory is in [env-inventory.md](env-inventory.md).
 
