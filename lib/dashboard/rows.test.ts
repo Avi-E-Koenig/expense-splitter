@@ -112,6 +112,36 @@ describe('amounts arrive as text', () => {
     })
   })
 
+  it('parses a row’s rate provenance, tolerating an older read (#12)', () => {
+    const fx = {
+      fx_source: 'market',
+      fx_provider_ts: '2024-03-20T00:00:01+00:00',
+      fx_stale_at_save: true,
+    }
+    expect(parseExpenseRow({ ...expenseRow, ...fx }).fx).toEqual({
+      source: 'market',
+      providerTs: '2024-03-20T00:00:01+00:00',
+      staleAtSave: true,
+    })
+    expect(
+      parseSettlementRow({ ...settlementRow, ...fx, fx_rate: '1.25' }),
+    ).toMatchObject({ fxRate: '1.25', fx: { staleAtSave: true } })
+    expect(parseExpenseRow(expenseRow).fx).toEqual({
+      source: null,
+      providerTs: null,
+      staleAtSave: false,
+    })
+    expect(() =>
+      parseExpenseRow({ ...expenseRow, ...fx, fx_source: 'client' }),
+    ).toThrow(/fx_source/)
+    expect(() =>
+      parseExpenseRow({ ...expenseRow, ...fx, fx_stale_at_save: 'yes' }),
+    ).toThrow(/fx_stale_at_save/)
+    expect(() =>
+      parseExpenseRow({ ...expenseRow, ...fx, fx_provider_ts: 'soon' }),
+    ).toThrow(/fx_provider_ts/)
+  })
+
   it('parses a split, a $0 share included', () => {
     expect(
       parseSplitRow({

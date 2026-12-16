@@ -76,6 +76,11 @@ export interface ExpenseItem {
   groupAmount: bigint
   /** Exact decimal text: 1 currency = fxRate group currency. */
   fxRate: string
+  /**
+   * Where the rate came from and how fresh it was when saved (#12).
+   * Absent on an optimistic row (#11's overlay): no badge.
+   */
+  fx?: RowFx
   splitType: 'equal' | 'exact' | 'percentage' | 'shares'
   recurring: string | null
   notes: string | null
@@ -95,7 +100,22 @@ export interface SettlementItem {
   amount: bigint
   currency: CurrencyCode
   groupAmount: bigint
+  /** 1 currency = fxRate group currency (#12); absent from older reads. */
+  fxRate?: string | null
+  fx?: RowFx
   note: string | null
+}
+
+/**
+ * A row's rate provenance, as get_group_snapshot carries it (#12). The
+ * stale flag is the one stored at save time (docs/fx.md §5), never
+ * recomputed. Absent fields (an older read) mean unknown: no badge.
+ */
+export interface RowFx {
+  source: 'market' | 'manual' | 'seed' | null
+  /** The market snapshot's provider time, for a market rate. */
+  providerTs: string | null
+  staleAtSave: boolean
 }
 
 export type ActivityItem = ExpenseItem | SettlementItem
@@ -130,6 +150,26 @@ function flag(row: Row, field: string): boolean {
   const value = row[field]
   if (typeof value !== 'boolean') fail(field)
   return value
+}
+
+const FX_SOURCES = ['market', 'manual', 'seed'] as const
+
+function rowFx(row: Row): RowFx {
+  const source = 'fx_source' in row ? optionalText(row, 'fx_source') : null
+  if (source !== null && !(FX_SOURCES as readonly string[]).includes(source)) {
+    fail('fx_source')
+  }
+  const providerTs =
+    'fx_provider_ts' in row ? optionalText(row, 'fx_provider_ts') : null
+  if (providerTs !== null && Number.isNaN(Date.parse(providerTs))) {
+    fail('fx_provider_ts')
+  }
+  return {
+    source: source as RowFx['source'],
+    providerTs,
+    staleAtSave:
+      'fx_stale_at_save' in row ? flag(row, 'fx_stale_at_save') : false,
+  }
 }
 
 function int(row: Row, field: string): number {
@@ -215,6 +255,7 @@ export function parseExpenseRow(value: unknown): ExpenseItem {
     currency: currency(row, 'currency'),
     groupAmount: amount(row, 'group_amount_minor'),
     fxRate: text(row, 'fx_rate'),
+    fx: rowFx(row),
     splitType: splitType as ExpenseItem['splitType'],
     recurring: optionalText(row, 'recurring_badge'),
     notes: optionalText(row, 'notes'),
@@ -236,6 +277,8 @@ export function parseSettlementRow(value: unknown): SettlementItem {
     amount: amount(row, 'amount_minor'),
     currency: currency(row, 'currency'),
     groupAmount: amount(row, 'group_amount_minor'),
+    fxRate: 'fx_rate' in row ? optionalText(row, 'fx_rate') : null,
+    fx: rowFx(row),
     note: optionalText(row, 'note'),
   }
 }
