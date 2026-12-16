@@ -305,7 +305,8 @@ describe('fx_pair', () => {
     const migration = readFileSync(
       fileURLToPath(
         new URL(
-          '../../supabase/migrations/20261215200013_fx_snapshots.sql',
+          // fx_pair's live definition (#12 step 2 replaced #125's).
+          '../../supabase/migrations/20261216100000_fx_refresher.sql',
           import.meta.url,
         ),
       ),

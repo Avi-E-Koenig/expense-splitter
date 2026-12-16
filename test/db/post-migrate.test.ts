@@ -851,7 +851,10 @@ describe('post-migrate checks', () => {
       'fx_pair(USD, USD) not the identity',
       `create or replace function public.fx_pair(p_from text, p_to text)
        returns jsonb language sql stable security definer
-       set search_path = '' as $$ select null::jsonb $$`,
+       set search_path = '' as $$
+         -- keeps the refresher block's pin, so the smoke is what fails:
+         -- and s.provider_updated_at <= now() + interval '5 minutes'
+         select null::jsonb $$`,
       /fx_pair\(USD, USD\) is not the identity/,
     ],
     // #12 step 2: the refresher.
@@ -924,8 +927,23 @@ describe('post-migrate checks', () => {
     ],
     [
       'a failure record without the lease check',
-      FAIL.replace('perform public.fx_hold_lease(p_token);', ''),
+      FAIL.replace(
+        'v_now := public.fx_hold_lease(p_token);',
+        'v_now := now();',
+      ),
       /the claim lock, cooldown, budget or lease check changed/,
+    ],
+    [
+      'a claim on the transaction clock',
+      CLAIM.replace('v_now := clock_timestamp();', 'v_now := now();'),
+      /lock-then-clock order or the untrusted-snapshot skip changed/,
+    ],
+    [
+      'fx_pair serving untrusted snapshots',
+      `create or replace function public.fx_pair(p_from text, p_to text)
+       returns jsonb language sql stable security definer
+       set search_path = '' as $$ select '{"rate": "1", "snapshot_id": null, "next_update_at": null, "provider_updated_at": null}'::jsonb $$`,
+      /lock-then-clock order or the untrusted-snapshot skip changed/,
     ],
     [
       'a breaker code dropped',

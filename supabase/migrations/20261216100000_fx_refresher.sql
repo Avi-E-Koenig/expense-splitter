@@ -7,8 +7,10 @@
 --   fx_apply_snapshot(token, …) on success, fx_record_failure(token, code)
 --   on any failure.
 --
--- Every rule runs on the DB clock (now()), so the route's clock never
--- decides anything. The policy, mirrored from lib/fx/policy.ts:
+-- Every rule runs on the DB clock, so the route's clock never decides
+-- anything: clock_timestamp() read AFTER the state row's lock is held, not
+-- now() (the transaction's start). A call that waited on the lock past a
+-- lease's expiry must see it expired. The policy, mirrored from lib/fx/policy.ts:
 -- - one refresher at a time: a claim takes a lease (a token with an expiry);
 -- - not before the newest snapshot's (capped) next update;
 -- - not within 15 minutes of the last attempt, failed or not;
@@ -50,9 +52,10 @@ revoke all on public.fx_refresh_state
 -- - the breaker is open;
 -- - the last attempt was under 15 minutes ago (an attempt time ahead of
 --   now counts as now, as in policy.ts);
--- - the newest snapshot isn't due: its next update, capped at updated +
---   25 h, hasn't arrived. A snapshot dated more than 5 minutes ahead of
---   now is not trusted, so it never blocks a refresh;
+-- - the newest TRUSTED snapshot isn't due: its next update, capped at
+--   updated + 25 h, hasn't arrived. A snapshot dated more than 5 minutes
+--   ahead of the clock is not trusted (policy.ts): it neither blocks a
+--   refresh nor makes every claim due;
 -- - this UTC month's 60 attempts are spent.
 -- A successful claim counts the attempt (attempts_month, month_key,
 -- last_attempt_at). The row lock (FOR UPDATE) serialises claims: of two
@@ -65,8 +68,8 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_now constant timestamptz := now();
-  v_month constant text := to_char(v_now at time zone 'UTC', 'YYYY-MM');
+  v_now timestamptz;
+  v_month text;
   st public.fx_refresh_state;
   newest record;
   due timestamptz;
@@ -82,6 +85,10 @@ begin
   end if;
 
   select * into strict st from public.fx_refresh_state where id for update;
+  -- The clock once the lock is held: a claim that queued behind another
+  -- judges (and dates its lease) from when it actually runs.
+  v_now := clock_timestamp();
+  v_month := to_char(v_now at time zone 'UTC', 'YYYY-MM');
 
   if st.lease_until > v_now then
     return null;
@@ -97,9 +104,10 @@ begin
 
   select s.provider_updated_at, s.next_update_at into newest
     from public.fx_snapshots s
+   where s.provider_updated_at <= v_now + interval '5 minutes'
    order by s.provider_updated_at desc
    limit 1;
-  if found and newest.provider_updated_at <= v_now + interval '5 minutes' then
+  if found then
     due := least(newest.next_update_at,
                  newest.provider_updated_at + interval '25 hours');
     if due > v_now then
@@ -127,11 +135,13 @@ end
 $$;
 
 -- The token rule both closing RPCs share: p_token is the live lease's
--- token and the lease hasn't expired (DB time). Locks the state row.
--- Raises LEASE_NOT_HELD (PT409) otherwise: an expired run, or a token
--- from another run, never writes.
+-- token and the lease hasn't expired. Locks the state row, then reads the
+-- clock (clock_timestamp(), not the transaction's start), and returns that
+-- instant for the caller's own time maths. Raises LEASE_NOT_HELD (PT409)
+-- otherwise: an expired run, even one that waited on the lock past its
+-- expiry, or a token from another run, never writes.
 create function public.fx_hold_lease(p_token uuid)
-returns void
+returns timestamptz
 language plpgsql
 volatile
 security invoker
@@ -139,14 +149,17 @@ set search_path = ''
 as $$
 declare
   st public.fx_refresh_state;
+  v_now timestamptz;
 begin
   if p_token is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
   select * into strict st from public.fx_refresh_state where id for update;
-  if st.lease_token is distinct from p_token or st.lease_until <= now() then
+  v_now := clock_timestamp();
+  if st.lease_token is distinct from p_token or st.lease_until <= v_now then
     raise exception 'LEASE_NOT_HELD' using errcode = 'PT409';
   end if;
+  return v_now;
 end
 $$;
 
@@ -157,8 +170,13 @@ $$;
 -- - INVALID_TIMES: a time that is NULL-free but infinite, or a next
 --   update not after the update (provider.ts refuses the same);
 -- - SNAPSHOT_IN_FUTURE: updated more than 5 minutes ahead of now;
--- - SNAPSHOT_NOT_NEWER: not newer than the newest stored (no duplicate,
---   no out-of-order answer);
+-- - SNAPSHOT_NOT_NEWER: not newer than the newest TRUSTED snapshot (no
+--   duplicate, no out-of-order answer). An accepted answer is never
+--   dated past the skew, so it can't collide with an untrusted row's
+--   (unique) time. A stored snapshot dated more than 5 minutes ahead of the clock
+--   (a clock that went back, or a bad row) is untrusted: it doesn't block
+--   a real answer, so the refresher recovers instead of spending its
+--   budget on refusals; fx_pair skips it the same way;
 -- - INVALID_RATES: p_rates is not a JSON object;
 -- - INVALID_RATE (detail: the quote): a supported quote whose rate is not
 --   a decimal string within the stored domain (> 0, <= 1e9, at most 12
@@ -181,7 +199,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_now constant timestamptz := now();
+  v_now timestamptz;
   k text;
   v jsonb;
   t text;
@@ -194,7 +212,7 @@ begin
      or p_next_update_at is null or p_rates is null then
     raise exception 'NULL_INPUT' using errcode = '22004';
   end if;
-  perform public.fx_hold_lease(p_token);
+  v_now := public.fx_hold_lease(p_token);
 
   if not isfinite(p_provider_updated_at) or not isfinite(p_next_update_at)
      or p_next_update_at <= p_provider_updated_at then
@@ -204,7 +222,8 @@ begin
     raise exception 'SNAPSHOT_IN_FUTURE' using errcode = '22023';
   end if;
   if exists (select 1 from public.fx_snapshots s
-              where s.provider_updated_at >= p_provider_updated_at) then
+              where s.provider_updated_at >= p_provider_updated_at
+                and s.provider_updated_at <= v_now + interval '5 minutes') then
     raise exception 'SNAPSHOT_NOT_NEWER' using errcode = '22023';
   end if;
   if jsonb_typeof(p_rates) is distinct from 'object' then
@@ -272,6 +291,7 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_now timestamptz;
   v_breaker timestamptz;
 begin
   if p_token is null or p_code is null then
@@ -280,7 +300,7 @@ begin
   if p_code collate "C" !~ '^[A-Za-z0-9_-]{1,40}$' then
     raise exception 'FAILURE_CODE_INVALID' using errcode = '22023';
   end if;
-  perform public.fx_hold_lease(p_token);
+  v_now := public.fx_hold_lease(p_token);
 
   update public.fx_refresh_state s
      set failures = s.failures + 1,
@@ -288,13 +308,13 @@ begin
          breaker_until = case
            when p_code in ('quota-reached', 'invalid-key', 'inactive-account',
                            'MISSING_KEY', 'INVALID_KEY_FORMAT')
-             then now() + interval '24 hours'
+             then v_now + interval '24 hours'
            else s.breaker_until
          end,
          lease_token = null,
          lease_until = null
    where s.id
-  returning case when s.breaker_until > now() then s.breaker_until end
+  returning case when s.breaker_until > v_now then s.breaker_until end
     into v_breaker;
   return v_breaker;
 end
@@ -311,5 +331,67 @@ grant execute on function
   public.fx_apply_snapshot(uuid, timestamptz, timestamptz, jsonb),
   public.fx_record_failure(uuid, text)
   to service_role;
+
+-- fx_pair (#125), now skipping untrusted snapshots: one dated more than
+-- 5 minutes ahead of the clock (policy.ts MAX_CLOCK_SKEW_MS). Body
+-- otherwise unchanged; same grants (CREATE OR REPLACE keeps them, restated
+-- below). now() is right here: a STABLE read takes no lock to wait on.
+create or replace function public.fx_pair(p_from text, p_to text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_from constant text := public.clean_currency(p_from);
+  v_to constant text := public.clean_currency(p_to);
+  v_snapshot record;
+  v_rate numeric;
+begin
+  if v_from collate "C" = v_to then
+    return jsonb_build_object('rate', '1', 'snapshot_id', null,
+                              'provider_updated_at', null,
+                              'next_update_at', null);
+  end if;
+
+  select s.id, s.provider_updated_at, s.next_update_at,
+         case when v_from collate "C" = 'USD' then 1 else rf.rate end as from_usd,
+         case when v_to collate "C" = 'USD' then 1 else rt.rate end as to_usd
+    into v_snapshot
+    from public.fx_snapshots s
+    left join public.fx_snapshot_rates rf
+      on rf.snapshot_id = s.id and rf.quote collate "C" = v_from
+    left join public.fx_snapshot_rates rt
+      on rt.snapshot_id = s.id and rt.quote collate "C" = v_to
+   where (v_from collate "C" = 'USD' or rf.rate is not null)
+     and (v_to collate "C" = 'USD' or rt.rate is not null)
+     -- Trusted only (#12 step 2): a snapshot dated more than 5 minutes
+     -- ahead of now is skipped, as fx_claim_refresh and fx_apply_snapshot
+     -- skip it, so the snapshot the refresher recovers with is the one
+     -- served. Once the clock passes its date it counts again, by its
+     -- provider time like any other.
+     and s.provider_updated_at <= now() + interval '5 minutes'
+   order by s.provider_updated_at desc
+   limit 1;
+  if not found then
+    return null;
+  end if;
+
+  v_rate := money.cross_rate(v_snapshot.from_usd, v_snapshot.to_usd);
+  if v_rate is null then
+    return null;
+  end if;
+  return jsonb_build_object(
+    'rate', v_rate::text,
+    'snapshot_id', v_snapshot.id::text,
+    'provider_updated_at', v_snapshot.provider_updated_at,
+    'next_update_at', v_snapshot.next_update_at);
+end
+$$;
+
+revoke all on function public.fx_pair(text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.fx_pair(text, text) to authenticated;
 
 notify pgrst, 'reload schema';

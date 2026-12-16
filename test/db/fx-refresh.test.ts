@@ -118,6 +118,42 @@ async function refreshedAt(updatedMs: number, rates = { EUR: '0.92' }) {
   expect(res.status).toBe(200)
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Hold the state row's lock in an owner transaction (what a concurrent
+ * refresher RPC holds), and start `sql` as service_role on another
+ * connection, which must queue behind it. Returns the waiter's outcome
+ * (a value or the error, never a rejection) and the holder, to release.
+ */
+async function queuedBehindLock(sql: string, params: unknown[]) {
+  const holder = await pool.connect()
+  const waiter = await pool.connect()
+  await holder.query('begin')
+  await holder.query('select 1 from public.fx_refresh_state for update')
+  const pid = (
+    await waiter.query<{ pid: number }>('select pg_backend_pid() as pid')
+  ).rows[0]!.pid
+  await waiter.query('begin')
+  await waiter.query('set local role service_role')
+  const outcome = waiter.query<{ r: unknown }>(sql, params).then(
+    (res) => ({ value: res.rows[0]!.r, error: null }),
+    (error: { message?: string }) => ({ value: null, error }),
+  )
+  // Postgres says the waiter is blocked on the holder's row lock.
+  expect(await waitsOnLock(pid, 'transactionid')).toBe(true)
+  return {
+    outcome,
+    holder,
+    finish: async () => {
+      await holder.query('rollback').catch(() => {})
+      await waiter.query('commit').catch(() => {})
+      holder.release()
+      waiter.release()
+    },
+  }
+}
+
 let user: User
 
 beforeAll(async () => {
@@ -205,6 +241,48 @@ describe('fx_claim_refresh', () => {
     expect(await claim()).not.toBeNull()
     expect(await claim()).toBeNull()
     expect((await state()).attempts_month).toBe(1)
+  })
+
+  it('a live lease alone blocks a claim, past the cooldown', async () => {
+    // Only the lease rule can say no here: the last attempt is 16 minutes
+    // old, nothing is cached, the breaker is closed, the budget is open.
+    const token = randomUUID()
+    const month = new Date(await dbNow()).toISOString().slice(0, 7)
+    await setState(
+      `lease_token = '${token}', lease_until = now() + interval '1 minute',
+       last_attempt_at = now() - interval '16 minutes',
+       month_key = '${month}', attempts_month = 3`,
+    )
+    expect(await claim()).toBeNull()
+    expect(await state()).toMatchObject({
+      lease_token: token,
+      attempts_month: 3,
+    })
+  })
+
+  it('a claim that queued on the lock dates its lease from when it ran', async () => {
+    let released = 0
+    const q = await queuedBehindLock(
+      'select public.fx_claim_refresh(60) as r',
+      [],
+    )
+    try {
+      await sleep(1500)
+      released = (
+        await q.holder.query<{ t: Date }>('select clock_timestamp() as t')
+      ).rows[0]!.t.getTime()
+      await q.holder.query('commit')
+      const { value, error } = await q.outcome
+      expect(error).toBeNull()
+      expect(value).not.toBeNull()
+    } finally {
+      await q.finish()
+    }
+    const s = await state()
+    // From when it ran, not its transaction's start 1.5 s earlier (its
+    // lease would be that much shorter, or already over).
+    expect(s.last_attempt_at!.getTime()).toBeGreaterThanOrEqual(released)
+    expect(s.lease_until!.getTime() - s.last_attempt_at!.getTime()).toBe(60_000)
   })
 
   it('two concurrent claims: the second waits on the row lock, then loses', async () => {
@@ -301,6 +379,54 @@ describe('fx_claim_refresh', () => {
        values (now() + interval '1 day', now() + interval '2 days')`,
     )
     expect(await claim()).not.toBeNull()
+  })
+
+  it('recovers past an untrusted future snapshot: claim, apply, then fx_pair serves the recovery', async () => {
+    // A bad row (or a clock that went back): dated a day ahead, with a rate.
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (now() + interval '1 day', now() + interval '2 days')
+       returning id::text`,
+    )
+    await pool.query(
+      `insert into public.fx_snapshot_rates (snapshot_id, quote, rate)
+       values ($1, 'EUR', 0.5)`,
+      [rows[0]!.id],
+    )
+    const now = await dbNow()
+    const token = await claim()
+    expect(token).not.toBeNull()
+    const res = await apply(token, iso(now - HOUR), iso(now + 23 * HOUR), {
+      EUR: '0.92',
+    })
+    expect(res.status).toBe(200)
+    const recovered = (res.body as { snapshot_id: string }).snapshot_id
+    expect(
+      (await rpc(user, 'fx_pair', { p_from: 'USD', p_to: 'EUR' })).body,
+    ).toMatchObject({ rate: '0.92', snapshot_id: recovered })
+    // The recovered snapshot now decides "due": no more claims (or budget)
+    // until its next update.
+    await setState(`last_attempt_at = now() - interval '1 hour'`)
+    expect(await claim()).toBeNull()
+    expect((await state()).attempts_month).toBe(1)
+  })
+
+  it('ordering still holds among trusted snapshots', async () => {
+    // Within the skew: trusted, so an older answer is refused.
+    await pool.query(
+      `insert into public.fx_snapshots (provider_updated_at, next_update_at)
+       values (now() + interval '4 minutes', now() + interval '1 hour')`,
+    )
+    const now = await dbNow()
+    // Not due (its next update is ahead), so hand the lease out directly.
+    const token = randomUUID()
+    await setState(
+      `lease_token = '${token}', lease_until = now() + interval '1 minute'`,
+    )
+    expectRefused(
+      await apply(token, iso(now - HOUR), iso(now + HOUR), { EUR: '1' }),
+      'SNAPSHOT_NOT_NEWER',
+    )
   })
 
   it('a snapshot just within the skew is trusted', async () => {
@@ -535,6 +661,43 @@ describe('lease fencing', () => {
 
       expectRefused(await close(null), 'NULL_INPUT')
       expect(await snapshotRows()).toHaveLength(name === 'apply' ? 1 : 0)
+    },
+  )
+
+  it.each([
+    [
+      'apply',
+      'select public.fx_apply_snapshot($1, $2, $3, $4::jsonb) as r',
+      (token: string, now: number) => [
+        token,
+        iso(now - HOUR),
+        iso(now + HOUR),
+        JSON.stringify({ EUR: '1' }),
+      ],
+    ],
+    [
+      'fail',
+      'select public.fx_record_failure($1, $2) as r',
+      (token: string) => [token, 'PROVIDER_TIMEOUT'],
+    ],
+  ] as const)(
+    '%s that queued on the lock past the lease expiry: LEASE_NOT_HELD',
+    async (_, sql, args) => {
+      const token = (await claim())!
+      await setState(`lease_until = clock_timestamp() + interval '2 seconds'`)
+      const now = await dbNow()
+      // Starts (and its transaction's now()) while the lease is live.
+      const q = await queuedBehindLock(sql, args(token, now))
+      try {
+        await sleep(2500) // the lease expires while it waits
+        await q.holder.query('commit')
+        const { error } = await q.outcome
+        expect(error).toMatchObject({ message: 'LEASE_NOT_HELD' })
+      } finally {
+        await q.finish()
+      }
+      expect(await snapshotRows()).toEqual([])
+      expect(await state()).toMatchObject({ failures: 0, lease_token: token })
     },
   )
 

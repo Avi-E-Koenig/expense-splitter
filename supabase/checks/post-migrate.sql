@@ -923,9 +923,21 @@ begin
         not like '%from public.fx_refresh_state where id for update%'
      or (select p.prosrc from pg_catalog.pg_proc p
           where p.oid = 'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure)
-        not like '%perform public.fx_hold_lease(p_token)%'
-     or fail not like '%perform public.fx_hold_lease(p_token)%' then
+        not like '%v_now := public.fx_hold_lease(p_token)%'
+     or fail not like '%v_now := public.fx_hold_lease(p_token)%' then
     raise exception 'fx refresher: the claim lock, cooldown, budget or lease check changed';
+  end if;
+  -- The clock is read after the row lock (clock_timestamp(), not the
+  -- transaction's now()), and every reader skips untrusted (future-dated)
+  -- snapshots, fx_pair included.
+  if claim not like '%for update;%v_now := clock_timestamp();%'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.fx_hold_lease(uuid)'::regprocedure)
+        not like '%for update;%v_now := clock_timestamp();%'
+     or claim not like '%where s.provider_updated_at <= v_now + interval ''5 minutes''%'
+     or pg_catalog.pg_get_functiondef('public.fx_pair(text, text)'::regprocedure)
+        not like '%and s.provider_updated_at <= now() + interval ''5 minutes''%' then
+    raise exception 'fx refresher: the lock-then-clock order or the untrusted-snapshot skip changed';
   end if;
   if fail not like '%when p_code in (''quota-reached'', ''invalid-key'', ''inactive-account'',%''MISSING_KEY'', ''INVALID_KEY_FORMAT'')%' then
     raise exception 'fx refresher: the breaker codes changed';
