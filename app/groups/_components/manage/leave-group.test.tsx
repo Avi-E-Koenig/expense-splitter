@@ -281,7 +281,11 @@ describe('LeaveGroup: every ordering of a close and the answer', () => {
   )
 
   let closeSpy: { mockRestore: () => void } | undefined
-  afterEach(() => closeSpy?.mockRestore())
+  let showSpy: { mockRestore: () => void } | undefined
+  afterEach(() => {
+    closeSpy?.mockRestore()
+    showSpy?.mockRestore()
+  })
 
   it.each(cases)(
     '$order, $kind, revision changed mid-leave: $change',
@@ -291,6 +295,15 @@ describe('LeaveGroup: every ordering of a close and the answer', () => {
         .spyOn(HTMLDialogElement.prototype, 'close')
         .mockImplementation(function (this: HTMLDialogElement) {
           this.open = false
+        })
+      // Like a browser reopening it while its buttons are disabled: focus
+      // goes to the dialog itself.
+      showSpy = vi
+        .spyOn(HTMLDialogElement.prototype, 'showModal')
+        .mockImplementation(function (this: HTMLDialogElement) {
+          this.open = true
+          this.tabIndex = -1
+          this.focus()
         })
       let ok!: (v: unknown) => void
       let fail!: (e: unknown) => void
@@ -358,6 +371,13 @@ describe('LeaveGroup: every ordering of a close and the answer', () => {
         expect(screen.getByRole('dialog')).toBeVisible()
         expect(within(dialog).getByRole('alert')).toHaveTextContent(message!)
         expect(dialog.contains(document.activeElement)).toBe(true)
+        // Reopened by the browser's close: focus is on Cancel, not left
+        // on the dialog itself.
+        if (order !== 'answer') {
+          expect(
+            within(dialog).getByRole('button', { name: 'Cancel' }),
+          ).toHaveFocus()
+        }
         expect(
           within(dialog).getByRole('button', { name: 'Leave group' }),
         ).toBeEnabled()
