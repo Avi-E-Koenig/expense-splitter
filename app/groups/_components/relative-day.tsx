@@ -8,21 +8,64 @@ import {
   relativeDay,
 } from '@/lib/dashboard/present'
 
-function subscribe(onChange: () => void) {
-  document.addEventListener('visibilitychange', onChange)
-  return () => document.removeEventListener('visibilitychange', onChange)
+/**
+ * When the viewer's day can change: the tab coming back into view (timers
+ * may not run while it is hidden) and the next local midnight, so a tab
+ * left open and visible overnight still moves "Today" to "Yesterday". One
+ * timer for every row, rescheduled after each midnight.
+ */
+const dayListeners = new Set<() => void>()
+let midnight: ReturnType<typeof setTimeout> | undefined
+
+function notifyDay() {
+  for (const listener of dayListeners) listener()
+}
+
+function scheduleMidnight() {
+  clearTimeout(midnight)
+  const now = new Date()
+  // The Date constructor handles month ends and DST: the next local 00:00.
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  midnight = setTimeout(
+    () => {
+      notifyDay()
+      scheduleMidnight()
+    },
+    // A little after, so a timer that fires early still lands on the new
+    // day; an early one would only reschedule for the same midnight.
+    next.getTime() - now.getTime() + 50,
+  )
+}
+
+function onVisibility() {
+  if (document.visibilityState !== 'visible') return
+  notifyDay()
+  scheduleMidnight()
+}
+
+function subscribeDay(onChange: () => void) {
+  if (dayListeners.size === 0) {
+    document.addEventListener('visibilitychange', onVisibility)
+    scheduleMidnight()
+  }
+  dayListeners.add(onChange)
+  return () => {
+    dayListeners.delete(onChange)
+    if (dayListeners.size === 0) {
+      document.removeEventListener('visibilitychange', onVisibility)
+      clearTimeout(midnight)
+    }
+  }
 }
 
 /**
  * The viewer's calendar date, or null on the server and during hydration:
  * the server can't know the viewer's time zone, so the HTML (and the
- * first client render) has no "today" and the page stays static. Read
- * again when the tab comes back into view, like useLocalToday, so a page
- * left open overnight moves "Today" to "Yesterday".
+ * first client render) has no "today" and the page stays static.
  */
 function useViewerToday(): string | null {
   return useSyncExternalStore(
-    subscribe,
+    subscribeDay,
     () => localToday(),
     () => null,
   )

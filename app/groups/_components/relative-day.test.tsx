@@ -94,4 +94,21 @@ describe('RelativeDay (#88)', () => {
     unmount()
     expect(root).not.toHaveAttribute('data-day-tips-dismissed')
   })
+
+  it('rolls Today over to Yesterday at local midnight in a visible tab', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2026, 11, 17, 23, 59, 30))
+    const { container } = render(<RelativeDay day="2026-12-17" />)
+    expect(shown(container)).toBe('Today')
+    // No visibilitychange: only the clock moves.
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(shown(container)).toBe('Yesterday')
+    // And again the night after (rescheduled).
+    act(() => {
+      vi.advanceTimersByTime(24 * 60 * 60_000)
+    })
+    expect(shown(container)).toBe('Dec 17, 2026')
+  })
 })
