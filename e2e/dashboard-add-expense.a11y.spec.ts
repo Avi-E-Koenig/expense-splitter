@@ -60,7 +60,7 @@ for (const width of [375, 768]) {
     await openForm(page, baseURL)
     const sheetTop = async () =>
       (await page
-        .getByRole('region', { name: 'Add an expense' })
+        .getByRole('dialog', { name: 'Add an expense' })
         .boundingBox())!.y
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
@@ -80,7 +80,8 @@ for (const width of [375, 768]) {
 }
 
 // The sticky mobile Add button sits under the open sheet: the keyboard
-// must never land on it, and the full tab cycle must stay usable.
+// must never land on it. Below lg the sheet is modal (#180): the tab cycle
+// runs through the form's own controls and wraps, never into the page.
 test('add expense at 375px: Tab never reaches the covered Add button', async ({
   page,
   baseURL,
@@ -107,9 +108,11 @@ test('add expense at 375px: Tab never reaches the covered Add button', async ({
     )
   }
   expect(visited).not.toContain('add-expense-button-mobile')
-  // The cycle still reaches the form's own controls and the page's.
+  // The cycle reaches the form's controls, wraps to Close, and never the
+  // page's header button.
   expect(visited).toContain('Save expense')
-  expect(visited).toContain('add-expense-button')
+  expect(visited).toContain('Close')
+  expect(visited).not.toContain('add-expense-button')
 
   // Closing hands focus back to the button that opened it.
   await page.getByRole('button', { name: 'Close the add expense form' }).click()

@@ -123,7 +123,7 @@ describe('add expense', () => {
   it('opens from the URL with focus on the amount and sensible defaults', () => {
     render(<Page />)
     expect(
-      screen.getByRole('region', { name: 'Add an expense' }),
+      screen.getByRole('dialog', { name: 'Add an expense' }),
     ).toBeInTheDocument()
     expect(amount()).toHaveFocus()
     expect(
@@ -135,7 +135,7 @@ describe('add expense', () => {
     nav.search = 'tab=balances'
     const user = userEvent.setup()
     render(<Page />)
-    expect(screen.queryByRole('region', { name: 'Add an expense' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Add an expense' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Add expense' }))
     expect(nav.push).toHaveBeenCalledWith(
       '/groups/g1?tab=balances&add=expense',
@@ -520,7 +520,7 @@ describe('add expense', () => {
     nav.search = 'add=settlement'
     const { rerender } = render(page())
     expect(
-      screen.getByRole('region', { name: 'Record a payment' }),
+      screen.getByRole('dialog', { name: 'Record a payment' }),
     ).toBeVisible()
     expect(document.getElementById('m')).toHaveAttribute('inert')
     nav.search = ''
@@ -569,7 +569,7 @@ describe('add expense', () => {
       // The close and the Record a payment click land in one commit.
       nav.search = 'add=settlement'
       rerender(page())
-      const sheet = screen.getByRole('region', { name: 'Record a payment' })
+      const sheet = screen.getByRole('dialog', { name: 'Record a payment' })
       expect(sheet.contains(document.activeElement)).toBe(true)
     })
 
@@ -579,13 +579,13 @@ describe('add expense', () => {
       const { rerender } = render(page())
       await user.click(
         within(
-          screen.getByRole('region', { name: 'Record a payment' }),
+          screen.getByRole('dialog', { name: 'Record a payment' }),
         ).getByRole('button', { name: /^Close/ }),
       )
       expect(nav.replace).toHaveBeenCalled()
       nav.search = 'add=expense'
       rerender(page())
-      const sheet = screen.getByRole('region', { name: 'Add an expense' })
+      const sheet = screen.getByRole('dialog', { name: 'Add an expense' })
       expect(sheet.contains(document.activeElement)).toBe(true)
     })
 

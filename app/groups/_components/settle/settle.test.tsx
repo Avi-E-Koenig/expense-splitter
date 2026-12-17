@@ -9,6 +9,7 @@ import {
   SettleSheet,
 } from './settle-sheet'
 import { PendingSettlements, SettleNotice } from './settle-status'
+import { mockSideColumn, silencedLiveRegions } from '@/test/side-column'
 
 const nav = vi.hoisted(() => ({
   search: '',
@@ -469,4 +470,29 @@ describe('settle up', () => {
     await user.keyboard('{Escape}')
     expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
   })
+})
+
+// #180: a dialog at every width; modal only below lg, where it overlays
+// the page.
+describe('the settle sheet as a dialog', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'matchMedia')
+  })
+
+  for (const wide of [false, true]) {
+    it(`is modal only below lg (${wide ? 'lg' : 'below lg'}), and releases the page on close`, () => {
+      mockSideColumn(wide)
+      nav.search = pair(ME, ALEX)
+      const { rerender } = render(<Page />)
+      const sheet = screen.getByRole('dialog', { name: 'Record a payment' })
+      if (wide) expect(sheet).not.toHaveAttribute('aria-modal')
+      else expect(sheet).toHaveAttribute('aria-modal', 'true')
+      const shortcut = screen.getByRole('button', { name: 'Pay Sam' })
+      expect(Boolean(shortcut.closest('[inert]'))).toBe(!wide)
+      expect(silencedLiveRegions(sheet)).toEqual([])
+      nav.search = ''
+      rerender(<Page />)
+      expect(document.querySelector('[inert]')).toBeNull()
+    })
+  }
 })

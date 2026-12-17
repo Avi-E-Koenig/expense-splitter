@@ -35,7 +35,7 @@ for (const scheme of ['light', 'dark'] as const) {
     ).toBeVisible()
     await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
 
-    const sheet = page.getByRole('region', { name: 'Add an expense' })
+    const sheet = page.getByRole('dialog', { name: 'Add an expense' })
     const currency = page.getByRole('combobox', { name: /^Currency:/ })
     const rate = page.getByLabel(/^Exchange rate/)
     await page.locator('#add-expense-button-mobile').click()
@@ -70,7 +70,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByLabel('Amount', { exact: true }).fill('10')
     await expect(
       page
-        .getByRole('region', { name: 'Record a payment' })
+        .getByRole('dialog', { name: 'Record a payment' })
         .getByText('≈ $12.50'),
     ).toBeVisible()
     await expectClean(page, 'settle in EUR')

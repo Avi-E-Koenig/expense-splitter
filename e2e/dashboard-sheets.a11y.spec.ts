@@ -52,7 +52,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expectNoAxeViolations(page, 'add expense, details open')
     await page.keyboard.press('Escape')
     await expect(
-      page.getByRole('region', { name: 'Add an expense' }),
+      page.getByRole('dialog', { name: 'Add an expense' }),
     ).toBeHidden()
 
     // Settle: open from a shortcut, then over the cap for the error.

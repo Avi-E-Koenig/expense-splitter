@@ -15,6 +15,11 @@ import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ExpenseEntryProvider } from '../add-expense/entry-provider'
 import { AddExpenseButton, ExpenseSheet } from '../add-expense/expense-sheet'
 import { EditSheet } from './edit-sheet'
+import {
+  mockSideColumn,
+  reachableOutside,
+  silencedLiveRegions,
+} from '@/test/side-column'
 import { LedgerEditProvider } from './ledger-edit'
 import { LiveActivityList, LiveBalances } from './live'
 import { EditLockProvider } from './edit-lock'
@@ -521,7 +526,7 @@ describe('editing an expense', () => {
     // The close and the Add expense click land in one commit.
     nav.search = 'add=expense'
     rerender(page())
-    const sheet = screen.getByRole('region', { name: 'Add an expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Add an expense' })
     expect(sheet.contains(document.activeElement)).toBe(true)
   })
 
@@ -629,7 +634,7 @@ describe('editing an expense', () => {
     actions.update.mockReturnValue(new Promise(() => {}))
     nav.search = `edit=${exactCab.id}`
     render(<Page activity={[exactCab]} splitTypes={ALL} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     expect(within(sheet).getByLabelText('Amount', { exact: true })).toHaveValue(
       '10.00',
     )
@@ -674,7 +679,7 @@ describe('editing an expense', () => {
     })
     nav.search = `edit=${exactCab.id}`
     render(<Page activity={[exactCab]} splitTypes={ALL} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.click(
       within(sheet).getByRole('button', { name: 'Save changes' }),
     )
@@ -731,7 +736,7 @@ describe('editing an expense', () => {
     )
     expect(
       within(
-        screen.getByRole('region', { name: 'Edit expense' }),
+        screen.getByRole('dialog', { name: 'Edit expense' }),
       ).getByLabelText('Amount'),
     ).toHaveValue('30.00')
     // Open in the editor now: its row can't delete it meanwhile.
@@ -748,7 +753,7 @@ describe('editing an expense', () => {
       field: 'description',
       message: 'Add a description.',
     })
-    const reopened = screen.getByRole('region', { name: 'Edit expense' })
+    const reopened = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.clear(within(reopened).getByLabelText('Amount'))
     await user.type(within(reopened).getByLabelText('Amount'), '45')
     await user.click(
@@ -770,7 +775,7 @@ describe('editing an expense', () => {
     actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
     nav.search = `edit=${dinner.id}`
     render(<Page activity={snapshot} settle entryButtons />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.click(
       within(sheet).getByRole('button', { name: 'Save changes' }),
     )
@@ -814,7 +819,7 @@ describe('editing an expense', () => {
     actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
     nav.search = `edit=${dinner.id}`
     render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     const close = within(sheet).getByRole('button', {
       name: 'Close the edit expense form',
     })
@@ -887,7 +892,7 @@ describe('editing an expense', () => {
     actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
     nav.search = `edit=${exactCab.id}`
     render(<Page activity={[exactCab]} splitTypes={ALL} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.click(
       within(sheet).getByRole('button', { name: /Split by exact amounts/ }),
     )
@@ -975,12 +980,12 @@ describe('editing an expense', () => {
       const { rerender } = render(
         <Page activity={[exactCab]} splitTypes={ALL} />,
       )
-      const sheet = screen.getByRole('region', { name: 'Edit expense' })
+      const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
       await user.click(within(sheet).getByRole('button', { name: /^Split by/ }))
       await user.click(within(sheet).getByRole('radio', { name: button }))
       const field = (name: RegExp) =>
         within(
-          screen.getByRole('region', { name: 'Edit expense' }),
+          screen.getByRole('dialog', { name: 'Edit expense' }),
         ).getByLabelText(name, {
           selector: 'input[type="text"], input:not([type])',
         })
@@ -1011,7 +1016,7 @@ describe('editing an expense', () => {
       // returned (3), not the snapshot's (2).
       nav.search = `edit=${exactCab.id}`
       rerender(<Page activity={[exactCab]} splitTypes={ALL} />)
-      const again = screen.getByRole('region', { name: 'Edit expense' })
+      const again = screen.getByRole('dialog', { name: 'Edit expense' })
       expect(within(again).getByLabelText('Amount')).toHaveValue('10.00')
       await user.click(within(again).getByRole('button', { name: /^Split by/ }))
       expect(field(/Alex/)).toHaveValue(want[0])
@@ -1173,7 +1178,7 @@ describe('editing an expense', () => {
     const changes = vi.fn()
     const stop = onLedgerChange(ctx.userId, changes)
     render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     const amount = within(sheet).getByLabelText('Amount')
     expect(amount).toHaveValue('30.00')
     expect(amount).toHaveFocus()
@@ -1238,7 +1243,7 @@ describe('editing an expense', () => {
     })
     nav.search = `edit=${dinner.id}`
     render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.clear(within(sheet).getByLabelText('Amount'))
     await user.type(within(sheet).getByLabelText('Amount'), '50')
     await user.click(
@@ -1261,7 +1266,7 @@ describe('editing an expense', () => {
     })
     nav.search = `edit=${dinner.id}`
     const { rerender } = render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.clear(within(sheet).getByLabelText('Amount'))
     await user.type(within(sheet).getByLabelText('Amount'), '50')
     await user.click(
@@ -1311,7 +1316,7 @@ describe('editing an expense', () => {
     })
     nav.search = `edit=${dinner.id}`
     const { rerender } = render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.type(within(sheet).getByLabelText('Description'), '!')
     await user.click(
       within(sheet).getByRole('button', { name: 'Save changes' }),
@@ -1333,7 +1338,7 @@ describe('editing an expense', () => {
     actions.update.mockResolvedValue({ status: 'gone' })
     nav.search = `edit=${dinner.id}`
     render(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.click(
       within(sheet).getByRole('button', { name: 'Save changes' }),
     )
@@ -1370,7 +1375,7 @@ describe('review round 1', () => {
     // The user moves on to another expense while A is saving.
     nav.search = `edit=${taxi.id}&from=2024-01-01`
     rerender(<Page activity={snapshot} />)
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     expect(within(sheet).getByLabelText('Description')).toHaveValue('Taxi')
     await act(async () => resolve(saved()))
     expect(nav.replace).not.toHaveBeenCalled()
@@ -1455,7 +1460,7 @@ describe('review round 1', () => {
       />,
     )
     expect(within(activityList()).getByText('Dinner')).toBeVisible()
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     await user.selectOptions(within(sheet).getByLabelText('Category'), 'Gear')
     await user.click(
       within(sheet).getByRole('button', { name: 'Save changes' }),
@@ -1593,17 +1598,105 @@ describe('review round 2', () => {
     rerender(<Page activity={snapshot} filters={filters} />)
     expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
   })
+})
 
-  it('reserves the room the mobile edit sheet covers, and gives it back', () => {
-    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as never
-    nav.search = `edit=${dinner.id}`
-    const { unmount } = render(<Page activity={snapshot} />)
-    expect(document.body.style.paddingBottom).toMatch(/px$/)
-    expect(document.documentElement.style.scrollPaddingBottom).toMatch(/px$/)
-    unmount()
-    expect(document.body.style.paddingBottom).toBe('')
-    expect(document.documentElement.style.scrollPaddingBottom).toBe('')
+// #180: every sheet is a dialog; below lg, where it overlays the page, a
+// modal one (the page around it inert, its live regions kept).
+describe('the sheets as dialogs', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'matchMedia')
   })
+
+  async function openEdit(user: ReturnType<typeof userEvent.setup>) {
+    const { rerender } = render(<Page activity={snapshot} />)
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Edit Dinner' }))
+    nav.search = `edit=${dinner.id}`
+    rerender(<Page activity={snapshot} />)
+    return {
+      rerender,
+      sheet: screen.getByRole('dialog', { name: 'Edit expense' }),
+    }
+  }
+
+  it('below lg the editor is modal: the page is inert, focus stays in it, Close releases it', async () => {
+    mockSideColumn(false)
+    const user = userEvent.setup()
+    const { rerender, sheet } = await openEdit(user)
+    expect(sheet).toHaveAttribute('aria-modal', 'true')
+    expect(sheet.closest('[inert]')).toBeNull()
+    expect(activityList().closest('[inert]')).not.toBeNull()
+    expect(yourBalance().closest('[inert]')).not.toBeNull()
+    // Nothing outside it takes focus; it holds focus itself.
+    expect(reachableOutside(sheet)).toEqual([])
+    expect(sheet.contains(document.activeElement)).toBe(true)
+    // The live regions outside it still announce.
+    expect(document.querySelectorAll('[aria-live]').length).toBeGreaterThan(0)
+    expect(silencedLiveRegions(sheet)).toEqual([])
+
+    await user.click(
+      screen.getByRole('button', { name: 'Close the edit expense form' }),
+    )
+    nav.search = ''
+    rerender(<Page activity={snapshot} />)
+    expect(document.querySelector('[inert]')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toHaveFocus()
+  })
+
+  it('Escape releases the page too and returns focus to Edit', async () => {
+    mockSideColumn(false)
+    const user = userEvent.setup()
+    const { rerender } = await openEdit(user)
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page activity={snapshot} />)
+    expect(document.querySelector('[inert]')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toHaveFocus()
+  })
+
+  it('from lg the editor is a non-modal dialog: nothing but the covered sticky Add is inert', async () => {
+    mockSideColumn(true)
+    const user = userEvent.setup()
+    const { sheet } = await openEdit(user)
+    expect(sheet).not.toHaveAttribute('aria-modal')
+    expect(
+      [...document.querySelectorAll('[inert]')].map((el) => el.id),
+    ).toEqual(['sticky-add'])
+    expect(reachableOutside(sheet)).toContain(
+      screen.getByRole('button', { name: 'Edit Dinner' }),
+    )
+  })
+
+  it('follows a resize across lg while open', async () => {
+    const media = mockSideColumn(true)
+    const user = userEvent.setup()
+    const { sheet } = await openEdit(user)
+    const edit = screen.getByRole('button', { name: 'Edit Dinner' })
+    edit.focus()
+    media.resize(false)
+    expect(sheet).toHaveAttribute('aria-modal', 'true')
+    expect(reachableOutside(sheet)).toEqual([])
+    // Focus left on the page behind moves into the sheet.
+    expect(sheet.contains(document.activeElement)).toBe(true)
+    media.resize(true)
+    expect(sheet).not.toHaveAttribute('aria-modal')
+    expect(activityList().closest('[inert]')).toBeNull()
+  })
+
+  for (const wide of [false, true]) {
+    it(`the add sheet is a dialog, modal only below lg (${wide ? 'lg' : 'below lg'})`, () => {
+      mockSideColumn(wide)
+      nav.search = 'add=expense'
+      const { unmount } = render(<Page activity={snapshot} addSheet />)
+      const sheet = screen.getByRole('dialog', { name: 'Add an expense' })
+      if (wide) expect(sheet).not.toHaveAttribute('aria-modal')
+      else expect(sheet).toHaveAttribute('aria-modal', 'true')
+      expect(Boolean(activityList().closest('[inert]'))).toBe(!wide)
+      expect(silencedLiveRegions(sheet)).toEqual([])
+      unmount()
+      expect(document.querySelector('[inert]')).toBeNull()
+    })
+  }
 })
 
 const ALL = ['equal', 'exact', 'percentage', 'shares'] as const
@@ -1638,7 +1731,7 @@ describe('editing the currency (#165, stories 86/88)', () => {
       owed: 1250n,
     })),
   })
-  const sheet = () => screen.getByRole('region', { name: 'Edit expense' })
+  const sheet = () => screen.getByRole('dialog', { name: 'Edit expense' })
   const currency = () =>
     within(sheet()).getByRole('combobox', { name: /^Currency:/ })
   const rateInput = () => within(sheet()).getByLabelText(/^Exchange rate/)
@@ -2946,7 +3039,7 @@ describe('a list with only some pages loaded (#166)', () => {
         pinned={dinner}
       />,
     )
-    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    const sheet = screen.getByRole('dialog', { name: 'Edit expense' })
     expect(within(sheet).getByLabelText('Amount', { exact: true })).toHaveValue(
       '30.00',
     )

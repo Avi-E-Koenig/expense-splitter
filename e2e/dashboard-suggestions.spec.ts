@@ -43,7 +43,7 @@ test("recording the suggestion settles Sarah's Birthday to zero", async ({
     /^Record: Chloe Yun pays Ben Gutierrez \$(\d+\.\d\d)$/,
   )!
   await record.click()
-  const sheet = page.getByRole('region', { name: 'Record a payment' })
+  const sheet = page.getByRole('dialog', { name: 'Record a payment' })
   await expect(sheet.getByLabel('Amount', { exact: true })).toHaveValue(amount!)
   await sheet
     .getByRole('button', { name: 'Record payment', exact: true })

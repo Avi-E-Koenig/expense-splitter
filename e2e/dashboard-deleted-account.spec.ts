@@ -126,7 +126,7 @@ test('the owner sees a deleted member marked in past activity', async ({
   // Still a name-only member: choosable in a new expense, marked, but not
   // ticked in the default split (Avi, 2026-12-16).
   await page.getByRole('button', { name: 'Add expense' }).first().click()
-  const adding = page.getByRole('region', { name: 'Add an expense' })
+  const adding = page.getByRole('dialog', { name: 'Add an expense' })
   await expect(adding.getByText(/^Details:/)).toHaveText(
     'Details: Avery paid, split equally, 1 of 2',
   )
@@ -145,7 +145,7 @@ test('the owner sees a deleted member marked in past activity', async ({
 
   // Editing keeps the expense's own participants, the deleted one ticked.
   await expense.getByRole('button', { name: 'Edit Dinner' }).click()
-  const editing = page.getByRole('region', { name: 'Edit expense' })
+  const editing = page.getByRole('dialog', { name: 'Edit expense' })
   await expect(editing).toBeVisible()
   const details = editing.getByText(/^Details:/)
   await expect(details).toHaveText(

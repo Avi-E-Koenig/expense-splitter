@@ -31,7 +31,7 @@ async function openJapan(
 }
 
 const sheet = (page: Page) =>
-  page.getByRole('region', { name: 'Add an expense' })
+  page.getByRole('dialog', { name: 'Add an expense' })
 const activity = (page: Page) => page.getByRole('region', { name: 'Activity' })
 const addButton = (page: Page) => page.locator('#add-expense-button')
 

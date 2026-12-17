@@ -35,7 +35,7 @@ async function openJapan(
 }
 
 const sheet = (page: Page) =>
-  page.getByRole('region', { name: 'Record a payment' })
+  page.getByRole('dialog', { name: 'Record a payment' })
 const balances = (page: Page) =>
   page.getByRole('region', { name: 'Member balances' })
 const card = (page: Page) => page.getByRole('region', { name: 'Your balance' })
