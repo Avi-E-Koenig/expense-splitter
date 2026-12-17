@@ -59,10 +59,15 @@ export function isLatestThemeWrite(userId: string, seq: number): boolean {
 
 /**
  * The device's theme changed in another tab (storage event): every write in
- * flight here is older than it, so none may apply its answer.
+ * flight here is older than it, so none may apply its answer, and a read
+ * deferred behind one predates the change, so it is dropped too (a failed
+ * write would otherwise run it and put the older theme back).
  */
 export function supersedeThemeWrites(): void {
-  for (const a of accounts.values()) a.latest = ++lastSeq
+  for (const a of accounts.values()) {
+    a.latest = ++lastSeq
+    a.deferred = null
+  }
 }
 
 /** A write was answered (or failed): `saved` when the row was stored. */

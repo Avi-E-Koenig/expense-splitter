@@ -111,6 +111,19 @@ describe('theme writes: other tabs (#122)', () => {
     unsubscribe()
   })
 
+  it('drops a deferred read that predates the change, even if the write fails', () => {
+    const unsubscribe = subscribeToTheme(() => {})
+    beginThemeWrite('x3')
+    const stale = vi.fn()
+    reconcileWhenIdle('x3', stale)
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark' }),
+    )
+    endThemeWrite('x3', false)
+    expect(stale).not.toHaveBeenCalled()
+    unsubscribe()
+  })
+
   it('a storage change to another key leaves the write latest', () => {
     const unsubscribe = subscribeToTheme(() => {})
     const write = beginThemeWrite('x2')
