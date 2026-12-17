@@ -260,6 +260,19 @@ describe('validateSettleDraft', () => {
     ).toBe('Keep the note under 501 characters.')
   })
 
+  // #121: the example is one the currency accepts.
+  it.each([
+    ['JPY', 'Enter an amount like 1250.'],
+    ['USD', 'Enter an amount like 12.50.'],
+    ['KWD', 'Enter an amount like 12.500.'],
+  ] as const)('an unreadable %s amount: %s', (currency, message) => {
+    const groupCtx = { ...ctx, currency }
+    expect(
+      validateSettleDraft({ ...draft, amount: '1e3', currency }, groupCtx)
+        .amount,
+    ).toBe(message)
+  })
+
   it('lets a removed member with a balance settle', () => {
     const removed = {
       ...ctx,

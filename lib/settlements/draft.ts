@@ -15,6 +15,7 @@ import { validateManualRate } from '@/lib/fx/manual'
 import { noPaymentFits, rateError, type RateView } from '@/lib/fx/quote'
 import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { MoneyInputError } from '@/lib/money/errors'
+import { amountExampleMessage } from '@/lib/money/example'
 import { formatMoney } from '@/lib/money/format'
 import { FALLBACK_LOCALE } from '@/lib/preferences/contract'
 import { noPaymentFitsMessage } from './outcome'
@@ -206,7 +207,7 @@ function amountMessage(text: string, currency: CurrencyCode): string | null {
       case 'NEGATIVE_NOT_ALLOWED':
         return 'The amount must be more than zero.'
       default:
-        return 'Enter an amount like 12.50.'
+        return amountExampleMessage(currency)
     }
   }
 }

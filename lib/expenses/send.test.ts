@@ -246,6 +246,23 @@ describe('storage', () => {
 })
 
 describe('#12’s rate refusals', () => {
+  // #121: INVALID_AMOUNT's example is in the request's currency.
+  it.each([
+    ['JPY', 'Enter an amount like 1250.'],
+    ['USD', 'Enter an amount like 12.50.'],
+    ['KWD', 'Enter an amount like 12.500.'],
+    [undefined, 'Enter an amount like 12.50.'],
+  ])('INVALID_AMOUNT in %s: %s', (currency, message) => {
+    expect(
+      outcomeOfError({ message: 'INVALID_AMOUNT' }, 400, currency),
+    ).toEqual({
+      status: 'rejected',
+      code: 'INVALID_AMOUNT',
+      field: 'amount',
+      message,
+    })
+  })
+
   it.each([
     ['FX_RATE_REQUIRED', 'rate', /no market rate/],
     ['FX_RATE_NOT_ALLOWED', 'currency', /own currency takes no rate/],

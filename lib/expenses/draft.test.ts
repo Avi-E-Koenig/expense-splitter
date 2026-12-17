@@ -102,6 +102,18 @@ describe('validateDraft', () => {
     expect(validateDraft(draft({ amount }), ctx).amount).toBe(message)
   })
 
+  // #121: the example is one the currency accepts.
+  it.each([
+    ['JPY', 'Enter an amount like 1250.'],
+    ['USD', 'Enter an amount like 12.50.'],
+    ['KWD', 'Enter an amount like 12.500.'],
+  ] as const)('an unreadable %s amount: %s', (currency, message) => {
+    const groupCtx = { ...ctx, currency }
+    expect(
+      validateDraft({ ...draft({ amount: '1e3' }), currency }, groupCtx).amount,
+    ).toBe(message)
+  })
+
   it('JPY has no decimals', () => {
     expect(
       validateDraft(draft({ amount: '1.5' }), { ...ctx, currency: 'JPY' })

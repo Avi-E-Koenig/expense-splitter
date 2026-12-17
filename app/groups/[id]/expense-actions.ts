@@ -48,7 +48,7 @@ export async function saveExpenseAction(
       return outcomeOfError({ message: 'SESSION_CHANGED' }, 409)
     }
     const { data, error, status } = await supabase.rpc('save_expense', args)
-    if (error) return outcomeOfError(error, status)
+    if (error) return outcomeOfError(error, status, args.p_currency)
     if (!isSaved(data)) return { status: 'unknown' }
     // The group page and the shared layout (the sidebar's balances).
     revalidatePath(`/groups/${args.p_group_id}`)

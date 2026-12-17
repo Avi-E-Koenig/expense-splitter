@@ -9,6 +9,7 @@ import { rateError, type RateView } from '@/lib/fx/quote'
 import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { amountToString, parseAmount } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
+import { amountExampleMessage } from '@/lib/money/example'
 import { validateManualRate } from '@/lib/fx/manual'
 import { canonicalSplit, splitArgs } from './split-contract'
 import { participantsInOrder, splitState } from './split-draft'
@@ -87,7 +88,7 @@ function amountMessage(draft: Draft, ctx: EntryContext): string | null {
       case 'NEGATIVE_NOT_ALLOWED':
         return 'The amount must be more than zero.'
       default:
-        return 'Enter an amount like 12.50.'
+        return amountExampleMessage(currency)
     }
   }
 }
