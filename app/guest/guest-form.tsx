@@ -1,7 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Turnstile, type TurnstileHandle } from '@/components/turnstile'
 import { startGuestDemo } from './actions'
 import { signInGuestInBrowser } from './browser-sign-in'
@@ -43,6 +49,12 @@ type FormProps = {
   primary?: boolean
   /** Shown under the button and tied to it with aria-describedby. */
   note?: string
+  /**
+   * Submit by itself once, as soon as Turnstile issues the first token
+   * (the landing's "Try as guest" is the click). Any later attempt, after
+   * a failure or an expired token, needs the button.
+   */
+  autoStart?: boolean
 }
 
 /**
@@ -57,10 +69,16 @@ export function GuestForm({
   seen,
   primary = true,
   note,
+  autoStart = false,
 }: FormProps) {
   const needsCaptcha = mode !== 'seed'
   const [token, setToken] = useState<string | null>(null)
   const turnstile = useRef<TurnstileHandle>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const error = useRef<HTMLParagraphElement>(null)
+  // Set once and never cleared: one automatic attempt per page, so a
+  // failure can't loop through the next token.
+  const autoTried = useRef(false)
   // A second submit while one runs would sign in a second guest.
   const inFlight = useRef(false)
   const [state, formAction, pending] = useActionState(
@@ -92,8 +110,22 @@ export function GuestForm({
   )
   const noteId = `guest-${mode}-note`
 
+  useEffect(() => {
+    if (!autoStart || !needsCaptcha || !token || autoTried.current) return
+    autoTried.current = true
+    // Committed by now: the hidden field already holds this token. Goes
+    // through formAction like a click, so the in-flight guard applies.
+    form.current?.requestSubmit()
+  }, [autoStart, needsCaptcha, token])
+
+  // A refusal takes focus, so it's heard even when no click started it.
+  // Keyed to each answer (a new object), not to the message text.
+  useEffect(() => {
+    if (state.error) error.current?.focus()
+  }, [state])
+
   return (
-    <form action={formAction} className="mt-6">
+    <form ref={form} action={formAction} className="mt-6">
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="seen_user" value={seen.user} />
       <input type="hidden" name="seen_session" value={seen.session} />
@@ -116,7 +148,13 @@ export function GuestForm({
           {note}
         </p>
       )}
-      <p aria-live="polite" className="mt-2 text-error">
+      <p
+        ref={error}
+        tabIndex={-1}
+        aria-live="polite"
+        aria-atomic="true"
+        className="mt-2 text-error"
+      >
         {state.error ? GUEST_ERRORS[state.error] : ''}
       </p>
     </form>
