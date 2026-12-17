@@ -1,17 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { dashboardGuests, signInAs } from './support/guest'
+import { seededGuest, signInAs } from './support/guest'
 
 // #22 (spec 126): the group page's main flows by keyboard alone, in
 // Chromium, Firefox and WebKit. The other dashboard write specs run in
-// Chromium only; this one writes too, so each engine has its own guest
-// (dashboard.setup.ts: keyboard[0..2]). CI's stack jobs run Chromium only;
+// Chromium only; this one writes too, so every attempt (each engine, each
+// retry) seeds a fresh guest and starts from the sample balance, as
+// dashboard-celebration.spec.ts does. CI's stack jobs run Chromium only;
 // docs/acceptance.md records the local run in all three engines.
 
 test.beforeEach(needsStack)
-
-const ENGINES = ['chromium', 'firefox', 'webkit']
 
 /** Tab until `target` has focus; fails after `max` presses. */
 async function tabTo(page: Page, target: Locator, max = 80) {
@@ -28,9 +27,8 @@ const notice = (page: Page, text: string) =>
 test('keyboard only: skip link, add an expense, a confirm dialog, settle up', async ({
   page,
   baseURL,
-  browserName,
 }) => {
-  const guest = dashboardGuests().keyboard[ENGINES.indexOf(browserName)]!
+  const guest = await seededGuest()
   await signInAs(page.context(), baseURL, guest)
   await page.setViewportSize({ width: 375, height: 800 })
   await page.goto(`/groups/${guest.groups.grp_japan_2024}`)
