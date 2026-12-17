@@ -17,8 +17,17 @@ import {
   updatePasswordOutcome,
 } from '@/lib/auth/forms'
 import { callbackUrl } from '@/lib/auth/callback-url'
+import {
+  EMAIL_FLOW_COOKIE,
+  EMAIL_FLOW_MAX_AGE,
+  EMAIL_FLOW_PATH,
+  fixedVerifierOf,
+  sealEmailFlow,
+} from '@/lib/auth/email-flow'
 import { passwordPending } from '@/lib/auth/password-pending'
 import { accountDestination, landingPath, safeNext } from '@/lib/auth/redirect'
+import { authFlowSecretOf } from '@/lib/deploy-env'
+import { serverCookieOptions } from '@/lib/supabase/cookie-options'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
@@ -58,6 +67,35 @@ async function call<T>(run: () => Promise<T>): Promise<T | 'failed'> {
   }
 }
 
+/**
+ * After Auth accepted an email PKCE flow (a sign-up, a reset, a guest's
+ * email save), records it for /auth/callback (email-flow.ts): a record
+ * under AUTH_FLOW_SECRET covering the fixed verifier supabase-js just
+ * wrote. The callback's generic ?code= exchange runs only when it opens,
+ * so a verifier put into the fixed cookie by anyone else (a Google one,
+ * #133) is never spent there. Without the secret or a verifier nothing
+ * is set, and the callback exchanges nothing: our templates link with a
+ * token_hash, so a ?code= link only comes from Supabase's default ones.
+ * Best effort: the email is already out, so a failure here only costs
+ * that fallback.
+ */
+async function recordEmailFlow() {
+  try {
+    const secret = authFlowSecretOf(process.env)
+    if (!secret) return
+    const store = await cookies()
+    const verifier = fixedVerifierOf(store.getAll())
+    if (!verifier) return
+    store.set(EMAIL_FLOW_COOKIE, sealEmailFlow(verifier, secret), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: serverCookieOptions(process.env).secure,
+      path: EMAIL_FLOW_PATH,
+      maxAge: EMAIL_FLOW_MAX_AGE,
+    })
+  } catch {}
+}
+
 export async function signUp(_: FormState, data: FormData): Promise<FormState> {
   const raw = text(data, 'email')
   const checked = checkEmail(raw)
@@ -84,6 +122,7 @@ export async function signUp(_: FormState, data: FormData): Promise<FormState> {
     })
   })
   if (result === 'failed') return { email, message: GENERIC_ERROR }
+  if (!result.error) await recordEmailFlow()
   const outcome = signUpOutcome(result.error as AuthErrorLike | null)
   return 'sent' in outcome ? { email, sent: true } : { email, ...outcome }
 }
@@ -143,6 +182,7 @@ export async function requestReset(
     })
   })
   if (result === 'failed') return { email, message: GENERIC_ERROR }
+  if (!result.error) await recordEmailFlow()
   const outcome = resetOutcome(result.error as AuthErrorLike | null)
   return 'sent' in outcome ? { email, sent: true } : { email, ...outcome }
 }
@@ -182,6 +222,7 @@ export async function saveGuest(
       { email, data: { password_pending: true } },
       { emailRedirectTo: await callbackUrl() },
     )
+    if (!error) await recordEmailFlow()
     const outcome = guestSaveOutcome(error as AuthErrorLike | null)
     return 'sent' in outcome ? { email, sent: true } : { email, ...outcome }
   })

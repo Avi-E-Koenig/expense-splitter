@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { sealEmailFlow } from '@/lib/auth/email-flow'
 import { sealGoogleFlow } from '@/lib/auth/google-flow'
 
 // The real route client and @supabase/ssr storage adapter, with Auth's
@@ -157,11 +158,45 @@ it('a Google code without its record never spends the Google verifier', async ()
   )
 })
 
+// What an email action leaves (#133): the fixed verifier and its record.
+const emailFlow = (verifier = stored('email-verifier')) => ({
+  'es-email-flow': sealEmailFlow(
+    { name: `${KEY}-code-verifier`, value: verifier },
+    SECRET,
+  ),
+  [`${KEY}-code-verifier`]: verifier,
+})
+
 it('email PKCE: a failed exchange expires the verifier too', async () => {
-  const res = await call('?code=bad-code', {
-    [`${KEY}-code-verifier`]: stored('email-verifier'),
-  })
+  const res = await call('?code=bad-code', emailFlow())
   expect(tokenCalls[0].body).toMatchObject({ code_verifier: 'email-verifier' })
   expect(new URL(res.headers.get('location')!).pathname).toBe('/sign-in')
   expect(expired(res)).toEqual([`${KEY}-code-verifier`])
 })
+
+// #133: the fixed verifier is browser-writable. A Google verifier put
+// there, then a Google code without its Google record, is never exchanged:
+// neither with no email record nor with one sealed over another verifier.
+it.each([
+  ['no email record', {}],
+  ['an email record for another verifier', { ...emailFlow() }],
+])(
+  'a Google verifier substituted into the fixed cookie, %s: never exchanged',
+  async (_n, extra: Record<string, string>) => {
+    const res = await call('?code=google-code', {
+      ...extra,
+      [SLOT]: SLOT_VALUE,
+      [`${KEY}-flows-code-verifier`]: stored([FLOW]),
+      [`${KEY}-code-verifier`]: SLOT_VALUE,
+      'sb-127-auth-token': 'guest-session',
+    })
+    expect(tokenCalls).toHaveLength(0)
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/sign-in')
+    // Only the substituted fixed key goes; the Google slot and the index
+    // stay, and no session cookie is written.
+    expect(expired(res)).toEqual([`${KEY}-code-verifier`])
+    expect(
+      res.headers.getSetCookie().some((h) => h.startsWith(`${KEY}=`)),
+    ).toBe(false)
+  },
+)

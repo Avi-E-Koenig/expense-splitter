@@ -262,7 +262,7 @@ export async function guestSession() {
 export function supabaseVerifyUrl(
   tokenHash: string,
   redirectTo: string,
-  type: 'signup' | 'recovery' = 'signup',
+  type: 'signup' | 'recovery' | 'email_change' = 'signup',
 ) {
   const url = new URL('/auth/v1/verify', supabaseOrigin())
   url.search = new URLSearchParams({
