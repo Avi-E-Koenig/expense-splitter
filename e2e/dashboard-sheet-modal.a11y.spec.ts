@@ -138,3 +138,72 @@ test('from lg (1440px) each sheet is a non-modal dialog: Tab reaches the dashboa
     await expect(sheet).toBeHidden()
   }
 })
+
+// A hand-made link with both a form and an editor in it: only the form
+// opens (two modal dialogs would each trap Tab). Closing it leaves the
+// link's ?edit=, so the editor opens next, modal in its turn; closing that
+// leaves focus on the page, never on <body>, and nothing inert.
+test('below lg, ?add=expense with ?edit= opens one modal sheet at a time', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await openJapan(page, baseURL)
+  await SHEETS[2].open(page)
+  const editing = page.getByRole('dialog', { name: 'Edit expense' })
+  await expect(editing.getByLabel('Amount', { exact: true })).toBeFocused()
+  const both = `${page.url()}&add=expense`
+  await page.goto(both)
+
+  const dialogs = page.getByRole('dialog')
+  const adding = page.getByRole('dialog', { name: 'Add an expense' })
+  await expect(adding.getByLabel('Amount', { exact: true })).toBeFocused()
+  await expect(dialogs).toHaveCount(1)
+  await expect(adding).toHaveAttribute('aria-modal', 'true')
+  await focusLast(adding)
+  await page.keyboard.press('Tab')
+  expect(await focusIn(adding)).toBe('sheet')
+
+  await page.keyboard.press('Escape')
+  await expect(adding).toBeHidden()
+  await expect(editing.getByLabel('Amount', { exact: true })).toBeFocused()
+  await expect(dialogs).toHaveCount(1)
+  await expect(editing).toHaveAttribute('aria-modal', 'true')
+
+  await page.keyboard.press('Escape')
+  await expect(dialogs).toHaveCount(0)
+  await expect(page.locator('[inert]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe(
+    'BODY',
+  )
+})
+
+// A route change with a sheet open (Back past the group page) unmounts it
+// without Escape or Close: the layout's header, which stays mounted, must
+// not be left inert on the next page.
+test('below lg, leaving the route with a sheet open releases the page', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  const settings = `/groups/${owner.groups.grp_japan_2024}/settings`
+  await page.goto(settings)
+  await page.getByRole('link', { name: /Back to Trip to Japan/ }).click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
+  await page.locator('#add-expense-button-mobile').click()
+  const sheet = page.getByRole('dialog', { name: 'Add an expense' })
+  await expect(sheet).toHaveAttribute('aria-modal', 'true')
+  await expect(page.locator('body > header')).toHaveAttribute('inert')
+
+  await page.evaluate(() => history.go(-2))
+  await expect(page).toHaveURL(new RegExp(`${settings}$`))
+  await expect(sheet).toBeHidden()
+  await expect(page.locator('[inert]')).toHaveCount(0)
+  const home = page.getByRole('link', { name: 'Expense Splitter' })
+  await home.focus()
+  await expect(home).toBeFocused()
+})

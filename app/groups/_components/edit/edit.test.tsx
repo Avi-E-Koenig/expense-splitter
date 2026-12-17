@@ -1683,6 +1683,32 @@ describe('the sheets as dialogs', () => {
     expect(activityList().closest('[inert]')).toBeNull()
   })
 
+  it('closing an editor opened from a link moves focus to the page, not <body>', async () => {
+    mockSideColumn(false)
+    const user = userEvent.setup()
+    nav.search = `edit=${dinner.id}`
+    const { rerender } = render(<Page activity={snapshot} />)
+    expect(
+      screen.getByRole('dialog', { name: 'Edit expense' }),
+    ).toHaveAttribute('aria-modal', 'true')
+    await user.keyboard('{Escape}')
+    nav.search = ''
+    rerender(<Page activity={snapshot} />)
+    expect(document.querySelector('[inert]')).toBeNull()
+    // Its row is collapsed, so its Edit isn't shown: the Activity heading.
+    expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
+  })
+
+  it('a link with both ?add=expense and ?edit= opens only the add sheet', () => {
+    mockSideColumn(false)
+    nav.search = `add=expense&edit=${dinner.id}`
+    render(<Page activity={snapshot} addSheet />)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(
+      screen.getByRole('dialog', { name: 'Add an expense' }),
+    ).toHaveAttribute('aria-modal', 'true')
+  })
+
   for (const wide of [false, true]) {
     it(`the add sheet is a dialog, modal only below lg (${wide ? 'lg' : 'below lg'})`, () => {
       mockSideColumn(wide)

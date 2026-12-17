@@ -43,10 +43,15 @@ import {
   deleteSettles,
 } from '@/lib/ledger/edit-requests'
 import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
-import { ADD_PARAM, EDIT_PARAM, useEntry } from '../add-expense/entry-provider'
+import {
+  ADD_PARAM,
+  ADD_VALUE,
+  EDIT_PARAM,
+  useEntry,
+} from '../add-expense/entry-provider'
 import { useEditLock } from './edit-lock'
 import { focusInAnotherSheet } from '../sheet-focus'
-import { FROM_PARAM, TO_PARAM } from '../settle/settle-provider'
+import { FROM_PARAM, SETTLE_VALUE, TO_PARAM } from '../settle/settle-provider'
 
 /** The activity list's heading: focus falls back to it after a delete. */
 export const ACTIVITY_HEADING_ID = 'activity'
@@ -174,7 +179,13 @@ export function LedgerEditProvider({
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
-  const editingId = params.get(EDIT_PARAM)
+  // One sheet at a time (#180): every URL the page writes keeps ?edit=
+  // and an open add or settle form apart, so both only come from a
+  // hand-made or stale link. The form wins: two modal dialogs would each
+  // trap Tab, and the editor holds no draft until it opens.
+  const add = params.get(ADD_PARAM)
+  const editingId =
+    add === ADD_VALUE || add === SETTLE_VALUE ? null : params.get(EDIT_PARAM)
 
   const [mutations, setMutations] = useState<Mutation[]>([])
   const [editorSaving, setEditorSaving] = useState(false)
@@ -489,7 +500,12 @@ export function LedgerEditProvider({
       router.push(urlWithEdit(id), { scroll: false })
     },
     closeEdit: (focusId) => {
-      focusNext.current = focusId ?? invoker.current
+      // An editor opened from a link has no invoker: its row's Edit (or,
+      // collapsed, the Activity heading), never <body> (#180).
+      focusNext.current =
+        focusId ??
+        invoker.current ??
+        (editingId ? editButtonId(editingId) : ACTIVITY_HEADING_ID)
       router.replace(urlWithEdit(null), { scroll: false })
     },
     askDelete: setTarget,
