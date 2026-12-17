@@ -80,7 +80,13 @@ async function get(query: string, cookie?: string) {
   expect(cache).toMatch(/(^|, )private(,|$)/)
   expect(cache).toMatch(/(^|, )no-store(,|$)/)
   expect(res.headers.get('referrer-policy')).toBe('no-referrer')
-  const to = new URL(res.headers.get('location')!)
+  // Every branch: an explicit empty fragment, so the browser drops the
+  // #error=… Supabase puts on the callback URL instead of carrying it to
+  // the next page, where HashError would show a false banner (#161).
+  const location = res.headers.get('location')!
+  expect(location).toMatch(/#[^#]*$/)
+  expect(location.split('#')).toHaveLength(2)
+  const to = new URL(location)
   expect(to.origin).toBe('https://split.example')
   return { to, res }
 }
@@ -130,6 +136,11 @@ describe('GET /auth/callback', () => {
   it('ignores a caller-supplied type=recovery on a code', async () => {
     const { to } = await get('?code=abc&type=recovery', EMAIL())
     expect(to.pathname).toBe('/')
+  })
+
+  it('keeps a next that has its own fragment, without adding another', async () => {
+    const { to } = await get('?code=abc&next=%2Fgroups%2Fx%23balances', EMAIL())
+    expect(to.pathname + to.hash).toBe('/groups/x#balances')
   })
 
   it('goes home when next is unsafe', async () => {

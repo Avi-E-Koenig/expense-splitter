@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { dashboardGuests, signInAs } from './support/guest'
+import { dashboardGuests, seededGuest, signInAs } from './support/guest'
 
 // #22 (docs/perf.md, "Group page"): the signed-in group page on CI's
 // production build, as the shared owner on Trip to Japan. Read-only.
@@ -220,9 +221,10 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
     })
   }
   await page.waitForLoadState('networkidle', { timeout: 60_000 })
-  const { lcp, fcp, ttfb, cls, lcpElement, content } = await page.evaluate(
-    () => {
+  const { lcp, fcp, ttfb, cls, lcpElement, content, shifts } =
+    await page.evaluate(() => {
       const w = window as unknown as {
+        __shifts: string[]
         __cls: number
         __lcp: number
         __lcpElement: string
@@ -240,14 +242,15 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
         cls: w.__cls,
         content: w.__content,
         lcpElement: `${w.__lcpElement}${w.__lcpNode && !w.__lcpNode.isConnected ? ' (since removed)' : ''}`,
+        shifts: w.__shifts,
       }
-    },
-  )
+    })
   await cdp.detach()
   // Printed for docs/perf.md.
   console.log(
     `group page throttled: LCP ${Math.round(lcp)} ms (${lcpElement}), dashboard ${Math.round(content)} ms, FCP ${Math.round(fcp)} ms, TTFB ${Math.round(ttfb)} ms, CLS ${cls.toFixed(4)}`,
   )
+  console.log(`group page throttled shifts:\n${shifts.join('\n')}`)
   expect(lcp, 'largest contentful paint (ms)').toBeGreaterThan(0)
   expect(lcp, 'largest contentful paint (ms), throttled').toBeLessThan(3_000)
   expect(content, 'dashboard shown (ms), throttled').toBeGreaterThan(0)
@@ -257,4 +260,114 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
   expect(cls, 'CLS (largest session window), throttled').toBeLessThan(
     CLS_BUDGET,
   )
+})
+
+test('adding an expense: shown under 1 s after Save, on a 4× slower CPU', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP throttling is Chromium only')
+  // FM's "expense entry to confirmation < 1 s (optimistic updates)". The
+  // clock starts at the Save click. "Shown" is the first time the new
+  // description is in the pending list or the activity list (the "Saving…"
+  // row); "saved" is the server's "Saved …" notice. The CPU runs 4× slower,
+  // as on Lighthouse's mobile profile; the network isn't throttled, since
+  // the optimistic row doesn't wait for it. A fresh guest per attempt, so
+  // a retry starts from the sample balance too.
+  const guest = await seededGuest()
+  await signInAs(page.context(), baseURL, guest)
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto(`/groups/${guest.groups.grp_japan_2024}`)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
+  ).toBeVisible()
+  await page.locator('#add-expense-button-mobile').click()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
+  const description = `Timed ${randomUUID().slice(0, 8)}`
+  await page.getByLabel('Amount', { exact: true }).fill('40')
+  await page.getByLabel('Description').fill(description)
+
+  await page.evaluate((text) => {
+    const w = window as unknown as {
+      __t: { click: number; shown: number; saved: number; balance: number }
+    }
+    w.__t = { click: 0, shown: 0, saved: 0, balance: 0 }
+    const check = () => {
+      if (!w.__t.click) return
+      const now = performance.now()
+      // The pending list or the activity list, never the form itself.
+      const lists = document.querySelectorAll(
+        'ul[aria-label="Expenses being saved"], section[aria-labelledby="activity"]',
+      )
+      if (!w.__t.shown && [...lists].some((l) => l.textContent?.includes(text)))
+        w.__t.shown = now
+      if (!w.__t.saved && document.body.textContent?.includes(`Saved ${text}`))
+        w.__t.saved = now
+      // $40.00 split four ways, you paid: your balance +$216.46 → +$246.46.
+      const card = document.querySelector(
+        'section[aria-labelledby="your-balance"]',
+      )
+      if (!w.__t.balance && card?.textContent?.includes('+$246.46'))
+        w.__t.balance = now
+    }
+    new MutationObserver(check).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    })
+    document.addEventListener(
+      'click',
+      (e) => {
+        const button = (e.target as Element).closest('button')
+        if (button?.textContent?.trim() === 'Save expense')
+          w.__t.click = performance.now()
+      },
+      { capture: true },
+    )
+  }, description)
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  await page.getByRole('button', { name: 'Save expense' }).click()
+  await expect(
+    page.locator('p:not(.sr-only)').getByText(`Saved ${description}, $40.00.`),
+  ).toBeVisible({ timeout: 15_000 })
+  // The balance follows the server's refresh, after the notice: wait for
+  // all three marks while the CPU is still throttled.
+  await page.waitForFunction(
+    () => {
+      const t = (window as unknown as { __t: Record<string, number> }).__t
+      return t.shown > 0 && t.saved > 0 && t.balance > 0
+    },
+    undefined,
+    { timeout: 15_000 },
+  )
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+  await cdp.detach()
+  const t = await page.evaluate(
+    () =>
+      (window as unknown as { __t: Record<string, number> }).__t as {
+        click: number
+        shown: number
+        saved: number
+        balance: number
+      },
+  )
+  const shown = t.shown - t.click
+  const saved = t.saved - t.click
+  const balance = t.balance - t.click
+  // Printed for docs/perf.md.
+  console.log(
+    `add expense, 4× CPU: shown ${Math.round(shown)} ms, balance ${Math.round(balance)} ms, saved ${Math.round(saved)} ms after Save`,
+  )
+  expect(t.click, 'Save click recorded').toBeGreaterThan(0)
+  expect(shown, 'shown after Save (ms)').toBeGreaterThanOrEqual(0)
+  expect(shown, 'shown after Save (ms)').toBeLessThan(1_000)
+  // FM's "balance recalculation < 500 ms": the balance waits for the
+  // server's refresh, which a busy runner can slow (347 ms on CI), so the
+  // guard is looser than the target; docs/perf.md records the values.
+  expect(balance, 'balance after Save (ms)').toBeGreaterThanOrEqual(0)
+  expect(balance, 'balance after Save (ms)').toBeLessThan(1_000)
+  expect(saved, 'saved after Save (ms)').toBeGreaterThanOrEqual(shown)
 })

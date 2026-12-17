@@ -25,7 +25,7 @@ export default function GroupsLayout({ children }: LayoutProps<'/groups'>) {
     // unbroken (names up to 100 characters), wraps instead of overflowing.
     <div className="mx-auto max-w-page px-4 py-6 [overflow-wrap:anywhere] lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-8 lg:py-8">
       <aside className="mb-6 lg:mb-0 lg:flex lg:flex-col lg:justify-between">
-        <Suspense fallback={<div className="h-10 lg:h-64" />}>
+        <Suspense fallback={<div className="h-11 lg:h-64" />}>
           <Nav />
         </Suspense>
         <footer className="mt-6 hidden px-3 text-xs text-text-secondary lg:block">

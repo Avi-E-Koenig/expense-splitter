@@ -26,14 +26,17 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       <body>
         <a
           href="#content"
-          className="sr-only rounded-md bg-surface px-4 py-2 font-semibold focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
+          className="sr-only rounded-md bg-surface font-semibold focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:px-4 focus:py-2.5"
         >
           Skip to content
         </a>
         <header className="border-b border-border-subtle">
           {/* Wraps, not overflows, when narrow or with large text (WCAG 1.4.10). */}
           <div className="mx-auto flex max-w-page flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
-            <Link href="/" className="font-bold">
+            <Link
+              href="/"
+              className="inline-flex min-h-11 items-center font-bold"
+            >
               Expense Splitter
             </Link>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-3">

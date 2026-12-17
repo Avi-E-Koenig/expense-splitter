@@ -43,14 +43,22 @@ export async function GET(request: NextRequest) {
   const origin = siteOrigin(request.nextUrl, process.env)
   const redirect = (path: string) =>
     // 303: the next request is a GET. no-store: it may carry session
-    // cookies. no-referrer: the URL held a code or token.
-    NextResponse.redirect(new URL(path, origin), {
-      status: 303,
-      headers: {
-        'Cache-Control': 'private, no-store',
-        'Referrer-Policy': 'no-referrer',
+    // cookies. no-referrer: the URL held a code or token. The empty
+    // fragment: a Location without one makes the browser carry this URL's
+    // over, and Supabase puts an OAuth error in both the query and the
+    // fragment, so HashError would show a false banner next to our own
+    // notice (#161). An explicit '#' replaces it; a next with its own
+    // fragment (safeNext keeps one) already does.
+    NextResponse.redirect(
+      new URL(path.includes('#') ? path : `${path}#`, origin),
+      {
+        status: 303,
+        headers: {
+          'Cache-Control': 'private, no-store',
+          'Referrer-Policy': 'no-referrer',
+        },
       },
-    })
+    )
 
   // With the flow cookie, a Google round trip, whose record must open
   // (google-flow.ts) or nothing is exchanged. An email link (token_hash)
