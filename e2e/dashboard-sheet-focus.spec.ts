@@ -43,6 +43,9 @@ test('Escape closes the edit sheet opened while Add was still closing', async ({
     .click()
   await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
   await expect.poll(() => held.length).toBeGreaterThan(0)
+  // Add's close is still held (not served from the router cache), so the
+  // two navigations really overlap.
+  await expect(adding).toBeVisible()
   holding = false
   for (const release of held.splice(0)) release()
 
