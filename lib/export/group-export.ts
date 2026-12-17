@@ -5,7 +5,23 @@
 import type { DashboardFilters } from '@/lib/dashboard/filters'
 import { memberName } from '@/lib/dashboard/present'
 import type { ExpenseItem, Member } from '@/lib/dashboard/rows'
+import type { CurrencyCode } from '@/lib/money/currencies'
+import type { MinorUnits } from '@/lib/money/types'
 import { expensesToCsv } from './expenses-csv'
+
+/**
+ * The expense in the group currency, as the CSV's "Amount (<group
+ * currency>)" column writes it (docs/fx.md §7). The one place that decides
+ * this figure for the export.
+ *
+ * Today every row is at currency epoch 0, so it is the stored
+ * group_amount_minor. After a currency rebase (#20, docs/fx.md §9) it
+ * becomes the read-time composition of the later epochs' rates: change it
+ * here.
+ */
+export function expenseGroupAmount(expense: ExpenseItem): MinorUnits {
+  return expense.groupAmount
+}
 
 /**
  * The expenses as CSV, in the order given (the page's: newest first, after
@@ -17,6 +33,7 @@ import { expensesToCsv } from './expenses-csv'
  * spreadsheet has no other way to tell that member apart.
  */
 export function groupExpensesCsv(
+  groupCurrency: CurrencyCode,
   members: readonly Member[],
   expenses: readonly ExpenseItem[],
 ): string {
@@ -26,6 +43,7 @@ export function groupExpensesCsv(
     for (const s of e.splits) appear.add(s.memberId)
   }
   return expensesToCsv({
+    groupCurrency,
     members: members
       .filter((m) => !m.removed || appear.has(m.id))
       .map((m) => ({ id: m.id, name: memberName(m) })),
@@ -34,6 +52,7 @@ export function groupExpensesCsv(
       description: e.description,
       amountMinor: e.amount,
       currency: e.currency,
+      groupAmountMinor: expenseGroupAmount(e),
       category: e.category.name,
       payerId: e.payerId,
       splitType: e.splitType,

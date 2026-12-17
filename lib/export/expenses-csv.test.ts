@@ -2,7 +2,7 @@
 import { coffeeRun, FM_MEMBER_IDS } from '@/lib/money/fixtures'
 import { UTF8_BOM } from './csv'
 import {
-  EXPENSE_CSV_COLUMNS,
+  expenseCsvColumns,
   expensesToCsv,
   memberColumnHeaders,
   type CsvExpense,
@@ -62,13 +62,16 @@ describe('expensesToCsv', () => {
       { id: ids.b, name: 'Bea' },
       { id: ids.a, name: 'Al' },
     ]
-    const [header] = parseCsv(expensesToCsv({ members, expenses: [] }, noBom))
-    expect(header).toEqual([...EXPENSE_CSV_COLUMNS, 'Bea', 'Al'])
-    expect(EXPENSE_CSV_COLUMNS).toEqual([
+    const [header] = parseCsv(
+      expensesToCsv({ groupCurrency: 'USD', members, expenses: [] }, noBom),
+    )
+    expect(header).toEqual([...expenseCsvColumns('USD'), 'Bea', 'Al'])
+    expect(expenseCsvColumns('USD')).toEqual([
       'Date',
       'Description',
       'Amount',
       'Currency',
+      'Amount (USD)',
       'Category',
       'Paid by',
       'Split type',
@@ -84,19 +87,24 @@ describe('expensesToCsv', () => {
       description: coffeeRun.description,
       amountMinor: coffeeRun.totalMinor,
       currency: coffeeRun.currency,
+      groupAmountMinor: coffeeRun.totalMinor,
       category: 'Food & Drink',
       payerId: coffeeRun.payerId,
       splitType: 'equal',
       shares: new Map(Object.entries(coffeeRun.fmSplits)),
     }
     const rows = parseCsv(
-      expensesToCsv({ members, expenses: [expense] }, noBom),
+      expensesToCsv(
+        { groupCurrency: 'USD', members, expenses: [expense] },
+        noBom,
+      ),
     )
     expect(rows[1]).toEqual([
       '2026-01-05',
       'Morning coffee run',
       '24.50',
       'USD',
+      '24.50',
       'Food & Drink',
       'noah',
       'Equal',
@@ -111,6 +119,7 @@ describe('expensesToCsv', () => {
     const members = [{ id: ids.a, name: 'Al' }]
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members,
         expenses: [
           row({
@@ -133,10 +142,41 @@ describe('expensesToCsv', () => {
       noBom,
     )
     const rows = parseCsv(csv)
-    expect(rows.slice(1).map((r) => [r[2], r[7]])).toEqual([
+    expect(rows.slice(1).map((r) => [r[2], r[8]])).toEqual([
       ['4850', '4850'],
       ['1.234', '1.234'],
       ['9999999999999.99', '9999999999999.99'],
+    ])
+  })
+
+  it('writes the group amount in the group currency’s minor units, under a header naming it', () => {
+    const members = [{ id: ids.a, name: 'Al' }]
+    const csv = expensesToCsv(
+      {
+        groupCurrency: 'KWD',
+        members,
+        expenses: [
+          row({
+            amountMinor: 4850n,
+            currency: 'JPY',
+            groupAmountMinor: 9_700n,
+            shares: [[ids.a, 4850n]],
+          }),
+          row({
+            amountMinor: 999_999_999_999_999n,
+            currency: 'USD',
+            groupAmountMinor: 999_999_999_999_999n,
+            shares: [[ids.a, 999_999_999_999_999n]],
+          }),
+        ],
+      },
+      noBom,
+    )
+    const rows = parseCsv(csv)
+    expect(rows[0].slice(2, 5)).toEqual(['Amount', 'Currency', 'Amount (KWD)'])
+    expect(rows.slice(1).map((r) => r.slice(2, 5))).toEqual([
+      ['4850', 'JPY', '9.700'],
+      ['9999999999999.99', 'USD', '999999999999.999'],
     ])
   })
 
@@ -148,6 +188,7 @@ describe('expensesToCsv', () => {
     ]
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members,
         expenses: [
           row({
@@ -161,7 +202,7 @@ describe('expensesToCsv', () => {
       },
       noBom,
     )
-    expect(parseCsv(csv)[1].slice(6)).toEqual(['Exact', '10.00', '', '0.00'])
+    expect(parseCsv(csv)[1].slice(7)).toEqual(['Exact', '10.00', '', '0.00'])
   })
 
   it.each([
@@ -172,28 +213,31 @@ describe('expensesToCsv', () => {
   ] as const)('labels split type %s as %s', (splitType, label) => {
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members: [{ id: ids.a, name: 'Al' }],
         expenses: [row({ splitType, shares: [[ids.a, 1000n]] })],
       },
       noBom,
     )
-    expect(parseCsv(csv)[1][6]).toBe(label)
+    expect(parseCsv(csv)[1][7]).toBe(label)
   })
 
   it('writes an empty category cell for a null category', () => {
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members: [{ id: ids.a, name: 'Al' }],
         expenses: [row({ category: null, shares: [[ids.a, 1000n]] })],
       },
       noBom,
     )
-    expect(parseCsv(csv)[1][4]).toBe('')
+    expect(parseCsv(csv)[1][5]).toBe('')
   })
 
   it('keeps the caller’s expense order (filtering and sorting are the caller’s job)', () => {
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members: [{ id: ids.a, name: 'Al' }],
         expenses: [
           row({ occurredOn: '2026-01-01', shares: [[ids.a, 1000n]] }),
@@ -211,7 +255,11 @@ describe('expensesToCsv', () => {
   })
 
   it('starts with a BOM by default', () => {
-    const csv = expensesToCsv({ members: [], expenses: [] })
+    const csv = expensesToCsv({
+      groupCurrency: 'USD',
+      members: [],
+      expenses: [],
+    })
     expect(csv.startsWith(UTF8_BOM)).toBe(true)
   })
 
@@ -219,6 +267,7 @@ describe('expensesToCsv', () => {
     const members = [{ id: ids.a, name: '=cmd|"/c calc"!A1' }]
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members,
         expenses: [
           row({
@@ -231,10 +280,10 @@ describe('expensesToCsv', () => {
       noBom,
     )
     const rows = parseCsv(csv)
-    expect(rows[0][7]).toBe(`'=cmd|"/c calc"!A1`)
+    expect(rows[0][8]).toBe(`'=cmd|"/c calc"!A1`)
     expect(rows[1][1]).toBe("'@SUM(1+1)")
-    expect(rows[1][4]).toBe("'+evil")
-    expect(rows[1][5]).toBe(`'=cmd|"/c calc"!A1`)
+    expect(rows[1][5]).toBe("'+evil")
+    expect(rows[1][6]).toBe(`'=cmd|"/c calc"!A1`)
     // No raw cell in the file starts with a trigger character.
     for (const r of rows) {
       for (const cell of r) expect(cell).not.toMatch(/^[=+\-@\t\r\n]/)
@@ -249,6 +298,7 @@ describe('expensesToCsv', () => {
     ]
     const description = 'Dinner at "Sakura"\r\nsecond line, with comma'
     const csv = expensesToCsv({
+      groupCurrency: 'USD',
       members,
       expenses: [
         row({
@@ -267,12 +317,13 @@ describe('expensesToCsv', () => {
     expect(csv.startsWith(UTF8_BOM)).toBe(true)
     const rows = parseCsv(csv.slice(UTF8_BOM.length))
     expect(rows).toHaveLength(2)
-    expect(rows[0].slice(7)).toEqual(['אבי', '山田 花子', 'Zoë, "Z"'])
+    expect(rows[0].slice(8)).toEqual(['אבי', '山田 花子', 'Zoë, "Z"'])
     expect(rows[1]).toEqual([
       '2026-01-01',
       description,
       '30.00',
       'USD',
+      '30.00',
       'אוכל',
       '山田 花子',
       'Equal',
@@ -286,12 +337,14 @@ describe('expensesToCsv', () => {
     const members = [{ id: ids.a, name: 'Al' }]
     expect(() =>
       expensesToCsv({
+        groupCurrency: 'USD',
         members,
         expenses: [row({ payerId: ids.b, shares: [[ids.a, 1000n]] })],
       }),
     ).toThrow(/unknown member/)
     expect(() =>
       expensesToCsv({
+        groupCurrency: 'USD',
         members,
         expenses: [row({ shares: [[ids.b, 1000n]] })],
       }),
@@ -305,6 +358,7 @@ describe('expensesToCsv', () => {
     ]
     const csv = expensesToCsv(
       {
+        groupCurrency: 'USD',
         members,
         expenses: [
           row({ payerId: ids.a, shares: [[ids.a, 1000n]] }),
@@ -314,13 +368,14 @@ describe('expensesToCsv', () => {
       noBom,
     )
     const rows = parseCsv(csv)
-    expect(rows[0].slice(7)).toEqual(['Sam', 'Sam (2)'])
-    expect(rows.slice(1).map((r) => r[5])).toEqual(['Sam', 'Sam (2)'])
+    expect(rows[0].slice(8)).toEqual(['Sam', 'Sam (2)'])
+    expect(rows.slice(1).map((r) => r[6])).toEqual(['Sam', 'Sam (2)'])
   })
 
   it('throws on a duplicate member id', () => {
     expect(() =>
       expensesToCsv({
+        groupCurrency: 'USD',
         members: [
           { id: ids.a, name: 'Al' },
           { id: ids.a, name: 'Al again' },
@@ -332,8 +387,10 @@ describe('expensesToCsv', () => {
 })
 
 describe('memberColumnHeaders', () => {
+  const fixed = expenseCsvColumns('USD')
+
   it('suffixes repeated names " (2)", " (3)" in member order', () => {
-    expect(memberColumnHeaders(['Sam', 'Alex', 'Sam', 'Sam'])).toEqual([
+    expect(memberColumnHeaders(['Sam', 'Alex', 'Sam', 'Sam'], fixed)).toEqual([
       'Sam',
       'Alex',
       'Sam (2)',
@@ -342,7 +399,7 @@ describe('memberColumnHeaders', () => {
   })
 
   it('skips a suffix another member already uses', () => {
-    expect(memberColumnHeaders(['Sam', 'Sam (2)', 'Sam'])).toEqual([
+    expect(memberColumnHeaders(['Sam', 'Sam (2)', 'Sam'], fixed)).toEqual([
       'Sam',
       'Sam (2)',
       'Sam (3)',
@@ -350,28 +407,25 @@ describe('memberColumnHeaders', () => {
   })
 
   it('keeps member headers distinct from the fixed columns', () => {
-    expect(memberColumnHeaders(['Date', 'Paid by'])).toEqual([
-      'Date (2)',
-      'Paid by (2)',
-    ])
+    expect(
+      memberColumnHeaders(['Date', 'Paid by', 'Amount (USD)'], fixed),
+    ).toEqual(['Date (2)', 'Paid by (2)', 'Amount (USD) (2)'])
   })
 
   it('compares names as written to the file, after the formula guard', () => {
     // "=Alex" is written as "'=Alex", the same text as a member literally
     // named "'=Alex".
-    expect(memberColumnHeaders(['=Alex', "'=Alex"])).toEqual([
+    expect(memberColumnHeaders(['=Alex', "'=Alex"], fixed)).toEqual([
       '=Alex',
       "'=Alex (2)",
     ])
-    expect(memberColumnHeaders(["'=Alex", '=Alex'])).toEqual([
+    expect(memberColumnHeaders(["'=Alex", '=Alex'], fixed)).toEqual([
       "'=Alex",
       '=Alex (2)',
     ])
-    expect(memberColumnHeaders(['=Alex', "'=Alex", "'=Alex (2)"])).toEqual([
-      '=Alex',
-      "'=Alex (3)",
-      "'=Alex (2)",
-    ])
+    expect(
+      memberColumnHeaders(['=Alex', "'=Alex", "'=Alex (2)"], fixed),
+    ).toEqual(['=Alex', "'=Alex (3)", "'=Alex (2)"])
   })
 
   it('writes distinct headers and payer labels for guard-colliding names', () => {
@@ -383,20 +437,21 @@ describe('memberColumnHeaders', () => {
     const rows = parseCsv(
       expensesToCsv(
         {
+          groupCurrency: 'USD',
           members,
           expenses: [row({ payerId: ids.b, shares: [[ids.b, 1000n]] })],
         },
         noBom,
       ),
     )
-    const memberHeaders = rows[0].slice(7)
+    const memberHeaders = rows[0].slice(8)
     expect(memberHeaders).toEqual(["'=Alex", "'=Alex (3)", "'=Alex (2)"])
     expect(new Set(rows[0]).size).toBe(rows[0].length)
-    expect(rows[1][5]).toBe("'=Alex (3)")
+    expect(rows[1][6]).toBe("'=Alex (3)")
   })
 
   it('treats names case-sensitively and does not trim them', () => {
-    expect(memberColumnHeaders(['sam', 'Sam'])).toEqual(['sam', 'Sam'])
+    expect(memberColumnHeaders(['sam', 'Sam'], fixed)).toEqual(['sam', 'Sam'])
   })
 })
 
@@ -414,6 +469,8 @@ function row(
     payerId: ids.a,
     splitType: 'equal',
     ...overrides,
+    groupAmountMinor:
+      overrides.groupAmountMinor ?? overrides.amountMinor ?? 1000n,
     shares: new Map(overrides.shares),
   }
 }

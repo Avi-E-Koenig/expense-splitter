@@ -43,6 +43,7 @@ test('downloads every expense, then only the filtered ones', async ({
     'Description',
     'Amount',
     'Currency',
+    'Amount (USD)',
     'Category',
     'Paid by',
     'Split type',
@@ -57,6 +58,7 @@ test('downloads every expense, then only the filtered ones', async ({
     'Izakaya dinner in Dotonbori',
     '42600',
     'JPY',
+    '285.42', // the group (USD) amount: 42600 × 0.0067
     'Food & Drink',
     'Alex Chen',
     'Shares',
@@ -66,7 +68,7 @@ test('downloads every expense, then only the filtered ones', async ({
     '7100',
   ])
   // Taylor skipped the castle: an empty cell, not 0.
-  expect(rows.find((r) => r[1] === 'Osaka Castle entry')?.[10]).toBe('')
+  expect(rows.find((r) => r[1] === 'Osaka Castle entry')?.[11]).toBe('')
 
   await page.goto(
     `${path}?category=Food+%26+Drink&from=2024-03-01&to=2024-03-31`,

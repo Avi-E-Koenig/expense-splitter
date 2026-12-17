@@ -45,7 +45,12 @@ export async function GET(
   const expenses = applyFilters(dashboard.activity, filters).filter(
     (item): item is ExpenseItem => item.kind === 'expense',
   )
-  return new Response(groupExpensesCsv(dashboard.members, expenses), {
+  const csv = groupExpensesCsv(
+    dashboard.group.currency,
+    dashboard.members,
+    expenses,
+  )
+  return new Response(csv, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${exportFilename(dashboard.group.name, filters)}"`,
