@@ -76,6 +76,12 @@ The signed-in dashboard can't be reached anonymously, so Lighthouse doesn't cove
 
 The 0.0029 left is the column moving about 2px when the group list's placeholder becomes its button.
 
+### Activity in pages (#166)
+
+The page ships the first 25 rows of the activity list; "Load more" asks a Server Action for the next 25 after the last row's sort key (`lib/dashboard/activity-page.ts`). The balances, settle-up, charts, breakdown and CSV still come from the whole ledger, computed on the server: the browser gets their results, not the rows. `e2e/dashboard-paging.spec.ts` checks, on a group of 64 expenses and 2 settlements, that the first document holds rows 1–25 and none of the others, and that no request for more rows goes out until asked.
+
+The server still reads the whole ledger in one `get_group_snapshot` call per page load or "Load more": the summaries need every row, and one statement keeps them consistent with the balances. A keyset read in SQL would need those summaries in SQL too.
+
 ### Throttled mobile profile
 
 Spec 130 asks for the group page in under 3 s. `e2e/dashboard-perf.spec.ts › "the group page on a throttled mobile profile: LCP and the dashboard under 3 s"` loads the same page with Lighthouse's mobile throttling, applied through DevTools at the request level:
