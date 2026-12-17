@@ -1,29 +1,248 @@
-# Expense Splitter
+# Expense Splitter: Avi E. Koenig
 
-Split expenses. Settle up. Stay friends. A full-stack group expense app for the [Frontend Mentor](https://www.frontendmentor.io) Expense splitter challenge (Guru, product challenge): Next.js App Router, Tailwind CSS v4, Supabase (Postgres, Auth, RLS) on Vercel.
+A full-stack group expense app: log shared costs in any of 13 currencies, split them four ways with a live preview, see where you stand in each group, and settle up in a few suggested payments, with every amount recomputed and checked by the database.
 
-> Work in progress. This README covers local development; the case study (architecture, decisions, trade-offs, AI collaboration) comes with the finished product.
+**Challenge:** [Expense Splitter on Frontend Mentor](https://www.frontendmentor.io/challenges/expense-splitter) (Guru, product challenge)
 
-## Requirements
+- **Live site:** https://split.avi-koenig.dev
+- **Demo, no sign-up:** https://split.avi-koenig.dev/guest (one click opens a seeded demo with five groups, starting on Trip to Japan)
+- **Solution:** [My Frontend Mentor solutions](https://www.frontendmentor.io/profile/Avi-E-Koenig?tab=solutions)
+- **Repository:** https://github.com/Avi-E-Koenig/expense-splitter
 
-- Node.js 24 (see `.nvmrc`; `nvm use`)
-- Docker, running, for the local Supabase stack (on WSL: Docker Desktop with WSL integration enabled for your distro)
+![The Trip to Japan dashboard at 1440px in light mode: the group list on the left, the activity list with yen and euro expenses in the middle, and "You are owed +$216.46" with member balances on the right](docs/screenshots/dashboard-desktop-light.webp)
 
-Everything else, including the Supabase CLI, is pinned in `package.json` and installed by `npm ci`.
+<details>
+<summary>More screenshots: landing, dark mode, mobile, settle-up</summary>
 
-## Getting started
+![The landing page at 1440px: "Split expenses. Settle up. Stay friends.", Try as guest and Sign up buttons, and an illustrative Trip to Japan card](docs/screenshots/landing-desktop-light.webp)
+
+![The same Trip to Japan dashboard in dark mode](docs/screenshots/dashboard-desktop-dark.webp)
+
+<img src="docs/screenshots/dashboard-mobile-light.webp" alt="Trip to Japan on a 375px phone: the group switcher, the title, Add expense, and the balance card 'You are owed +$216.46' above the fold" width="375"> <img src="docs/screenshots/add-expense-mobile-light.webp" alt="The add-expense sheet on a 375px phone: 60.00 USD for Ramen lunch, previewed as $15.00 each for four people, with 'Alex Chen paid, split equally, 4 of 4' behind Details" width="375">
+
+<img src="docs/screenshots/settle-up-light.webp" alt="Suggested settlements: three payments with Record buttons, then direct debts after netting (6 payments) beside the complete settlement plan (3 payments), each drawn as a graph" width="320">
+
+</details>
+
+## Contents
+
+- [Built with](#built-with)
+- [Design decisions](#design-decisions)
+- [Engineering stories](#engineering-stories)
+- [Architecture](#architecture)
+- [Testing](#testing)
+- [Performance](#performance)
+- [Accessibility](#accessibility)
+- [Release pipeline](#release-pipeline)
+- [What tripped us up](#what-tripped-us-up)
+- [Known limitations](#known-limitations)
+- [Local development](#local-development)
+- [AI collaboration](#ai-collaboration)
+
+## Built with
+
+| Layer          | Technology                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Framework      | Next.js 16 (App Router, Server Components, Server Actions), React 19, TypeScript (strict)                         |
+| Database       | Supabase Postgres: Row Level Security for reads, `SECURITY DEFINER` functions for every write                     |
+| Authentication | Supabase Auth: email and password, Google, anonymous guests; Cloudflare Turnstile; mail from Forward Email SMTP   |
+| Hosting        | Vercel, released by GitHub Actions (migrations first)                                                             |
+| Styling        | Tailwind CSS v4 on Frontend Mentor's starter tokens, Manrope and IBM Plex Mono with tabular figures, Lucide icons |
+| Currency API   | ExchangeRate-API, fetched once a day by a Vercel cron into append-only snapshots                                  |
+| Charts         | Hand-built SVG (own scales and shapes in `lib/charts/`), no chart library                                         |
+| Tests          | Vitest, fast-check, Testing Library, Playwright with axe-core, a database suite against the local Supabase stack  |
+
+## Design decisions
+
+The brief leaves three features to the designer. Each one below follows the template's questions: the problem, the approach, and why.
+
+### Expense entry
+
+**Problem:** the common case (I paid, split equally between everyone) must take seconds on a phone, while exact amounts, percentages, shares and foreign currencies stay possible.
+
+**Approach:** one adaptive form, a slide-up sheet on mobile and a side pane on desktop, reachable by URL so back and deep links work. The amount comes first, with its currency beside it. Everything else has a default: you paid, every active member is in, the group currency, today, the last category you used. The payer, participants and split type sit behind a one-line summary ("Alex Chen paid, split equally, 4 of 4"). The preview under the amount shows each person's share as you type, so the leftover cent is visible before you save. Advanced splits have an allocated/remaining readout and plain-language validation that blocks Save until it adds up. A foreign amount shows the converted value, the rate with its direction and how fresh it is, and the rate can be overridden, on a new expense and when editing one.
+
+**Why:** a second "detailed mode" doubles what there is to learn. Progressive disclosure keeps the fast path to an amount, a description and Save.
+
+### Group dashboard
+
+**Problem:** one screen has to answer "where do I stand", "who owes whom", "what happened" and "where did the money go" without overload on mobile.
+
+**Approach:** a single page in that order: your position card ("You are owed +$216.46", with colour, an icon, a sign and words), member balances, suggested settlements, then the activity list, the charts and category totals. On mobile the position card is above the fold. On desktop the position and settle-up column sits beside the activity, and the group list, with your net in each group, is a sidebar. The activity list loads 25 rows at a time with "Load more"; totals and balances always cover the whole ledger.
+
+**Why:** what to do next comes first; history and analysis are for scrolling to.
+
+### Settlement flow
+
+**Problem:** make paying back clear, trustworthy and quick to record, including partial payments and payments in another currency.
+
+**Approach:** suggestions are cards ("Jordan Park pays Alex Chen (you) $216.46 · Record"). Recording is inline, with the amount prefilled and editable; the result is announced, and a partial payment shows what is left. Under the suggestions, direct debts after netting and cycle cancellation are drawn beside the simplified plan ("6 payments → 3"), and "How we got this" explains the amounts from net balances. Leftovers under the equivalent of USD 1 show as "small balance left", still settleable by hand. A fully settled group gets a designed "All settled up!" that respects reduced motion and is announced to screen readers.
+
+**Why:** the comparison is the trust step: you can see where each suggested number comes from before you send real money.
+
+### Other choices
+
+- **Dark and light themes**, following the OS until you toggle it, applied before first paint so there is no flash.
+- **Guest mode** is the portfolio entry: one click from the landing into five realistic groups (FM's sample data), with a quiet prompt to save the demo as an account that keeps the same data.
+- **Differentiators:** debt simplification (story 3 below) and interactive charts: spending over time, a category donut and paid-versus-share bars, each with a table view, focusable data points and PNG export.
+
+## Engineering stories
+
+The rule behind all four: **TypeScript previews, Postgres decides.** The browser computes previews with a pure module, [`lib/money/`](lib/money/). The database recomputes every financial write from the user's raw inputs and never trusts a client-computed amount.
+
+### 1. Multi-currency precision
+
+- **Integer minor units** per ISO 4217 (JPY 0 decimals, KWD 3), carried as `bigint` in TypeScript and as decimal strings across every boundary, never as floats.
+- **Every split reduces to weights** and is allocated by largest remainder with a fixed tie-break (payer, then member order, then id). An equal split's leftover cent goes to the payer, and every allocation sums exactly to the total ([`allocate.ts`](lib/money/allocate.ts)).
+- **One rounding, half-even**, in exact rational arithmetic ([`convert.ts`](lib/money/convert.ts)). Postgres's `round()` rounds half away from zero and its `numeric` division keeps about 16 significant digits, so the SQL side implements half-even itself and scales by multiplication.
+- **Rate snapshots:** an expense stores the rate it was converted at, its source (market, manual, sample data) and the provider's time. Editing an expense without changing its currency keeps that snapshot; changing the currency takes a fresh one. Market rates are whole provider answers, stored append-only; a cross rate comes from one snapshot and is rounded once.
+- **Read-time composition:** balances are derived, never stored, and after a currency change each row's group amount is composed from its own epoch when it is read ([story 4](#4-audited-currency-rebasing)).
+- **The TypeScript and SQL implementations are tested against each other** on generated inputs ([`test/db/money.diff.test.ts`](test/db/money.diff.test.ts)), so the preview and the stored result can't drift apart.
+
+Details: [`docs/fx.md`](docs/fx.md).
+
+### 2. Authorisation enforced in the database
+
+- **Reads go through RLS.** Every table has RLS on, with `SELECT` policies only, for signed-in users who are active members of the group ([`…_rls.sql`](supabase/migrations/20261215160915_rls.sql)). A member's private email column is never selectable.
+- **No API role can insert, update or delete** a financial row. Every write is a `SECURITY DEFINER` function with an empty `search_path` that takes the user's inputs only, then:
+  1. takes a per-group transaction lock;
+  2. checks membership, ownership, limits and the expense's version, after the lock;
+  3. replays or refuses by request id: an idempotency receipt holds a hash of the normalised inputs, so a retried or double-tapped save lands once;
+  4. recomputes conversion and allocation and writes, all or nothing.
+- **Settlements are capped by net positions** read under the same lock, so two payments that are each valid alone can't both land.
+- **The release checks it:** after each migration, a read-only check names every policy, function, owner and grant it expects, and smoke-tests as a user who belongs to nothing.
+
+Details: [`docs/ledger-writes.md`](docs/ledger-writes.md), [`docs/auth.md`](docs/auth.md).
+
+### 3. Debt simplification, and its honest limits
+
+[`simplify.ts`](lib/money/simplify.ts) is greedy: the largest creditor is paid by the largest debtor, which zeroes at least one of them, so a group with _n_ non-zero balances needs at most _n − 1_ payments. Property tests check that every member's net is preserved.
+
+**It is not guaranteed minimal.** Finding the fewest payments is NP-hard in general (it hides a subset-sum problem), and greedy can miss a plan where two subgroups settle among themselves. The UI says "few payments", not "fewest". The comparison view, [`directDebts`](lib/money/simplify.ts), shows the ledger's own debts after pairwise netting and cycle cancellation, so the saving is visible: Trip to Japan goes from 6 payments to 3.
+
+### 4. Audited currency rebasing
+
+An owner can change a group's currency after expenses exist, through a preview and a confirm ([`…_currency_rebase.sql`](supabase/migrations/20261217100000_currency_rebase.sql)):
+
+- **Rows are kept as entered.** A rebase never rewrites an expense or settlement; each keeps its amount, currency, rate and epoch.
+- **Composed at read time.** A row's group amount is its stored amount at its epoch times the rates of every later rebase, as an exact fraction, rounded once. Recomputing from the originals means no rounding drift accumulates. A row in the new currency counts its exact original amount.
+- **Still zero-sum:** each expense's composed total is re-allocated across its splits by the same largest-remainder rule, and the function asserts the group still sums to zero.
+- **The preview shows every member's balance before and after**, and lists settled balances that rounding would reopen; the owner confirms anyway or cancels. A confirm refuses a stale preview (any write since, or a moved rate).
+- **Audit trail:** each rebase is a row members can read: both currencies, the rate and its source (market snapshot or manual), who and when, and every member's net before and after. At most 10 per group, which keeps the exact arithmetic bounded.
+
+Details: [`docs/fx.md` §9](docs/fx.md#9-currency-rebasing-20-what-12-must-keep-possible).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["React client components<br/>lib/money previews"]
+  end
+  subgraph Vercel
+    N["Next.js 16<br/>Server Components + Server Actions"]
+    FX["GET /api/fx/refresh<br/>(daily cron)"]
+  end
+  subgraph Supabase
+    AUTH["Auth<br/>email, Google, anonymous"]
+    PG[("Postgres<br/>RLS reads<br/>SECURITY DEFINER writes")]
+  end
+  UI -- "actions, navigation" --> N
+  UI -- "Turnstile token" --> AUTH
+  N -- "user's session, publishable key" --> PG
+  N -- "session cookies" --> AUTH
+  FX -- "Bearer key" --> RATES["ExchangeRate-API"]
+  FX -- "secret key, refresher RPCs only" --> PG
+  AUTH -- "SMTP" --> MAIL["Forward Email"]
+  GHA["GitHub Actions<br/>release.yml"] -- "db push: staging, then production" --> PG
+  GHA -- "vercel deploy --prod" --> N
+```
+
+- The app talks to the database as the signed-in user, so RLS and the write functions decide what's allowed. Only the rate refresher holds a secret key, and it uses it for its three functions.
+- A group page reads one `get_group_snapshot` document, a single SQL statement, so the activity list and the balances always come from the same moment.
+- Code map: `app/` (routes, Server Actions), `lib/money/` (the pure money domain), `lib/fx/`, `lib/dashboard/`, `lib/settlements/`, `components/`, `supabase/migrations/`, `test/db/`, `e2e/`.
+
+## Testing
+
+Counts from the release run of `main` at `07ba781` (2026-12-17, [run 50058617430](https://github.com/Avi-E-Koenig/expense-splitter/actions/runs/50058617430)):
+
+| Kind                           | Count                                    | What they cover                                                                                                                        |
+| ------------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit and component (Vitest)    | 2,804 in 141 files                       | Money as properties with fast-check (allocations sum to the total, zero-sum balances, tie-breaks, 0/2/3-decimal currencies), FX, forms |
+| Database (Vitest, local stack) | 1,083 in 25 files                        | Write functions and RLS called as real users: forged amounts, cross-group access, replays, concurrency, limits, rebases, TS vs SQL     |
+| End-to-end, full stack         | 275 in Chromium                          | Guest, sign-up, reset, Google (stubbed), entry, edits, settling, filters, charts, rebase, account deletion, axe on each state          |
+| End-to-end, browser only       | 104 runs in Chromium, Firefox and WebKit | Landing, theme without a flash, Turnstile, keyboard paths, reflow at 320px with 200% text                                              |
+| Hosted acceptance              | 1 spec per release, on staging           | Confirmation, sign-in, password rules and reset against real hosted Auth                                                               |
+
+Every user story in the spec and every core FM criterion is traced to its test in [`docs/acceptance.md`](docs/acceptance.md), with the gaps listed and sized.
+
+## Performance
+
+Lighthouse 13.8.0 on production, mobile form factor with simulated throttling, headless Chrome in incognito, **median of 3 runs** per page, 2026-12-17 ([`scripts/lighthouse.mjs`](scripts/lighthouse.mjs)):
+
+| Page       | Performance | Accessibility | Best practices |
+| ---------- | ----------- | ------------- | -------------- |
+| `/`        | 100         | 100           | 100            |
+| `/guest`   | 100         | 100           | 100            |
+| `/privacy` | 100         | 100           | 100            |
+
+SEO wasn't measured (the spec's bar covers these three). The landing is interactive in a median of 0.97 s (simulated). Lighthouse can't reach the signed-in group page, so a Playwright spec measures it on a throttled mobile profile: the dashboard painted in 1.7–2.2 s against a 3 s target, with CLS 0 unthrottled. A new expense shows 37–59 ms after Save on a 4× slower CPU. Conditions and every run: [`docs/perf.md`](docs/perf.md).
+
+## Accessibility
+
+- axe-core (WCAG 2.2 A/AA) runs on each state in the end-to-end suite: dialogs, sheets, errors, charts, both themes.
+- Keyboard: a skip link, visible focus, focus trapped and restored in sheets and dialogs; the main paths run in Chromium, Firefox and WebKit.
+- 44px touch targets at 375px; no sideways scroll at 320px with 200% text.
+- Amounts never rely on colour alone (sign, icon and words). Currency codes are expanded for screen readers. Saves, settlements and "All settled up!" are announced through always-mounted live regions.
+- Charts have table equivalents and focusable data points. Reduced motion turns every non-essential animation off.
+- **Not done yet:** a scripted screen-reader pass (Orca or VoiceOver) over the main flows.
+
+## Release pipeline
+
+Production changes only through [`release.yml`](.github/workflows/release.yml), on every push to `main`:
+
+```
+tests → migrate staging → smoke the candidate against staging → hosted auth acceptance
+      → migrate production → deploy → verify and smoke production
+```
+
+- Vercel's own deploys of `main` are off, so code can't go live before its migrations.
+- A read-only check follows each migration. Migrations must stay backward-compatible ("expand, then contract"), because a failed deploy leaves the new schema under the old code.
+- A release whose commit is no longer `main`'s head refuses to migrate or deploy, so a queued or re-run job can't ship over a newer release.
+- Pull request previews run against a separate staging project with public values only; a build guard fails any preview that holds a credential.
+
+Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
+
+## What tripped us up
+
+- **Rounding across two languages.** TypeScript and SQL had to agree to the minor unit. Postgres rounds half away from zero and loses digits in `numeric` division, so the SQL side has its own half-even rounding, and a differential test runs both on generated inputs, JPY and KWD included.
+- **Writes whose outcome is unknown.** A save that times out may still have committed. Every write carries a client request id and the database keeps a receipt per id, so the retry returns the first result instead of saving twice, even if the expense was edited or deleted in between.
+- **Dialogs with a save in flight.** Review kept finding races: a sheet that closed or reopened while its save was pending, a refusal message shown against a newer revision. Each became a rule (a pending write owns its form; refusals are keyed to the revision) with a test.
+- **Flaky end-to-end tests on a shared stack.** Specs that signed up guests while another spec counted them interfered, so `e2e/dashboard.setup.ts` now creates the shared guests before any test runs. A retry once hid a layout-shift regression by measuring a warmer page, so the perf spec runs with retries off.
+
+## Known limitations
+
+- **The server reads the whole ledger** for each group page and each "Load more". The list is paged in the browser, but balances, charts and direct debts are computed from every row. Paging in SQL means moving those summaries into SQL first: [#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175).
+- **No automatic guest cleanup.** Guest data stays in the database, as the privacy page says. There is no retention job.
+- **No production monitoring** beyond the release's smoke checks yet: planned in [#169](https://github.com/Avi-E-Koenig/expense-splitter/issues/169).
+- **No scripted screen-reader pass** has been run.
+- The real Google round trip is checked by hand on production; the automated tests use a stubbed provider.
+- Concurrent editors don't see each other's changes live; an edit against a stale version gets a conflict screen instead.
+- One payer per expense.
+
+## Local development
+
+Requirements: Node.js 24 (`nvm use`), and Docker running for the local Supabase stack (on WSL: Docker Desktop with WSL integration). Everything else, the Supabase CLI included, is pinned in `package.json`.
 
 ```sh
 npm ci
 cp .env.example .env.local
-npm run db:start        # local Supabase + Mailpit (first run pulls Docker images)
-npm run db:status       # local URLs and keys for .env.local
-npm run dev             # http://localhost:3000
+npm run db:start        # local Supabase + Mailpit; migrations apply on start
+npm run db:status       # copy the local URL and keys into .env.local
+npm run dev             # http://localhost:3000, then open /guest
 ```
 
-Stop the stack with `npm run db:stop`; `npm run db:reset` recreates the local database from migrations and seed.
-
-### Local ports
+`npm run db:stop` stops the stack; `npm run db:reset` rebuilds the database from the migrations. Locally, Turnstile uses Cloudflare's always-pass test key and Mailpit catches auth emails. Development and tests never need production credentials.
 
 | Service              | URL                                                     |
 | -------------------- | ------------------------------------------------------- |
@@ -35,8 +254,6 @@ Stop the stack with `npm run db:stop`; `npm run db:reset` recreates the local da
 | E2E server           | http://localhost:3100 (`PORT=<n> npm run test:e2e`)     |
 
 The Supabase ports come from `supabase/config.jsonc`. To run a second stack side by side, change them there (and `project_id`) in that checkout only.
-
-## Scripts
 
 | Script                                     | What it does                                           |
 | ------------------------------------------ | ------------------------------------------------------ |
@@ -50,20 +267,19 @@ The Supabase ports come from `supabase/config.jsonc`. To run a second stack side
 | `npm run format[:check]`                   | Prettier                                               |
 | `npm run db:start`/`stop`/`reset`/`status` | Local Supabase stack                                   |
 
-First e2e run: `npx playwright install chromium firefox webkit`.
+First e2e run: `npx playwright install chromium firefox webkit`. The full-stack specs also need `E2E_SUPABASE=1` and the local keys in the environment, as [`ci.yml`](.github/workflows/ci.yml) sets them.
 
-## Environment variables
+**Environment variables:** `.env.example` is the template. [`docs/env-inventory.md`](docs/env-inventory.md) lists every variable, dashboard setting and CI secret with its purpose and where it is set (names only, never values).
 
-`.env.example` is the local template. [`docs/env-inventory.md`](docs/env-inventory.md) lists every variable, dashboard setting and CI secret with its purpose and where it is set (names only, never values). Development and tests never need production credentials.
+**Design tokens:** `starter/tokens.css` and `starter/tailwind.css` from Frontend Mentor's brand kit are imported unchanged by `app/globals.css`, so colours, type and spacing have one source.
 
-## Design tokens and theme
+## AI collaboration
 
-`starter/tokens.css` and `starter/tailwind.css` (from Frontend Mentor's brand kit) are imported unchanged by `app/globals.css`, so colours, type and spacing have one source. The theme follows the OS until the user toggles it; the choice is saved in `localStorage` and applied by a small inline script before first paint, so there is no flash of the wrong theme.
+I directed this project and made the decisions: scope, the architecture ("TypeScript previews, Postgres decides"), the money rules, the UX trade-offs, what to cut, and every merge. **Claude Code agents wrote the code**, the tests and these docs, ticket by ticket from the spec in [issue #1](https://github.com/Avi-E-Koenig/expense-splitter/issues/1). **GPT reviewed every pull request** before it merged, and its findings were fixed or filed as issues. I didn't type most of the lines; I reviewed the work, asked for changes, and can explain the design and its trade-offs.
 
-## CI
+What worked: a written spec with numbered stories, acceptance traced to tests, and a second model reviewing the first one's work. Review caught real bugs that the tests had passed, such as the dialog races above and session responses that could be cached.
 
-`.github/workflows/ci.yml` runs on every pull request: lint, typecheck, unit tests, format check and build; the Playwright + axe suite against the production build; and `npm run db:start` to prove the local Supabase stack and Mailpit come up from a fresh clone, then `npm run test:db` against it.
+## Author
 
-## Releases
-
-Production (https://split.avi-koenig.dev) ships only through `.github/workflows/release.yml` on `main`: tests, migrate staging, smoke the candidate against staging, migrate production, deploy, smoke. Pull requests get Vercel previews that run on a separate staging Supabase project with no credentials. Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
+- Frontend Mentor: [@Avi-E-Koenig](https://www.frontendmentor.io/profile/Avi-E-Koenig)
+- GitHub: [@Avi-E-Koenig](https://github.com/Avi-E-Koenig)
