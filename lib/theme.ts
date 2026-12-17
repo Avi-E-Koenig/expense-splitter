@@ -1,6 +1,8 @@
 // Theme = the starter's strategy (starter/tokens.css): no data-theme on
 // <html> follows the OS; data-theme="light" | "dark" is a saved manual choice.
 
+import { supersedeThemeWrites } from './theme-writes'
+
 export type Theme = 'light' | 'dark'
 
 export const THEME_STORAGE_KEY = 'theme'
@@ -26,11 +28,38 @@ export function getTheme(): Theme {
   return window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light'
 }
 
+/**
+ * The theme last known to be in storage on this device: set only by a
+ * successful write here, a storage event or a first read. The page's
+ * data-theme can differ (a write the storage refused), so it is no guide
+ * to what another tab's clear() removed. undefined: not read yet.
+ */
+let storedTheme: Theme | null | undefined
+
+function knownStoredTheme(): Theme | null {
+  if (storedTheme === undefined) {
+    try {
+      storedTheme = parseTheme(localStorage.getItem(THEME_STORAGE_KEY))
+    } catch {
+      storedTheme = null
+    }
+  }
+  return storedTheme
+}
+
+/**
+ * Each storage event's verdict (does it change the theme?), decided once by
+ * its first listener: that one updates storedTheme, so the others must not
+ * decide again.
+ */
+const storageVerdicts = new WeakMap<StorageEvent, boolean>()
+
 /** Applies a manual choice and saves it; storage may be unavailable. */
 export function setTheme(theme: Theme): void {
   document.documentElement.setAttribute('data-theme', theme)
   try {
     localStorage.setItem(THEME_STORAGE_KEY, theme)
+    storedTheme = theme
   } catch {
     // Private mode or blocked storage: the choice lasts for this page only.
   }
@@ -42,6 +71,7 @@ export function clearTheme(): void {
   document.documentElement.removeAttribute('data-theme')
   try {
     localStorage.removeItem(THEME_STORAGE_KEY)
+    storedTheme = null
   } catch {
     // Storage unavailable: nothing was saved there.
   }
@@ -92,9 +122,26 @@ export function applyThemePreference(theme: Theme | 'system'): void {
  */
 export function subscribeToTheme(onChange: () => void): () => void {
   const media = window.matchMedia(DARK_QUERY)
+  // Read now: by the time a storage event arrives, storage has changed.
+  knownStoredTheme()
   const onStorage = (event: StorageEvent) => {
     // key is null when another tab calls localStorage.clear().
     if (event.key !== null && event.key !== THEME_STORAGE_KEY) return
+    let changed = storageVerdicts.get(event)
+    if (changed === undefined) {
+      // A clear() changed the theme only if one was stored: otherwise a
+      // page-only choice (storage refused it) and the writes in flight
+      // stand.
+      changed = event.key !== null || knownStoredTheme() !== null
+      storageVerdicts.set(event, changed)
+      if (changed) {
+        storedTheme = parseTheme(event.newValue)
+        // Newer than any profile write in flight here: its answer must not
+        // put back the older theme it carries (#122).
+        supersedeThemeWrites()
+      }
+    }
+    if (!changed) return
     const theme = parseTheme(event.newValue)
     if (theme) document.documentElement.setAttribute('data-theme', theme)
     else document.documentElement.removeAttribute('data-theme')
