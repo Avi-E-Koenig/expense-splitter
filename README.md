@@ -76,7 +76,7 @@ The brief leaves three features to the designer. Each one below follows the temp
 
 **Problem:** make paying back clear, trustworthy and quick to record, including partial payments and payments in another currency.
 
-**Approach:** suggestions are cards ("Jordan Park pays Alex Chen (you) $216.46 · Record"). Recording is inline, with the amount prefilled and editable; the result is announced, and a partial payment shows what is left. Under the suggestions, direct debts after netting and cycle cancellation are drawn beside the simplified plan ("6 payments → 3"), and "How we got this" explains the amounts from net balances. Leftovers under the equivalent of USD 1 show as "small balance left", still settleable by hand. A fully settled group gets a designed "All settled up!" that respects reduced motion and is announced to screen readers.
+**Approach:** suggestions are cards ("Jordan Park pays Alex Chen (you) $216.46 · Record"). Recording is inline, with the amount prefilled and editable; the result is announced, and a partial payment shows what is left. Under the suggestions, direct debts after netting and cycle cancellation are drawn beside the simplified plan ("6 payments → 3"), and "How we got this" explains the amounts from net balances. Leftovers under the equivalent of USD 1 show as "small balance left", still settleable by hand. Outside USD groups that needs a fresh USD rate; without one, every suggestion stays visible. A fully settled group gets a designed "All settled up!" that respects reduced motion and is announced to screen readers.
 
 **Why:** the comparison is the trust step: you can see where each suggested number comes from before you send real money.
 
@@ -92,24 +92,28 @@ The rule behind all four: **TypeScript previews, Postgres decides.** The browser
 
 ### 1. Multi-currency precision
 
-- **Integer minor units** per ISO 4217 (JPY 0 decimals, KWD 3), carried as `bigint` in TypeScript and as decimal strings across every boundary, never as floats.
-- **Every split reduces to weights** and is allocated by largest remainder with a fixed tie-break (payer, then member order, then id). An equal split's leftover cent goes to the payer, and every allocation sums exactly to the total ([`allocate.ts`](lib/money/allocate.ts)).
+- **Integer minor units** per ISO 4217 (JPY 0 decimals, KWD 3), carried as `bigint` in TypeScript and as decimal strings across every boundary. No financial calculation uses floats; only chart rendering turns amounts into JS numbers, for drawing.
+- **Every split reduces to weights** and is allocated by largest remainder with a fixed tie-break: the payer first, if the payer is in the split, then member order, then id. So an equal split's leftover cent goes to a participating payer, and every allocation sums exactly to the total ([`allocate.ts`](lib/money/allocate.ts)).
 - **One rounding, half-even**, in exact rational arithmetic ([`convert.ts`](lib/money/convert.ts)). Postgres's `round()` rounds half away from zero and its `numeric` division keeps about 16 significant digits, so the SQL side implements half-even itself and scales by multiplication.
-- **Rate snapshots:** an expense stores the rate it was converted at, its source (market, manual, sample data) and the provider's time. Editing an expense without changing its currency keeps that snapshot; changing the currency takes a fresh one. Market rates are whole provider answers, stored append-only; a cross rate comes from one snapshot and is rounded once.
+- **Rate snapshots:** an expense or settlement stores the rate it was converted at and its source (market, manual or sample data). A market rate also stores its provider time and whether it was stale when saved; a manual rate has no provider time.
+  - **Editing:** by default, an expense that keeps its foreign currency keeps its stored rate, whatever the cache holds now. The exception: a manual rate typed in the editor replaces it. Changing the currency resolves a rate afresh.
+  - **Stale rates:** a market rate is used even when it is out of date. The form marks it as outdated, and the row records that it was stale at save. With no rate at all, the user must enter one.
+  - **Market snapshots** hold the supported currencies from one provider answer, stored append-only. A cross rate comes from a single snapshot and is rounded once.
 - **Read-time composition:** balances are derived, never stored, and after a currency change each row's group amount is composed from its own epoch when it is read ([story 4](#4-audited-currency-rebasing)).
-- **The TypeScript and SQL implementations are tested against each other** on generated inputs ([`test/db/money.diff.test.ts`](test/db/money.diff.test.ts)), so the preview and the stored result can't drift apart.
+- **The TypeScript and SQL implementations are tested against each other** on generated inputs ([`test/db/money.diff.test.ts`](test/db/money.diff.test.ts)), so a discrepancy between the preview and the stored result shows up as a failing test.
 
 Details: [`docs/fx.md`](docs/fx.md).
 
 ### 2. Authorisation enforced in the database
 
-- **Reads go through RLS.** Every table has RLS on, with `SELECT` policies only, for signed-in users who are active members of the group ([`…_rls.sql`](supabase/migrations/20261215160915_rls.sql)). A member's private email column is never selectable.
+- **Reads go through RLS.** Every table has RLS on, with `SELECT` policies only. Group-private data (groups, members, expenses, splits, settlements, rebases) is readable only by the group's active members ([`…_rls.sql`](supabase/migrations/20261215160915_rls.sql)). Market FX snapshots are readable by any signed-in user, a profile only by its owner, and guest seed records by no one. A member's private email column is never selectable.
 - **No API role can insert, update or delete** a financial row. Every write is a `SECURITY DEFINER` function with an empty `search_path` that takes the user's inputs only, then:
   1. takes a per-group transaction lock;
-  2. checks membership, ownership, limits and the expense's version, after the lock;
-  3. replays or refuses by request id: an idempotency receipt holds a hash of the normalised inputs, so a retried or double-tapped save lands once;
-  4. recomputes conversion and allocation and writes, all or nothing.
-- **Settlements are capped by net positions** read under the same lock, so two payments that are each valid alone can't both land.
+  2. checks that the caller is an active member;
+  3. for ledger writes (expenses, settlements, rebases), looks up the request id: an idempotency receipt holds a hash of the normalised inputs, so a retried or double-tapped save returns the first result instead of writing twice. This comes before the version check, so a retry still replays after the expense was edited or deleted in between;
+  4. then checks ownership, limits and the expense's version;
+  5. recomputes conversion and allocation and writes, all or nothing.
+- **Settlements are capped by net positions** read under the same lock, so two payments that each fit alone but together exceed the cap can't both land.
 - **The release checks it:** after each migration, a read-only check names every policy, function, owner and grant it expects, and smoke-tests as a user who belongs to nothing.
 
 Details: [`docs/ledger-writes.md`](docs/ledger-writes.md), [`docs/auth.md`](docs/auth.md).
@@ -183,10 +187,20 @@ Lighthouse 13.8.0 on production, mobile form factor with simulated throttling, h
 | Page       | Performance | Accessibility | Best practices |
 | ---------- | ----------- | ------------- | -------------- |
 | `/`        | 100         | 100           | 100            |
-| `/guest`   | 100         | 100           | 100            |
+| `/guest`\* | 100         | 100           | 100            |
 | `/privacy` | 100         | 100           | 100            |
 
-SEO wasn't measured (the spec's bar covers these three). The landing is interactive in a median of 0.97 s (simulated). Lighthouse can't reach the signed-in group page, so a Playwright spec measures it on a throttled mobile profile: the dashboard painted in 1.7–2.2 s against a 3 s target, with CLS 0 unthrottled. A new expense shows 37–59 ms after Save on a 4× slower CPU. Conditions and every run: [`docs/perf.md`](docs/perf.md).
+\* Measured before one-click start ([#170](https://github.com/Avi-E-Koenig/expense-splitter/pull/170)). Loading `/guest` now starts a demo, so a Lighthouse run against production would create guests, and it hasn't been re-run.
+
+SEO wasn't measured (the spec's bar covers these three). The landing is interactive in a median of 0.97 s (simulated).
+
+Lighthouse can't reach the signed-in group page, so a Playwright spec measures it. These are CI measurements against the local stack, not a hosted deployment:
+
+- **Throttled mobile profile:** the dashboard painted in 1.7–2.2 s against a 3 s target. Layout shift there is asserted below 0.1 and measured 0.0005. Before the metric-matched font fallbacks ([#168](https://github.com/Avi-E-Koenig/expense-splitter/issues/168)), the same runs measured 0.06–0.18. Story 130 is Met.
+- **Unthrottled:** CLS 0.
+- **Adding an expense** on a 4× slower CPU: the optimistic row shows 37–59 ms after Save, and the server's confirmation arrives in 139–222 ms.
+
+Conditions and every run: [`docs/perf.md`](docs/perf.md).
 
 ## Accessibility
 
@@ -216,13 +230,13 @@ Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
 ## What tripped us up
 
 - **Rounding across two languages.** TypeScript and SQL had to agree to the minor unit. Postgres rounds half away from zero and loses digits in `numeric` division, so the SQL side has its own half-even rounding, and a differential test runs both on generated inputs, JPY and KWD included.
-- **Writes whose outcome is unknown.** A save that times out may still have committed. Every write carries a client request id and the database keeps a receipt per id, so the retry returns the first result instead of saving twice, even if the expense was edited or deleted in between.
+- **Writes whose outcome is unknown.** A save that times out may still have committed. Every ledger write carries a client request id and the database keeps a receipt per id. The receipt is checked before the expense's version, so the retry returns the first result instead of saving twice, even if the expense was edited or deleted in between.
 - **Dialogs with a save in flight.** Review kept finding races: a sheet that closed or reopened while its save was pending, a refusal message shown against a newer revision. Each became a rule (a pending write owns its form; refusals are keyed to the revision) with a test.
 - **Flaky end-to-end tests on a shared stack.** Specs that signed up guests while another spec counted them interfered, so `e2e/dashboard.setup.ts` now creates the shared guests before any test runs. A retry once hid a layout-shift regression by measuring a warmer page, so the perf spec runs with retries off.
 
 ## Known limitations
 
-- **The server reads the whole ledger** for each group page and each "Load more". The list is paged in the browser, but balances, charts and direct debts are computed from every row. Paging in SQL means moving those summaries into SQL first: [#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175).
+- **The server reads the whole ledger** for each group page and each "Load more". The list is paged in the browser, but balances, charts and direct debts are computed from every row. Paging in SQL means moving those summaries into SQL first: [#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175). The read is bounded: a group holds at most 1,000 expenses, a hard limit enforced in the database.
 - **No automatic guest cleanup.** Guest data stays in the database, as the privacy page says. There is no retention job.
 - **No production monitoring** beyond the release's smoke checks yet: planned in [#169](https://github.com/Avi-E-Koenig/expense-splitter/issues/169).
 - **No scripted screen-reader pass** has been run.
