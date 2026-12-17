@@ -12,6 +12,7 @@
  * separately: a category added between the two reads changes nothing a
  * balance depends on.
  */
+import { parseRebaseEntries, type RebaseEntry } from '@/lib/groups/rebase'
 import { splitTypesOf, type SplitType } from '@/lib/expenses/split-contract'
 import { snapshotLedgerEdit } from '@/lib/ledger/edit-contract'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -60,6 +61,10 @@ export interface Dashboard {
   categories: Category[]
   /** The split methods save_expense takes (capabilities, #10). */
   splitTypes: SplitType[]
+  /** The owner can change the currency (#20: capabilities.currency_rebase). */
+  currencyRebase: boolean
+  /** The group's currency changes, newest first (#20's audit list). */
+  rebases: RebaseEntry[]
 }
 
 function bad(what: string): never {
@@ -115,6 +120,13 @@ function checkedBalances(
     if (!(error instanceof LedgerError)) throw error
     return null
   }
+}
+
+/** A boolean capability; absent (an older database) = false. */
+function capability(snapshot: Row, name: string): boolean {
+  const caps = snapshot.capabilities
+  if (typeof caps !== 'object' || caps === null) return false
+  return (caps as Row)[name] === true
 }
 
 async function rpc(
@@ -178,6 +190,8 @@ export async function readDashboard(
     ),
     categories,
     splitTypes: splitTypesOf(snapshot),
+    currencyRebase: capability(snapshot, 'currency_rebase'),
+    rebases: parseRebaseEntries(snapshot.rebases),
   }
 }
 

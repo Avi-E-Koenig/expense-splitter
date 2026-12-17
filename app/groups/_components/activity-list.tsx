@@ -21,11 +21,12 @@ import type {
   RowFx,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import { formatRate, rateLabel } from '@/lib/fx/display'
+import { currencyName, formatRate, rateLabel } from '@/lib/fx/display'
 import type { CurrencyCode } from '@/lib/money/currencies'
-import { formatDay, memberName } from '@/lib/dashboard/present'
+import { memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
 import { Avatar, Money } from './money'
+import { DAY_HOST, RelativeDay } from './relative-day'
 
 // categories.icon holds a Lucide name; these are the predefined nine.
 // A Map, not an object: a name like "constructor" must not find an
@@ -78,14 +79,6 @@ function Badge({ children }: { children: React.ReactNode }) {
   )
 }
 
-function Day({ day }: { day: string }) {
-  return (
-    <time dateTime={day} className="font-mono text-xs text-text-secondary">
-      {formatDay(day)}
-    </time>
-  )
-}
-
 /**
  * The rate a foreign row was saved at (#12, docs/fx.md §7, Details): the
  * rate with its direction, spelled out for screen readers, and its source.
@@ -118,6 +111,32 @@ function RateLine({
       <span className="sr-only">{spoken}</span>
       {fx?.source && <> · {sourceText(fx, locale)}</>}
       {fx?.staleAtSave && <> · outdated when saved</>}
+    </span>
+  )
+}
+
+/**
+ * A row saved before a currency change (#20): its rate is to the group
+ * currency of then, and its amount here is converted to today's at read
+ * time (docs/fx.md §9). The stored row is unchanged.
+ */
+function RebasedNote({
+  locale,
+  quote,
+  group,
+}: {
+  locale: string
+  quote: CurrencyCode | undefined
+  group: Group
+}) {
+  if (!quote || quote === group.currency) return null
+  return (
+    <span className="block font-mono text-xs text-text-secondary">
+      Converted to <span aria-hidden="true">{group.currency}</span>
+      <span className="sr-only">
+        {currencyName(group.currency, locale)}
+      </span>{' '}
+      after a currency change
     </span>
   )
 }
@@ -207,7 +226,7 @@ function ExpenseRow({
       <summary
         id={`row-expense-${item.id}`}
         data-row-focus
-        className="flex cursor-pointer list-none flex-wrap items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden"
+        className={`${DAY_HOST} flex cursor-pointer list-none flex-wrap items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden`}
       >
         <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
           <CategoryIcon name={item.category.icon} />
@@ -225,7 +244,7 @@ function ExpenseRow({
               <span className="sr-only">paid by </span>
               {name(members, item.payerId)}
             </span>
-            <Day day={item.occurredOn} />
+            <RelativeDay day={item.occurredOn} />
             {item.splitType !== 'equal' && (
               <Badge>{SPLIT_LABEL[item.splitType]}</Badge>
             )}
@@ -292,6 +311,9 @@ function ExpenseRow({
             fx={item.fx}
           />
         )}
+        {foreign && (
+          <RebasedNote locale={locale} quote={item.fxQuote} group={group} />
+        )}
         {item.notes && <p className="text-text-secondary">{item.notes}</p>}
         <ExpenseActions item={item} />
       </div>
@@ -313,7 +335,9 @@ function SettlementRow({
 }) {
   const foreignSettlement = item.currency !== group.currency
   return (
-    <div className="flex flex-wrap items-start gap-3 bg-owed-subtle px-4 py-3">
+    <div
+      className={`${DAY_HOST} flex flex-wrap items-start gap-3 bg-owed-subtle px-4 py-3`}
+    >
       <span className="rounded-lg bg-surface p-2 text-owed">
         <HandCoins aria-hidden="true" className="size-4" />
       </span>
@@ -327,7 +351,7 @@ function SettlementRow({
           <span className="rounded-sm border border-owed px-1.5 py-0.5 font-mono text-text-primary">
             Settlement
           </span>
-          <Day day={item.occurredOn} />
+          <RelativeDay day={item.occurredOn} />
           {foreignSettlement && item.fx?.staleAtSave && <OutdatedBadge />}
         </span>
         {foreignSettlement &&
@@ -341,6 +365,9 @@ function SettlementRow({
               fx={item.fx}
             />
           )}
+        {foreignSettlement && (
+          <RebasedNote locale={locale} quote={item.fxQuote} group={group} />
+        )}
         {item.note && (
           <span className="mt-1 block text-sm text-text-secondary">
             {item.note}

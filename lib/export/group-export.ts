@@ -14,10 +14,12 @@ import { expensesToCsv } from './expenses-csv'
  * currency>)" column writes it (docs/fx.md §7). The one place that decides
  * this figure for the export.
  *
- * Today every row is at currency epoch 0, so it is the stored
- * group_amount_minor. After a currency rebase (#20, docs/fx.md §9) it
- * becomes the read-time composition of the later epochs' rates: change it
- * here.
+ * It is the snapshot's group_amount_minor, which get_group_snapshot
+ * composes at read time (#20, docs/fx.md §9): for a row saved before a
+ * currency rebase, its stored amount carried through each later rebase's
+ * rate into today's currency, the same figure the balances use. Never the
+ * stored column (stored_group_amount_minor), which stays in the currency
+ * of its save.
  */
 export function expenseGroupAmount(expense: ExpenseItem): MinorUnits {
   return expense.groupAmount
