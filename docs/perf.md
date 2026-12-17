@@ -82,6 +82,8 @@ The page ships the first 25 rows of the activity list; "Load more" asks a Server
 
 The server still reads the whole ledger in one `get_group_snapshot` call per page load or "Load more": the summaries need every row, and one statement keeps them consistent with the balances. A keyset read in SQL would need those summaries in SQL too.
 
+The list only ever shows rows read at the page's own revision, so it never runs ahead of the balances and settle-up it sits beside. When "Load more" finds the ledger has moved on, the page is refreshed first and the rows are then read again at its new revision. While a re-read is pending, the balances stay the ones the shown rows came from. A re-read that comes back with less than a page while rows remain (someone deleted or moved the rows shown) starts again from the first page. `app/groups/_components/activity-pages.matrix.test.tsx` checks every pairing of a concurrent write (none, a write that moves the balances, deleted shown rows, deleted remaining rows, moved rows) with what the user does (refresh, Load more, edit, delete).
+
 ### Throttled mobile profile
 
 Spec 130 asks for the group page in under 3 s. `e2e/dashboard-perf.spec.ts › "the group page on a throttled mobile profile: LCP and the dashboard under 3 s"` loads the same page with Lighthouse's mobile throttling, applied through DevTools at the request level:
