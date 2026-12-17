@@ -83,7 +83,11 @@ export function DeleteGroup({
   const [answered, setAnswered] = useState(0)
   useEffect(() => {
     if (answered === 0 || confirming === null) return
-    if (dialog.current?.contains(document.activeElement)) return
+    const d = dialog.current
+    const active = document.activeElement
+    // Focus on a control in it stays; on the dialog itself (where a reopen
+    // with its buttons disabled leaves it) it moves on.
+    if (d && active !== d && d.contains(active)) return
     cancel.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- per answer
   }, [answered])

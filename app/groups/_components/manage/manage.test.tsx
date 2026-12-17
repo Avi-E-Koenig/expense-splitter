@@ -698,11 +698,21 @@ describe('DeleteGroup: every ordering of a close and the answer (#157)', () => {
   )
 
   beforeAll(() => {
+    // Like a browser reopening it while its buttons are disabled: focus
+    // goes to the dialog itself.
     HTMLDialogElement.prototype.showModal = function () {
       this.open = true
+      this.tabIndex = -1
+      this.focus()
     }
     HTMLDialogElement.prototype.close = function () {
       this.open = false
+    }
+  })
+
+  afterAll(() => {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true
     }
   })
 
@@ -773,6 +783,13 @@ describe('DeleteGroup: every ordering of a close and the answer (#157)', () => {
         expect(screen.getByRole('dialog')).toBeVisible()
         expect(within(dialog).getByRole('alert')).toHaveTextContent(message!)
         expect(dialog.contains(document.activeElement)).toBe(true)
+        // Reopened by the browser's close: focus is on Cancel, not left
+        // on the dialog itself.
+        if (order !== 'answer') {
+          expect(
+            within(dialog).getByRole('button', { name: 'Cancel' }),
+          ).toHaveFocus()
+        }
         expect(
           within(dialog).getByRole('button', { name: 'Delete group' }),
         ).toBeEnabled()
