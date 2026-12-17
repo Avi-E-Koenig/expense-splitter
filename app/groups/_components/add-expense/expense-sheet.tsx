@@ -6,19 +6,15 @@ import { ExpenseForm } from './expense-form'
 import { useLedgerEdit } from '../edit/ledger-edit'
 import { useSettleIfAny } from '../settle/settle-provider'
 import { ADD_BUTTON_ID, useEntry } from './entry-provider'
-import { useSheetRoom } from '../sheet-room'
+import { useSheetModal } from '../sheet-modal'
 
 /**
  * The form's container, open while the URL says ?add=expense.
  *
- * Not a modal (the spec rules modals out for routine adds): no focus trap,
- * no inert page. Below lg it slides up from the bottom; from lg it is a
- * side column the page lays out next to the dashboard (see the page's
- * grid), so it never covers anything there. On small screens it does
- * overlay the page's lower part, so while it is open the page reserves
- * that height twice over: as body padding (real room, so the page's last
- * controls can scroll above the sheet) and as scroll padding (so anything
- * focused behind it scrolls into view above it, WCAG 2.4.11).
+ * A dialog. Below lg it slides up over the page and is modal (the page
+ * behind is inert); from lg it is a side column the page lays out next to
+ * the dashboard (see the page's grid), and stays non-modal there, since
+ * the spec rules modals out for routine adds. See useSheetModal.
  *
  * Opening focuses the amount; Esc or Close closes and returns focus to the
  * control that opened it (or the Add button).
@@ -41,7 +37,7 @@ export function ExpenseSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.isOpen])
 
-  useSheetRoom(ref, e.isOpen)
+  const modal = useSheetModal(ref, e.isOpen)
 
   if (!e.isOpen) return null
   return (
@@ -49,6 +45,9 @@ export function ExpenseSheet() {
       data-sheet="add"
       ref={ref}
       aria-labelledby={titleId}
+      role="dialog"
+      aria-modal={modal || undefined}
+      tabIndex={-1}
       onKeyDown={(ev) => {
         if (ev.key === 'Escape') {
           ev.stopPropagation()

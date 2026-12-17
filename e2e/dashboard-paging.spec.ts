@@ -191,7 +191,7 @@ test('editing a row on page 2 keeps the loaded rows and moves the balance', asyn
   const name = pagedName(30) // you paid $10.60: +$5.30 for you
   await activity(page).getByText(name, { exact: true }).click()
   await page.getByRole('button', { name: `Edit ${name}` }).click()
-  const sheet = page.getByRole('region', { name: 'Edit expense' })
+  const sheet = page.getByRole('dialog', { name: 'Edit expense' })
   await sheet.getByLabel('Amount', { exact: true }).fill('20.60')
   await sheet.getByRole('button', { name: 'Save changes' }).click()
   await expect(sheet).toBeHidden()
@@ -249,7 +249,7 @@ test('a new expense joins the top of a list with later pages loaded, once', asyn
   await page.getByLabel('Description').fill('Paged newest')
   await page.getByRole('button', { name: 'Save expense' }).click()
   await expect(
-    page.getByRole('region', { name: 'Add an expense' }),
+    page.getByRole('dialog', { name: 'Add an expense' }),
   ).toBeHidden()
   // You paid $4.00 split two ways: +$2.00.
   await expect(yourBalance(page)).toContainText('+$2.22')

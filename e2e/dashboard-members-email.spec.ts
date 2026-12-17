@@ -133,7 +133,7 @@ test('owner adds an email; the invitee signs up and joins', async ({
 
   // They add an expense, as Sam.
   await them.locator('#add-expense-button').click()
-  const sheet = them.getByRole('region', { name: 'Add an expense' })
+  const sheet = them.getByRole('dialog', { name: 'Add an expense' })
   await expect(sheet.getByLabel('Amount', { exact: true })).toBeFocused()
   await sheet.getByLabel('Amount', { exact: true }).fill('24')
   await sheet.getByLabel('Description').fill('Pastéis de nata')

@@ -54,7 +54,7 @@ for (const scheme of SCHEMES) {
       // Escape closes it and focus returns to the shortcut.
       await page.keyboard.press('Escape')
       await expect(
-        page.getByRole('region', { name: 'Record a payment' }),
+        page.getByRole('dialog', { name: 'Record a payment' }),
       ).toBeHidden()
       await expect(shortcut).toBeFocused()
     })

@@ -52,56 +52,35 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       await page.getByRole('button', { name: 'Edit JR Pass (7-day)' }).click()
       await expect(
-        page.getByRole('region', { name: 'Edit expense' }),
+        page.getByRole('dialog', { name: 'Edit expense' }),
       ).toBeVisible()
       // Opening the sheet is a soft navigation (?edit=): its metadata
       // streams in again, so wait for the title before axe looks.
       await expect(page).toHaveTitle(/Trip to Japan/)
       await noOverflow(page)
       if (width === 320) {
-        // Keyboard traversal with the sheet open: Tab never reaches the
-        // covered sticky Add, and whatever it reaches behind the sheet is
-        // scrolled up into the strip above it (the page reserves the
-        // sheet's height). WCAG 2.4.11 (AA): never ENTIRELY hidden. At
-        // 320px with 200% text that strip is ~72px, shorter than an 88px
-        // button, so a tall control may be partly covered, but some of it
-        // must show in the strip between the viewport top and the sheet.
-        const sticky = page.locator('#add-expense-button-mobile')
-        let behind = 0
+        // Keyboard traversal with the sheet open: below lg it is modal
+        // (#180), so Tab never leaves it for the page it covers (the
+        // sticky Add included). That is what keeps a focused control from
+        // being hidden behind it (WCAG 2.4.11).
+        const sheet = page.getByRole('dialog', { name: 'Edit expense' })
         for (let i = 0; i < 40; i++) {
           await page.keyboard.press('Tab')
-          await expect(sticky).not.toBeFocused()
-          const focus = await page.evaluate(() => {
-            const sheet = document.querySelector('[data-sheet="edit"]')
-            const el = document.activeElement as HTMLElement | null
-            if (!sheet || !el || sheet.contains(el) || el === document.body) {
-              return null
-            }
-            const r = el.getBoundingClientRect()
-            const strip = Math.min(
-              sheet.getBoundingClientRect().top,
-              window.innerHeight,
-            )
-            const shown = Math.min(r.bottom, strip) - Math.max(r.top, 0)
-            return { html: el.outerHTML.slice(0, 80), shown }
-          })
-          if (focus === null) continue
-          behind++
-          expect(focus.shown, focus.html).toBeGreaterThan(0)
+          expect(
+            await sheet.evaluate((el) => el.contains(document.activeElement)),
+            `Tab ${i + 1}`,
+          ).toBe(true)
         }
-        // The walk really left the sheet: the check above ran.
-        expect(behind).toBeGreaterThan(0)
       }
       let { violations } = await new AxeBuilder({ page })
         .withTags(TAGS)
         .analyze()
       expect(violations).toEqual([])
-      // (Escape closes it only from inside: the Tab walk may have left.)
       await page
         .getByRole('button', { name: 'Close the edit expense form' })
         .click()
       await expect(
-        page.getByRole('region', { name: 'Edit expense' }),
+        page.getByRole('dialog', { name: 'Edit expense' }),
       ).toBeHidden()
 
       // The row is still expanded.
@@ -125,7 +104,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page
         .getByRole('button', { name: 'Edit Izakaya dinner in Dotonbori' })
         .click()
-      const sheet = page.getByRole('region', { name: 'Edit expense' })
+      const sheet = page.getByRole('dialog', { name: 'Edit expense' })
       await expect(sheet.getByText(/^Saved rate kept/)).toBeVisible()
       await expect(page).toHaveTitle(/Trip to Japan/)
       await noOverflow(page)

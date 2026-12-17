@@ -18,7 +18,7 @@ const MEMBERS = ['Alex Chen', 'Jordan Park', 'Sam Rivera', 'Taylor Kim']
 async function open(page: Page, baseURL: string | undefined, guest: Guest) {
   await signInAs(page.context(), baseURL, guest)
   await page.goto(`/groups/${guest.groups[JAPAN]}?add=expense`)
-  const sheet = page.getByRole('region', { name: 'Add an expense' })
+  const sheet = page.getByRole('dialog', { name: 'Add an expense' })
   await expect(sheet).toBeVisible()
   return sheet
 }

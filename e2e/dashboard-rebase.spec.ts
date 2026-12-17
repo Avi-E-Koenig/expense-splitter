@@ -183,7 +183,7 @@ test('a rebase under an open editor (#173): reviewed before any save, then compo
   await signInAs(context, baseURL, rebaser(3))
   const group = rebaser(3).groups.grp_japan_2024!
   const row = 'Izakaya dinner in Dotonbori'
-  const editor = page.getByRole('region', { name: 'Edit expense' })
+  const editor = page.getByRole('dialog', { name: 'Edit expense' })
   await page.goto(`/groups/${group}`)
   await expect(page).toHaveTitle(/Trip to Japan/)
   await page.locator('summary', { hasText: row }).click()
@@ -204,7 +204,7 @@ test('a rebase under an open editor (#173): reviewed before any save, then compo
   await other.goto(`/groups/${group}`)
   await other.locator('summary', { hasText: row }).click()
   await other.getByRole('button', { name: `Edit ${row}` }).click()
-  const otherEditor = other.getByRole('region', { name: 'Edit expense' })
+  const otherEditor = other.getByRole('dialog', { name: 'Edit expense' })
   await otherEditor.getByLabel(/^Notes/).fill('Theirs')
   await otherEditor.getByRole('button', { name: 'Save changes' }).click()
   await expect(otherEditor).toBeHidden()
@@ -249,7 +249,7 @@ test('a rebase in another tab before the save: the server refuses the typed rate
   await signInAs(context, baseURL, rebaser(4))
   const group = rebaser(4).groups.grp_japan_2024!
   const row = 'Izakaya dinner in Dotonbori'
-  const editor = page.getByRole('region', { name: 'Edit expense' })
+  const editor = page.getByRole('dialog', { name: 'Edit expense' })
   await page.goto(`/groups/${group}`)
   await expect(page).toHaveTitle(/Trip to Japan/)
   await page.locator('summary', { hasText: row }).click()

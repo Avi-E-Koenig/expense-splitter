@@ -45,7 +45,7 @@ const activity = (page: Page) => page.getByRole('region', { name: 'Activity' })
 const yourBalance = (page: Page) =>
   page.getByRole('region', { name: 'Your balance' })
 const editSheet = (page: Page) =>
-  page.getByRole('region', { name: 'Edit expense' })
+  page.getByRole('dialog', { name: 'Edit expense' })
 
 async function expand(page: Page, description: string) {
   await activity(page).getByText(description, { exact: true }).click()

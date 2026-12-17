@@ -14,16 +14,16 @@ import type { SettleField, SettleMember } from '@/lib/settlements/types'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 import { RECORD_BUTTON_ID, useSettle, useSettleIfAny } from './settle-provider'
-import { useSheetRoom } from '../sheet-room'
+import { useSheetModal } from '../sheet-modal'
 
 const input =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
 
 /**
  * The settle form's container, open while the URL says ?add=settlement.
- * The same shell as the add-expense sheet: not modal, slides up below lg
- * and sits in the side column from lg; Esc or Close returns focus to the
- * control that opened it.
+ * The same shell as the add-expense sheet: a dialog, modal while it
+ * slides up below lg and a non-modal side column from lg; Esc or Close
+ * returns focus to the control that opened it.
  */
 export function SettleSheet() {
   const s = useSettle()
@@ -43,7 +43,7 @@ export function SettleSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.isOpen])
 
-  useSheetRoom(ref, s.isOpen)
+  const modal = useSheetModal(ref, s.isOpen)
 
   if (!s.isOpen) return null
   return (
@@ -51,6 +51,9 @@ export function SettleSheet() {
       data-sheet="settle"
       ref={ref}
       aria-labelledby={titleId}
+      role="dialog"
+      aria-modal={modal || undefined}
+      tabIndex={-1}
       onKeyDown={(ev) => {
         if (ev.key === 'Escape') {
           ev.stopPropagation()

@@ -45,7 +45,7 @@ async function settleBirthday(page: Page, baseURL: string | undefined) {
   await expect(record).toHaveCount(1)
   await record.click()
   await page
-    .getByRole('region', { name: 'Record a payment' })
+    .getByRole('dialog', { name: 'Record a payment' })
     .getByRole('button', { name: 'Record payment', exact: true })
     .click()
   await expect(

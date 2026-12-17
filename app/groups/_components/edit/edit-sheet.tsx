@@ -57,7 +57,7 @@ import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
 import { useFxQuote } from '../fx/use-fx-quote'
 import { BUSY, editButtonId, useLedgerEdit } from './ledger-edit'
-import { useSheetRoom } from '../sheet-room'
+import { useSheetModal } from '../sheet-modal'
 
 const newId = () => crypto.randomUUID()
 
@@ -288,7 +288,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     if (rebaseFocus > 0) rebaseRef.current?.focus()
   }, [rebaseFocus])
-  useSheetRoom(ref, true)
+  const modal = useSheetModal(ref, true)
 
   const latest = api.find(item.id)
   const refreshed =
@@ -783,6 +783,9 @@ function EditForm({ item }: { item: ExpenseItem }) {
       ref={ref}
       data-sheet="edit"
       aria-labelledby={titleId}
+      role="dialog"
+      aria-modal={modal || undefined}
+      tabIndex={-1}
       onKeyDown={(ev) => {
         if (ev.key === 'Escape') {
           ev.stopPropagation()

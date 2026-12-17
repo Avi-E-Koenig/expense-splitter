@@ -54,7 +54,7 @@ test('keyboard only: skip link, add an expense, a confirm dialog, settle up', as
   await expect(amount).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(
-    page.getByRole('region', { name: 'Add an expense' }),
+    page.getByRole('dialog', { name: 'Add an expense' }),
   ).toBeHidden()
   await expect(add).toBeFocused()
   await page.keyboard.press('Enter')

@@ -29,7 +29,7 @@ async function openJapan(page: Page, baseURL: string | undefined, i: number) {
 }
 
 const sheet = (page: Page) =>
-  page.getByRole('region', { name: 'Add an expense' })
+  page.getByRole('dialog', { name: 'Add an expense' })
 const activity = (page: Page) => page.getByRole('region', { name: 'Activity' })
 const amount = (page: Page) => page.getByLabel('Amount', { exact: true })
 const currency = (page: Page) =>
@@ -228,7 +228,7 @@ test('settle up in EUR: converted once, recorded, shown with its rate', async ({
   await currency(page).selectOption('EUR')
   await expect(amount(page)).toHaveValue('')
   await amount(page).fill('10')
-  const form = page.getByRole('region', { name: 'Record a payment' })
+  const form = page.getByRole('dialog', { name: 'Record a payment' })
   await expect(form.getByText('≈ $12.50')).toBeVisible()
   await page
     .getByRole('button', { name: 'Record payment', exact: true })
@@ -262,7 +262,7 @@ test('a payment recorded at a rate refreshed after its preview is announced', as
     .click()
   await currency(page).selectOption('CAD')
   await amount(page).fill('10')
-  const form = page.getByRole('region', { name: 'Record a payment' })
+  const form = page.getByRole('dialog', { name: 'Record a payment' })
   // C$10 at 0.8 or 0.625 USD (refreshCad toggles between the two).
   const before = form.getByText(/^≈ \$(8\.00|6\.25)$/)
   await expect(before).toBeVisible()
@@ -282,7 +282,7 @@ test('a payment recorded at a rate refreshed after its preview is announced', as
 
 // #165 (stories 86/88): the editor's currency, against update_expense.
 const editor = (page: Page) =>
-  page.getByRole('region', { name: 'Edit expense' })
+  page.getByRole('dialog', { name: 'Edit expense' })
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
 async function expectNoAxeViolations(page: Page, state: string) {

@@ -22,7 +22,7 @@ test('Escape closes the edit sheet opened while Add was still closing', async ({
   ).toBeVisible()
 
   await page.getByRole('button', { name: 'Add expense' }).first().click()
-  const adding = page.getByRole('region', { name: 'Add an expense' })
+  const adding = page.getByRole('dialog', { name: 'Add an expense' })
   await expect(adding.getByLabel('Amount', { exact: true })).toBeFocused()
 
   // Hold the router's RSC requests from Close until Edit has been clicked.
@@ -49,7 +49,7 @@ test('Escape closes the edit sheet opened while Add was still closing', async ({
   holding = false
   for (const release of held.splice(0)) release()
 
-  const editing = page.getByRole('region', { name: 'Edit expense' })
+  const editing = page.getByRole('dialog', { name: 'Edit expense' })
   await expect(adding).toBeHidden()
   await expect(editing.getByLabel('Amount', { exact: true })).toBeFocused()
   await page.keyboard.press('Escape')
