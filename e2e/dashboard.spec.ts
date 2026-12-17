@@ -4,7 +4,7 @@ import {
   GROUP_URL,
   dashboardGuests,
   identityOf,
-  readyButton,
+  TOKEN_WAIT,
   signInAs,
   type Guest,
 } from './support/guest'
@@ -24,15 +24,19 @@ async function openGroup(
   await page.goto(`/groups/${guest.groups[sample]}`)
 }
 
-test('/guest → dashboard: a new demo opens on Trip to Japan', async ({
+test('landing → dashboard: one click opens a new demo on Trip to Japan', async ({
   page,
   context,
 }) => {
-  // The real flow (#7): Turnstile test token, anonymous sign-in, seed,
-  // redirect. A fresh guest of its own: its groups are counted per user.
-  await page.goto('/guest')
-  await (await readyButton(page, 'Start the demo')).click()
-  await expect(page).toHaveURL(GROUP_URL)
+  // The real flow (#7, #167): "Try as guest", then on /guest the Turnstile
+  // test token, anonymous sign-in, seed and redirect with no other click.
+  // A fresh guest of its own: its groups are counted per user.
+  await page.goto('/')
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: 'Try as guest' })
+    .click()
+  await expect(page).toHaveURL(GROUP_URL, TOKEN_WAIT)
   const guest = await identityOf(context)
   expect(guest?.anonymous).toBe(true)
 

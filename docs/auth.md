@@ -34,6 +34,8 @@ try {
 
 The widget reports `null` when its token expires, errors or unmounts, and shows its own load error.
 
+`/guest` (#167): for a visitor with no session, `GuestForm`'s `autoStart` submits the form once, with the first token, so "Try as guest" on the landing is the only click; the landing itself stays free of Turnstile. That one automatic attempt is per page: after a refusal or failure, the message takes focus and the next token waits for the button. A guest or an account gets nothing automatic.
+
 Without a token Auth answers 400 `captcha_failed`, locally too. Locally and in CI the site key is Cloudflare's always-pass test key (`.env.example`) and the stack's secret is the matching test secret; any API test can send the token `XXXX.DUMMY.TOKEN.XXXX`.
 
 ## Proxy and redirects

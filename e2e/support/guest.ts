@@ -97,6 +97,16 @@ export async function readyButton(page: Page, name: string | RegExp) {
   return button
 }
 
+/**
+ * Opens /guest with nobody signed in: the demo starts by itself once
+ * Turnstile issues a token (#167). Waits for the group page; returns its URL.
+ */
+export async function startDemo(page: Page) {
+  await page.goto('/guest')
+  await expect(page).toHaveURL(GROUP_URL, TOKEN_WAIT)
+  return page.url()
+}
+
 /** Clicks a guest button and waits for the group page; returns its URL. */
 export async function submit(page: Page, name: string | RegExp) {
   await (await readyButton(page, name)).click()

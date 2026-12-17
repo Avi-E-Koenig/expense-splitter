@@ -17,8 +17,11 @@ export const metadata: Metadata = {
 }
 
 /**
- * The guest demo's entry. Opening or prefetching this page changes
- * nothing: signing in and seeding happen only when a button POSTs.
+ * The guest demo's entry. Fetching or prefetching this page changes
+ * nothing on the server: signing in and seeding happen only when the form
+ * POSTs. For a visitor with no session, the form does that by itself once
+ * Turnstile issues a token (one click from the landing, #167); a guest or
+ * an account gets the same choices as before, and nothing automatic.
  */
 export default function GuestPage() {
   return (
@@ -102,6 +105,7 @@ async function Guest() {
         mode="start"
         label="Start the demo"
         seen={{ user: NOBODY, session: NOBODY }}
+        autoStart
       />
     </>
   )
