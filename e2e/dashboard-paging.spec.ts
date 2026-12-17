@@ -262,3 +262,32 @@ test('Load more after the ledger changed reads every row shown again: no gap, no
   expect(new Set(keys).size).toBe(51)
   await expect(activity(page)).toContainText(`Showing 51 of ${TOTAL + 1}`)
 })
+
+test('a concurrent write that moves the balances: Load more shows its row only with the balances that hold it, and deleting it puts them back', async ({
+  page,
+  baseURL,
+}) => {
+  const { groupId } = await openPaged(page, baseURL, 0)
+  const settle = page.getByRole('region', { name: 'Suggested settlements' })
+  await expect(yourBalance(page)).toContainText('+$0.22')
+  // Robin paid $20.00 for both, among the rows shown: you owe $10.00 more.
+  await addOtherExpense(groupId, 'Paged shared', '2024-02-19', 'shared')
+  await loadMore(page).click()
+  await expect(rows(page)).toHaveCount(51)
+  const row = activity(page).getByText('Paged shared', { exact: true })
+  await expect(row).toBeVisible()
+  await expect(yourBalance(page)).toContainText('$9.78')
+  await expect(settle).toContainText('$9.78')
+  await expect(activity(page)).toContainText(`Showing 51 of ${TOTAL + 1}`)
+  await row.click()
+  await page.getByRole('button', { name: 'Delete Paged shared' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delete this expense?' })
+  await dialog.getByRole('button', { name: 'Delete expense' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(yourBalance(page)).toContainText('+$0.22')
+  await expect(settle).toContainText('$0.22')
+  await page.waitForLoadState('networkidle')
+  await expect(rows(page)).toHaveCount(50)
+  await page.reload()
+  await expect(yourBalance(page)).toContainText('+$0.22')
+})

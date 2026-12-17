@@ -239,7 +239,11 @@ export async function addOtherExpense(
   groupId: string,
   description: string,
   occurredOn: string,
+  /** 'shared': $20.00 Robin paid for both, so you owe $10.00 more. */
+  kind: 'own' | 'shared' = 'own',
 ) {
+  if (kind === 'shared')
+    return addSharedExpense(groupId, description, occurredOn)
   await query(
     `with robin as (
        select id from public.members where group_id = $1 and user_id is null),
@@ -257,6 +261,34 @@ export async function addOtherExpense(
      insert into public.expense_splits
        (expense_id, group_id, member_id, share_minor, owed_minor)
      select e.id, $1, e.payer_member_id, 100, 100 from e`,
+    [groupId, description, occurredOn],
+  )
+  await bumpRevision(groupId)
+}
+
+async function addSharedExpense(
+  groupId: string,
+  description: string,
+  occurredOn: string,
+) {
+  await query(
+    `with robin as (
+       select id from public.members where group_id = $1 and user_id is null),
+     e as (
+       insert into public.expenses
+         (group_id, payer_member_id, description, category_id, occurred_on,
+          amount_minor, currency, fx_rate, fx_quote_ccy, fx_source,
+          group_amount_minor, split_type)
+       select $1, robin.id, $2,
+              (select id from public.categories where group_id is null
+                 and name = 'Other'),
+              $3::date, 2000, 'USD', 1, 'USD', 'seed', 2000, 'equal'
+         from robin
+       returning id)
+     insert into public.expense_splits
+       (expense_id, group_id, member_id, share_minor, owed_minor)
+     select e.id, $1, m.id, 1000, 1000
+       from e cross join public.members m where m.group_id = $1`,
     [groupId, description, occurredOn],
   )
   await bumpRevision(groupId)
