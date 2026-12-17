@@ -6,13 +6,23 @@ The M7 exit checklist from [spec #1](https://github.com/Avi-E-Koenig/expense-spl
 
 **Where to tick:** fill in the Result column here (pass, or what happened instead) and the date, in a docs PR, and link it from #22. A failure: stop, note the step, and file an issue.
 
-**Clean-up:** every account a step creates is deleted at the end of the same step, through the app (that is step 3's check, repeated). Confirm afterwards that none is left:
+**Preflight, before step 1.** The run creates and deletes accounts for two addresses: `owner@avi-koenig.dev` and the Google account used in steps 6–8. Neither may exist beforehand, or a deletion step could remove a real account. With production's env loaded as in [auth.md](auth.md#hosted-acceptance-17):
 
 ```sh
-node scripts/smoke-auth-user.mjs find owner@avi-koenig.dev   # no user
+node scripts/smoke-auth-user.mjs find owner@avi-koenig.dev   # must report no user
+node scripts/smoke-auth-user.mjs find <your Google address>  # must report no user
 ```
 
-A guest from `/guest` that is not converted stays an ordinary anonymous demo user.
+If either finds a user, stop: don't run the checklist until that account has been dealt with on purpose.
+
+**Only delete what this run created.** Each step that creates an account notes its user id here (`find <address>` right after it exists) before deleting it, and deletes only that id. After the last step, run both `find` commands again: both report no user. A guest from `/guest` that is not converted stays an ordinary anonymous demo user.
+
+| account                               | created in step | user id | deleted (step) |
+| ------------------------------------- | --------------- | ------- | -------------- |
+| `owner@avi-koenig.dev`                | 1               |         | 3              |
+| `owner@avi-koenig.dev` (from a guest) | 4               |         | 4              |
+| Google                                | 6               |         | 6              |
+| Google (from a guest)                 | 7               |         | 8              |
 
 ## Steps
 
