@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { NOBODY, landingAfter, parseLinkQuery } from '@/lib/auth/email-link'
 import { isRetryable } from '@/lib/auth/forms'
 import { PASSWORD_PENDING_URL } from '@/lib/auth/password-pending'
+import { accountDestination } from '@/lib/auth/redirect'
 import { createActionClient, createDetachedClient } from '@/lib/supabase/server'
 
 /**
@@ -70,7 +71,9 @@ export async function confirmEmailLink(formData: FormData) {
   if (outcome === 'failed') redirect('/sign-in?error=link')
   if (outcome === 'saved') redirect(PASSWORD_PENDING_URL)
   if (outcome === 'unfinished') redirect('/sign-in?error=unfinished')
-  redirect(landingAfter(link.type, link.next))
+  // Verified: the session is now the link's account, never a guest (a
+  // guest's own email change ends at 'saved' above).
+  redirect(await accountDestination(landingAfter(link.type, link.next)))
 }
 
 /**

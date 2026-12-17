@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import {
+  GROUPS_PATH,
   PROTECTED_PREFIXES,
+  homeGoesToGroups,
   isProtected,
   signInUrl,
   siteOrigin,
@@ -81,6 +83,15 @@ export async function updateSession(
     return cookies.apply(
       NextResponse.redirect(new URL(PASSWORD_PENDING_URL, origin)),
     )
+  }
+  // An account's home is its groups (#130): the landing page has no way
+  // there. Guests keep the landing page (its "Save your demo" pitch).
+  if (homeGoesToGroups(request, data?.claims)) {
+    const origin = siteOrigin(request.nextUrl, process.env)
+    const response = NextResponse.redirect(new URL(GROUPS_PATH, origin))
+    // Depends on the session: never cached and served to a visitor.
+    response.headers.set('Cache-Control', 'private, no-store')
+    return cookies.apply(response)
   }
   // Built after getClaims(), so the page sees the refreshed cookies.
   return cookies.apply(NextResponse.next({ request }))

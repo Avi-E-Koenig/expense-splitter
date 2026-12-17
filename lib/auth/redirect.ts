@@ -28,14 +28,48 @@ export const PROTECTED_PREFIXES: readonly string[] = [
   '/update-password',
 ]
 
+/** An account's home (#130): app/groups/route.ts sends it on to a group. */
+export const GROUPS_PATH = '/groups'
+
 /**
- * Where a sign-in with no `next` lands: this device's last-visited group
- * while the user can still see it, else "/" (#51). Server only; imported
- * lazily so the proxy and the forms don't load it.
+ * Whether a page load of "/" goes to GROUPS_PATH instead (#130): only
+ * for a permanent account. A guest keeps the landing page, and so does a
+ * visitor or a session Auth couldn't verify. `is_anonymous` must be
+ * present and false (a missing flag isn't proof); never read `amr` for
+ * this: a converted guest keeps its `anonymous` entry.
+ */
+export function homeGoesToGroups(
+  request: { method: string; nextUrl: { pathname: string } },
+  claims: { is_anonymous?: unknown } | null | undefined,
+): boolean {
+  return (
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    request.nextUrl.pathname === '/' &&
+    claims?.is_anonymous === false
+  )
+}
+
+/**
+ * Where a sign-in with no `next` lands: the account's home (#51, #130),
+ * see groupsHome. Server only; imported lazily so the proxy and the forms
+ * don't load it.
  */
 export async function landingPath(): Promise<string> {
-  const { lastGroupPath } = await import('./last-group')
-  return lastGroupPath()
+  const { groupsHome } = await import('./last-group')
+  return groupsHome()
+}
+
+/**
+ * Where a Server Action sends a permanent account that should land on
+ * `path`: the landing page ("/" by its normalized pathname, whatever its
+ * query or fragment) becomes landingPath() (#130). An action's redirect
+ * renders its target in the same response, without the proxy, so the
+ * proxy's "/" → /groups would never run for it.
+ */
+export async function accountDestination(path: string): Promise<string> {
+  const landing =
+    URL.canParse(path, BASE) && new URL(path, BASE).pathname === '/'
+  return landing ? landingPath() : path
 }
 
 /**

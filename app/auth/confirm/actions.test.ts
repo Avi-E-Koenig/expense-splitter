@@ -22,6 +22,9 @@ vi.mock('next/navigation', () => ({
   },
 }))
 
+const groupsHome = vi.fn()
+vi.mock('@/lib/auth/last-group', () => ({ groupsHome: () => groupsHome() }))
+
 const { confirmEmailLink } = await import('./actions')
 
 const HASH = 'pkce_' + 'a1'.repeat(28)
@@ -55,6 +58,15 @@ beforeEach(() => {
 })
 
 describe('confirmEmailLink', () => {
+  it('a link with no next ("/") lands on the account\'s home (#130)', async () => {
+    // An action's redirect skips the proxy, so "/" would show the landing.
+    groupsHome.mockResolvedValue('/groups/new')
+    const fields = valid().map(([k, v]): [string, string] =>
+      k === 'next' ? [k, '/'] : [k, v],
+    )
+    expect(await redirectOf(form(fields))).toBe('REDIRECT /groups/new')
+  })
+
   it('verifies the token and goes to next', async () => {
     expect(await redirectOf(form(valid()))).toBe('REDIRECT /groups/x')
     expect(verifyOtp).toHaveBeenCalledWith({
