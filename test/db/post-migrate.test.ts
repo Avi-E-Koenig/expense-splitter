@@ -45,7 +45,24 @@ function writesDefinition(qualified: string): string {
 }
 const SAVE = writesDefinition('public.save_expense')
 const SETTLE = writesDefinition('public.record_settlement')
-const UPDATE = writesDefinition('public.update_expense')
+// #20 replaced update_expense (cross-epoch edits): break the live body.
+const rebaseMigration = readFileSync(
+  fileURLToPath(
+    new URL(
+      '../../supabase/migrations/20261217100000_currency_rebase.sql',
+      import.meta.url,
+    ),
+  ),
+  'utf8',
+)
+const UPDATE = (() => {
+  const match =
+    /^create or replace function public\.update_expense\([\s\S]*?^\$\$;$/m.exec(
+      rebaseMigration,
+    )
+  if (!match) throw new Error('no public.update_expense in the #20 migration')
+  return match[0]
+})()
 const RATE_STATUS = writesDefinition('money.fx_rate_status')
 const MAX_ORIGINAL = writesDefinition('money.max_original')
 const CLAIM = definition('fx_claim_refresh')
@@ -1080,12 +1097,12 @@ describe('post-migrate checks', () => {
       /stale-at-save constraints differ: .*NOT VALID/,
     ],
     [
-      'update_expense repricing a row saved against another group currency',
+      'update_expense moving a kept row to the current quote currency',
       UPDATE.replace(
-        "and cur.fx_quote_ccy <> grp.default_currency then\n    raise exception 'FX_RATE_REQUIRED'",
-        "and false then\n    raise exception 'FX_RATE_REQUIRED'",
+        'quote := cur.fx_quote_ccy;',
+        'quote := grp.default_currency;',
       ),
-      /update_expense lost the cross-epoch FX_RATE_REQUIRED guard/,
+      /update_expense lost the cross-epoch rule/,
     ],
     [
       'a nullable stale flag',

@@ -115,18 +115,21 @@ $$;
 do $$
 declare
   tables constant text[] := array[
-    'account_deletions', 'actor_receipts', 'categories', 'expense_splits',
+    'account_deletions', 'actor_receipts', 'categories', 'currency_rebases',
+    'expense_splits',
     'expenses', 'fx_refresh_state', 'fx_snapshot_quarantine',
     'fx_snapshot_rates', 'fx_snapshots',
     'groups', 'guest_seeds', 'ledger_receipts', 'members', 'profiles',
     'settlements'
   ];
   readable constant text[] := array[
-    'categories', 'expense_splits', 'expenses', 'fx_snapshot_rates',
+    'categories', 'currency_rebases', 'expense_splits', 'expenses',
+    'fx_snapshot_rates',
     'fx_snapshots', 'groups', 'profiles', 'settlements'
   ];
   policies constant text[] := array[
     'categories|categories_select|r|{authenticated}|t|((group_id IS NULL) OR public.is_group_member(group_id))',
+    'currency_rebases|currency_rebases_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'expense_splits|expense_splits_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'expenses|expenses_select|r|{authenticated}|t|public.is_group_member(group_id)',
     'fx_snapshot_rates|fx_snapshot_rates_select|r|{authenticated}|t|true',
@@ -141,6 +144,7 @@ declare
     'CREATE CONSTRAINT TRIGGER expenses_split_sum AFTER INSERT OR UPDATE OF amount_minor, group_amount_minor ON public.expenses DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_expense_split_sums()',
     'CREATE TRIGGER categories_identity BEFORE UPDATE ON public.categories FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
     'CREATE TRIGGER categories_reassign BEFORE DELETE ON public.categories FOR EACH ROW EXECUTE FUNCTION public.reassign_deleted_category()',
+    'CREATE TRIGGER currency_rebases_identity BEFORE UPDATE ON public.currency_rebases FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
     'CREATE TRIGGER expense_splits_identity BEFORE UPDATE ON public.expense_splits FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''expense_id'', ''group_id'', ''member_id'')',
     'CREATE TRIGGER expenses_category_in_group BEFORE INSERT OR UPDATE OF category_id, group_id ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.expenses_category_in_group()',
     'CREATE TRIGGER expenses_identity BEFORE UPDATE ON public.expenses FOR EACH ROW EXECUTE FUNCTION public.forbid_identity_change(''id'', ''group_id'')',
@@ -319,6 +323,8 @@ begin
             'public.account_deletion_preview()'::regprocedure,
             'public.delete_account_data(text)'::regprocedure,
             'public.fx_pair(text, text)'::regprocedure,
+            'public.preview_currency_rebase(uuid, text, text)'::regprocedure,
+            'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure,
             'public.fx_claim_refresh(integer)'::regprocedure,
             'public.fx_apply_snapshot(uuid, timestamp with time zone, timestamp with time zone, jsonb)'::regprocedure,
             'public.fx_record_failure(uuid, text)'::regprocedure))
@@ -347,6 +353,11 @@ begin
                'public.account_deletion_preview()'::regprocedure,
                'public.delete_account_data(text)'::regprocedure,
                'public.fx_pair(text, text)'::regprocedure,
+               'public.preview_currency_rebase(uuid, text, text)'::regprocedure,
+               'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure,
+               'public.ledger_round_half_even(numeric, numeric)'::regprocedure,
+               'public.ledger_compose(numeric, numeric, integer, numeric, integer, integer, integer)'::regprocedure,
+               'public.ledger_effective_rows(uuid, text, numeric, integer, integer)'::regprocedure,
                'public.get_group_snapshot(uuid)'::regprocedure,
                'public.get_group_list()'::regprocedure))
           or has_function_privilege('anon', p.oid, 'execute')
@@ -406,7 +417,7 @@ begin
     raise exception 'ledger: groups not netting to zero: %', bad;
   end if;
 
-  raise notice 'ledger: 15 tables, 9 policies, 10 triggers, view, seed locked down, smoke OK';
+  raise notice 'ledger: 16 tables, 10 policies, 11 triggers, view, seed locked down, smoke OK';
 end
 $$;
 
@@ -601,6 +612,7 @@ declare
   want constant text[] := array[
     'public.account_deletions.account_deletions_user_id_fkey=c',
     'public.actor_receipts.actor_receipts_actor_fkey=c',
+    'public.currency_rebases.currency_rebases_created_by_fkey=n',
     'public.expenses.expenses_created_by_fkey=n',
     'public.groups.groups_owner_id_fkey=a',
     'public.guest_seeds.guest_seeds_user_id_fkey=c',
@@ -1196,14 +1208,14 @@ begin
       raise exception 'fx writes: % lost the manual-rate parse, the resolve-after-receipt order, the zero rule or the hash key', fn;
     end if;
   end loop;
-  -- An unchanged currency saved against another group currency is still
-  -- refused (until #20 defines cross-epoch edits), before any resolution.
+  -- Cross-epoch edits (#20): an unchanged foreign currency keeps the
+  -- stored quote currency and epoch, and the result must fit the current
+  -- currency (composed) before it is written.
   if (select p.prosrc from pg_catalog.pg_proc p
        where p.oid = 'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure)
-     not like '%if p_currency = cur.currency
-     and cur.fx_quote_ccy <> grp.default_currency then
-    raise exception ''FX_RATE_REQUIRED''%' then
-    raise exception 'fx writes: update_expense lost the cross-epoch FX_RATE_REQUIRED guard';
+     not like '%epoch := cur.fx_epoch;
+    quote := cur.fx_quote_ccy;%effective := public.ledger_compose_current(p_group_id, epoch, group_amount);%raise exception ''AMOUNT_OUT_OF_RANGE''%fx_quote_ccy = quote,%' then
+    raise exception 'fx writes: update_expense lost the cross-epoch rule (kept epoch, composed checks)';
   end if;
   src := (select p.prosrc from pg_catalog.pg_proc p
            where p.oid = 'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure);
@@ -1235,6 +1247,57 @@ begin
     raise exception 'fx writes: max_original or parse_manual_rate smoke failed';
   end if;
   raise notice 'fx writes: stale-at-save columns, resolver, 3 RPCs, capped search, policy twin OK';
+end
+$$;
+
+-- #20: currency rebase (docs/fx.md §9). The audit table's constraints,
+-- one overload of each new function, the internals closed to API roles
+-- (the default check above), the balance view built on the composition,
+-- and a composition smoke: half-even ties both ways, both scale
+-- directions, and the identity of an empty chain.
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('ledger_round_half_even', 'ledger_compose',
+                       'ledger_effective_rows', 'ledger_compose_current',
+                       'rebase_plan', 'preview_currency_rebase',
+                       'rebase_group_currency');
+  if n <> 7 then
+    raise exception 'rebase: % overloads, expected 7', n;
+  end if;
+  if has_function_privilege('authenticated', 'public.rebase_plan(uuid, text, numeric, timestamp with time zone)', 'execute')
+     or has_function_privilege('authenticated', 'public.ledger_compose_current(uuid, integer, bigint)', 'execute') then
+    raise exception 'rebase: an internal is executable by authenticated';
+  end if;
+  if (select p.provolatile from pg_catalog.pg_proc p
+       where p.oid = 'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure) <> 'v'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure)
+        not like '%perform public.lock_group_ledger(p_group_id);%perform public.authorize_group(p_group_id, uid, true);%group_receipt(%REBASE_PREVIEW_STALE%rebase_plan(%REBASE_PREVIEW_STALE%' then
+    raise exception 'rebase: rebase_group_currency lost its lock/owner/receipt/stale order';
+  end if;
+  if pg_catalog.pg_get_viewdef('public.group_balances'::regclass)
+       not like '%ledger_effective_rows(g.id)%' then
+    raise exception 'rebase: group_balances does not compose';
+  end if;
+  select count(*) into n from pg_catalog.pg_constraint c
+   where c.conrelid = 'public.currency_rebases'::regclass and c.contype = 'c';
+  if n < 12 then
+    raise exception 'rebase: currency_rebases has % checks, expected at least 12', n;
+  end if;
+  -- 5 / 2 → 2, 7 / 2 → 4 (ties to even); 1 JPY-minor at rate 1 is 1000
+  -- KWD-minor (0 → 3 decimals); 1000 KWD-minor at rate 1 is 1 JPY-minor.
+  if public.ledger_round_half_even(5, 2) is distinct from 2
+     or public.ledger_round_half_even(7, 2) is distinct from 4
+     or public.ledger_compose(1, 1, 0, 1000000000000, 1, 0, 3) is distinct from 1000
+     or public.ledger_compose(1000, 1, 0, 1000000000000, 1, 3, 0) is distinct from 1
+     or public.ledger_compose(1, 1, 0, 1000000000000, 1, 3, 0) is distinct from 0 then
+    raise exception 'rebase: composition smoke failed';
+  end if;
+  raise notice 'rebase: audit table, 7 functions, composed balances, smoke OK';
 end
 $$;
 
