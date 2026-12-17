@@ -1,5 +1,6 @@
 'use client'
 
+import { noteLedgerChange } from '@/lib/guest/nudge'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   createContext,
@@ -335,6 +336,8 @@ export function LedgerEditProvider({
       store.clear(ctx.userId, ctx.groupId, key)
     }
     if (outcome.status === 'deleted') {
+      // A guest's change counts toward the save nudge (#18 part C).
+      noteLedgerChange(ctx.userId, key)
       settle(key, outcome.result.ledger_revision)
       announce(`Deleted ${label}. Balances updated.`)
       return

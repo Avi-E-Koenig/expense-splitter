@@ -9,6 +9,7 @@ import type {
   SettlementItem,
 } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
+import { onLedgerChange } from '@/lib/guest/nudge'
 import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ExpenseEntryProvider } from '../add-expense/entry-provider'
 import { AddExpenseButton } from '../add-expense/expense-sheet'
@@ -311,6 +312,8 @@ describe('deleting an expense', () => {
     const user = userEvent.setup()
     let resolve!: (v: unknown) => void
     actions.deleteExpense.mockReturnValue(new Promise((r) => (resolve = r)))
+    const changes = vi.fn()
+    const stop = onLedgerChange(ctx.userId, changes)
     render(<Page activity={snapshot} />)
     // Alex: paid 30, owes 20, received 5 → +5.
     expect(yourBalance()).toHaveTextContent('$5.00')
@@ -346,6 +349,9 @@ describe('deleting an expense', () => {
       }),
     )
     expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    // A confirmed change, for a guest's save nudge (#18 part C).
+    expect(changes).toHaveBeenCalledTimes(1)
+    stop()
   })
 
   it('moves focus to the next row', async () => {
@@ -366,6 +372,8 @@ describe('deleting an expense', () => {
       code: 'NOT_A_MEMBER',
       message: "You're no longer a member of this group.",
     })
+    const changes = vi.fn()
+    const stop = onLedgerChange(ctx.userId, changes)
     render(<Page activity={snapshot} />)
     await openRow(user, 'Dinner')
     await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
@@ -373,6 +381,9 @@ describe('deleting an expense', () => {
     await waitFor(() =>
       expect(within(activityList()).getByText('Dinner')).toBeVisible(),
     )
+    // A refusal is no change (#18 part C).
+    expect(changes).not.toHaveBeenCalled()
+    stop()
     expect(yourBalance()).toHaveTextContent('$5.00')
     expect(
       screen.getByRole('group', { name: 'Change not made' }),
@@ -431,6 +442,8 @@ describe('deleting a settlement', () => {
         ledger_revision: '6',
       },
     })
+    const changes = vi.fn()
+    const stop = onLedgerChange(ctx.userId, changes)
     render(<Page activity={snapshot} />)
     await user.click(
       screen.getByRole('button', {
@@ -449,6 +462,8 @@ describe('deleting a settlement', () => {
       p_settlement_id: payback.id,
       p_request_id: expect.any(String),
     })
+    await waitFor(() => expect(changes).toHaveBeenCalledTimes(1))
+    stop()
   })
 })
 
@@ -1066,6 +1081,8 @@ describe('editing an expense', () => {
     let resolve!: (v: unknown) => void
     actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
     nav.search = `edit=${dinner.id}`
+    const changes = vi.fn()
+    const stop = onLedgerChange(ctx.userId, changes)
     render(<Page activity={snapshot} />)
     const sheet = screen.getByRole('region', { name: 'Edit expense' })
     const amount = within(sheet).getByLabelText('Amount')
@@ -1115,6 +1132,9 @@ describe('editing an expense', () => {
       }),
     )
     expect(nav.replace).toHaveBeenCalledWith('/groups/g1', { scroll: false })
+    // A confirmed change, for a guest's save nudge (#18 part C).
+    expect(changes).toHaveBeenCalledTimes(1)
+    stop()
   })
 
   it('rolls the row and balances back when the save is refused', async () => {

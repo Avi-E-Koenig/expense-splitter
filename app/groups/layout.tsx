@@ -5,6 +5,7 @@ import { ThemeSync } from '@/components/theme-sync'
 import {
   claimMemberLinks,
   currentUserId,
+  isGuest,
   loadGroupList,
 } from '@/lib/dashboard/queries'
 import { loadPreferences, pageLocale } from '@/lib/preferences/server'
@@ -55,13 +56,14 @@ function PrivacyLink() {
 async function Nav() {
   // Per request, never prerendered: it reads this visitor's session.
   await connection()
-  const [groups, locale, read, userId, claimed] = await Promise.all([
+  const [groups, locale, read, userId, claimed, guest] = await Promise.all([
     loadGroupList(),
     pageLocale(),
     loadPreferences(),
     currentUserId(),
     // The same per-request claim the loaders awaited (#19): what it linked.
     claimMemberLinks(),
+    isGuest(),
   ])
   return (
     <>
@@ -77,6 +79,7 @@ async function Nav() {
         groups={groups}
         locale={locale}
         added={claimed.map((c) => c.group_name)}
+        guestId={guest && userId ? userId : undefined}
       />
     </>
   )

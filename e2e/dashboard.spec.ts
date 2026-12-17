@@ -41,10 +41,14 @@ test('/guest → dashboard: a new demo opens on Trip to Japan', async ({
     page.getByRole('heading', { level: 1, name: 'Trip to Japan' }),
   ).toBeVisible()
   const nav = page.getByRole('navigation', { name: 'Groups' })
-  // The five sample groups, then New group (#16) and Settings (#27).
-  await expect(nav.getByRole('link')).toHaveCount(7)
+  // The five sample groups, then New group (#16), Settings (#27) and, for
+  // a guest, the sidebar note's Save your demo (#18 part C).
+  await expect(nav.getByRole('link')).toHaveCount(8)
   await expect(nav.getByRole('link').nth(5)).toHaveAccessibleName('New group')
-  await expect(nav.getByRole('link').last()).toHaveAccessibleName('Settings')
+  await expect(nav.getByRole('link').nth(6)).toHaveAccessibleName('Settings')
+  await expect(nav.getByRole('link').last()).toHaveAccessibleName(
+    'Save your demo',
+  )
   await expect(
     nav.getByRole('link', { name: /Trip to Japan/ }),
   ).toHaveAttribute('aria-current', 'page')

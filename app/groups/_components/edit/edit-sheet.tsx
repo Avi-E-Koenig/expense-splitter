@@ -1,5 +1,6 @@
 'use client'
 
+import { noteLedgerChange } from '@/lib/guest/nudge'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { updateExpenseAction } from '@/app/groups/[id]/edit-actions'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
@@ -303,6 +304,10 @@ function EditForm({ item }: { item: ExpenseItem }) {
       outcome = { status: 'unknown' }
     }
     inFlight.current = false
+    // A guest's change counts toward the save nudge (#18 part C).
+    if (outcome.status === 'saved') {
+      noteLedgerChange(ctx.userId, args.p_request_id)
+    }
     const settled = updateSettles(outcome, retry)
     if (settled) store.clear(ctx.userId, ctx.groupId, args.p_request_id)
     // The row and the balances: the saved change stays until the snapshot
