@@ -31,8 +31,12 @@ import {
   caughtUp,
   overlaidView,
   overlayBalances,
+  overlayCount,
+  overlayDebts,
   type Mutation,
 } from '@/lib/ledger/overlay'
+import type { LedgerSummary } from '@/lib/dashboard/activity-page'
+import type { Debt } from '@/lib/money/settle-types'
 import {
   deleteExpenseStore,
   deleteSettlementStore,
@@ -56,12 +60,20 @@ type DeleteTarget =
 
 interface LedgerEditApi {
   ctx: EntryContext
-  /** The server's snapshot, unfiltered (lookups, balances, warnings). */
+  /**
+   * The rows the list has loaded (#166: some pages of it, not the whole
+   * ledger): lookups and the overlay's originals.
+   */
   snapshot: readonly ActivityItem[]
+  /** The whole ledger's summary (settle-up debts, settlement times). */
+  ledger: LedgerSummary
   find: (expenseId: string) => ExpenseItem | undefined
-  /** The page's list: the whole snapshot overlaid, then filtered, sorted. */
+  /** The page's list: the loaded rows overlaid, then filtered, sorted. */
   view: (filters: DashboardFilters) => ActivityItem[]
   balances: Map<string, Balance> | null
+  /** The whole ledger's debts and row count through the overlay. */
+  debts: Debt[]
+  count: number
   /** The snapshot says the edit/delete RPCs exist (capabilities). */
   ready: boolean
   /**
@@ -90,9 +102,17 @@ interface LedgerEditApi {
   /**
    * A write's answer: null drops it (rolled back); a revision keeps it
    * until the snapshot reaches that, with the expense's new `version`
-   * when the RPC returned one (an edit).
+   * when the RPC returned one (an edit). `confirmed` (an edit, #165):
+   * the row as the server saved it, replacing the optimistic one; null
+   * when it can't be rebuilt, so the expense stays busy (no reopening
+   * from a guessed row) until the snapshot has it.
    */
-  settle: (key: string, revision: string | null, version?: number) => void
+  settle: (
+    key: string,
+    revision: string | null,
+    version?: number,
+    confirmed?: ExpenseItem | null,
+  ) => void
   refresh: () => void
   announce: (text: string) => void
 }
@@ -111,20 +131,40 @@ const newId = () => crypto.randomUUID()
  * mutations; the list and the balances read through `overlay` and
  * `balances`, so an optimistic change shows at once and a failure rolls
  * BOTH back by dropping the mutation. Each mutation leaves once the
- * server's snapshot reaches the revision its write returned.
+ * server's data reaches the revision its write returned: the balances'
+ * snapshot for the balances, the list's rows for the list (#166: a list
+ * with more pages loaded reloads them after the page, so it can be a
+ * moment behind).
  */
 export function LedgerEditProvider({
   enabled,
   activity,
-  balances,
+  ledger: pageLedger,
+  pinned = null,
+  balances: pageBalances,
   ledgerRevision,
+  listRevision = ledgerRevision,
   children,
 }: {
   /** capabilities.ledger_edit: off, no controls at all. */
   enabled: boolean
+  /** The rows the list has loaded (activity-pages.tsx), newest first. */
   activity: readonly ActivityItem[]
+  /** The whole ledger's summary, from the same snapshot as `balances`. */
+  ledger: LedgerSummary
+  /**
+   * The expense a ?edit= link names, from the whole snapshot: it can be
+   * on a page the list hasn't loaded.
+   */
+  pinned?: ExpenseItem | null
   balances: Map<string, Balance> | null
+  /** The revision `balances` and `ledger` are at. */
   ledgerRevision: string
+  /**
+   * The revision `activity` is at: behind the page's while the list
+   * re-reads its pages, never ahead (activity-pages.tsx).
+   */
+  listRevision?: string
   children: ReactNode
 }) {
   // The add form's context: same members and categories, and the
@@ -151,16 +191,44 @@ export function LedgerEditProvider({
     paramsRef.current = params
   }, [params])
 
-  const revision = /^\d+$/.test(ledgerRevision) ? BigInt(ledgerRevision) : null
+  // One revision for everything shown (#166): while the list re-reads its
+  // pages after the page moved on, the balances and summary stay the ones
+  // that went with it, so a pending change is never taken out of totals
+  // that don't hold its row (or put into ones that already do).
+  const inStep = listRevision === ledgerRevision
+  const [held, setHeld] = useState({
+    balances: pageBalances,
+    ledger: pageLedger,
+  })
+  if (
+    inStep &&
+    (held.balances !== pageBalances || held.ledger !== pageLedger)
+  ) {
+    setHeld({ balances: pageBalances, ledger: pageLedger })
+  }
+  const balances = inStep ? pageBalances : held.balances
+  const ledger = inStep ? pageLedger : held.ledger
+  const revision = /^\d+$/.test(listRevision) ? BigInt(listRevision) : null
   const live = useMemo(
     () => mutations.filter((m) => !caughtUp(m, revision)),
     [mutations, revision],
   )
+  const liveBalances = live
   useEffect(() => {
     if (live.length === mutations.length) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
     setMutations((ms) => ms.filter((m) => !caughtUp(m, revision)))
   }, [live, mutations, revision])
+  // The loaded rows plus a ?edit= target from beyond them: where an
+  // expense is looked up and a mutation's original is found.
+  const known = useMemo(
+    () =>
+      pinned &&
+      !activity.some((a) => a.kind === 'expense' && a.id === pinned.id)
+        ? [...activity, pinned]
+        : activity,
+    [activity, pinned],
+  )
 
   // Focus moves after the render that removed (or changed) the row. A
   // target that's gone or hidden (an edit took its row out of the active
@@ -211,7 +279,12 @@ export function LedgerEditProvider({
     setMutations((ms) => ms.filter((m) => m.key !== key))
 
   const settle = useCallback(
-    (key: string, rev: string | null, version?: number) => {
+    (
+      key: string,
+      rev: string | null,
+      version?: number,
+      confirmed?: ExpenseItem | null,
+    ) => {
       if (rev === null) {
         setMutations((ms) => ms.filter((m) => m.key !== key))
         return
@@ -219,6 +292,16 @@ export function LedgerEditProvider({
       setMutations((ms) =>
         ms.map((m) => {
           if (m.key !== key) return m
+          if (m.kind === 'edit' && confirmed !== undefined) {
+            return {
+              ...m,
+              revision: rev,
+              next:
+                confirmed && version !== undefined
+                  ? { ...confirmed, version }
+                  : null,
+            }
+          }
           if (m.kind === 'edit' && m.next && version !== undefined) {
             return { ...m, revision: rev, next: { ...m.next, version } }
           }
@@ -255,11 +338,11 @@ export function LedgerEditProvider({
         if (m.next) return m.next
         break
       }
-      return activity.find(
+      return known.find(
         (a): a is ExpenseItem => a.kind === 'expense' && a.id === id,
       )
     },
-    [activity, live],
+    [known, live],
   )
 
   /** The row after this one, or the list heading: where focus goes. */
@@ -366,16 +449,23 @@ export function LedgerEditProvider({
 
   // One Map per change, so consumers (the settle form) can memo on it.
   const overlaid = useMemo(
-    () => balances && overlayBalances(balances, activity, live),
-    [balances, activity, live],
+    () => balances && overlayBalances(balances, known, liveBalances),
+    [balances, known, liveBalances],
+  )
+  const debts = useMemo(
+    () => overlayDebts(ledger.debts, known, liveBalances),
+    [ledger.debts, known, liveBalances],
   )
 
   const api: LedgerEditApi = {
     ctx,
-    snapshot: activity,
+    snapshot: known,
+    ledger,
     find,
     view: (filters) => overlaidView(activity, live, filters),
     balances: overlaid,
+    debts,
+    count: overlayCount(ledger.count, known, liveBalances),
     ready: enabled,
     busy,
     editingId: enabled ? editingId : null,
@@ -415,7 +505,7 @@ export function LedgerEditProvider({
       {children}
       <DeleteDialog
         target={target}
-        snapshot={activity}
+        settlementTimes={ledger.settlementTimes}
         onCancel={() => {
           focusNext.current = target?.invoker ?? null
           setTarget(null)
@@ -465,12 +555,12 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
  */
 function DeleteDialog({
   target,
-  snapshot,
+  settlementTimes,
   onCancel,
   onConfirm,
 }: {
   target: DeleteTarget | null
-  snapshot: readonly ActivityItem[]
+  settlementTimes: readonly string[]
   onCancel: () => void
   onConfirm: () => void
 }) {
@@ -486,7 +576,7 @@ function DeleteDialog({
   }, [target])
 
   const later =
-    target?.kind === 'expense' ? settledSince(target.item, snapshot) : 0
+    target?.kind === 'expense' ? settledSince(target.item, settlementTimes) : 0
   return (
     <dialog
       ref={ref}
@@ -667,6 +757,18 @@ export function useOverlaid(
 ): ActivityItem[] {
   const api = useLedgerEdit()
   return api ? api.view(filters) : applyFilters(activity, filters)
+}
+
+/**
+ * The whole ledger's debts and row count through the overlay (settle-up's
+ * "who owes whom" and "settled up"); without the provider, as given.
+ */
+export function useOverlaidLedger(ledger: {
+  debts: readonly Debt[]
+  count: number
+}): { debts: readonly Debt[]; count: number } {
+  const api = useLedgerEdit()
+  return api ? { debts: api.debts, count: api.count } : ledger
 }
 
 /** The balances through the overlay. */

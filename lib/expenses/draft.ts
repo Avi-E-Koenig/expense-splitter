@@ -118,6 +118,8 @@ export function validateDraft(
   if (draftCurrency(draft, ctx) !== ctx.currency) {
     if (!isCurrencyCode(draft.currency)) {
       errors.currency = 'Choose a currency.'
+    } else if (staleManualRate(draft, ctx)) {
+      errors.rate = `The group’s currency is now ${ctx.currency}. Enter the rate in ${ctx.currency} again.`
     } else if (rate) {
       const problem = rateError(rate)
       if (problem) errors.rate = problem
@@ -167,9 +169,46 @@ export function validateDraft(
   return errors
 }
 
+/**
+ * A typed rate entered against another group currency (#165: a rebase
+ * landed while the form was open): never reused against the new one.
+ */
+export function staleManualRate(
+  draft: Pick<Draft, 'manualRate' | 'manualRateTo'>,
+  ctx: Pick<EntryContext, 'currency'>,
+): boolean {
+  return (
+    (draft.manualRate ?? '') !== '' &&
+    draft.manualRateTo !== undefined &&
+    draft.manualRateTo !== ctx.currency
+  )
+}
+
 /** A valid typed rate's canonical text ("0.50" → "0.5"). */
 function canonicalManualRate(text: string): string {
   return validateManualRate(text).text
+}
+
+/**
+ * The error messages a change to `field` makes stale, its own first: the
+ * amount and the participants are what a split is checked against; the
+ * amount, the currency and the rate are what a conversion is (#12). Shared
+ * by the add form and the editor (#165).
+ */
+export function staleErrorFields(field: keyof Draft): DraftField[] {
+  const key: DraftField =
+    field === 'splitType' || field === 'splitInputs'
+      ? 'split'
+      : field === 'manualRate'
+        ? 'rate'
+        : (field as DraftField)
+  return field === 'amount' || field === 'participantIds'
+    ? [key, 'split', 'rate']
+    : field === 'currency'
+      ? [key, 'amount', 'rate', 'split']
+      : field === 'manualRate'
+        ? [key, 'amount']
+        : [key]
 }
 
 /** The fields in the order the form shows them: first error gets focus. */
@@ -209,6 +248,9 @@ export function toRequest(
   // refused, §3), then canonical so "0.50" and "0.5" are the same save:
   // only for a foreign currency (the RPC refuses one for the group's).
   const manual = draft.manualRate ?? ''
+  if (currency !== ctx.currency && staleManualRate(draft, ctx)) {
+    throw new Error('toRequest: the typed rate is for another group currency')
+  }
   const rate =
     currency !== ctx.currency && manual !== ''
       ? { p_manual_rate: canonicalManualRate(manual) }

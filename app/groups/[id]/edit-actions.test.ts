@@ -93,6 +93,21 @@ describe('updateExpenseAction', () => {
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 
+  it('reports a rebase since the review (#173), with the epoch and currency now', async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'GROUP_CURRENCY_CHANGED', details: '1 EUR' },
+      status: 409,
+    })
+    expect(
+      await updateExpenseAction(USER, { ...update, p_expected_epoch: 0 }),
+    ).toEqual({ status: 'rebased', epoch: 1, currency: 'EUR' })
+    expect(rpc).toHaveBeenCalledWith('update_expense', {
+      ...update,
+      p_expected_epoch: 0,
+    })
+  })
+
   it('reports a deleted expense as gone', async () => {
     rpc.mockResolvedValue({
       data: null,

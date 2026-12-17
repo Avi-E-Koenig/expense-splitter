@@ -29,6 +29,8 @@ export interface DashboardGuests {
   /** The multi-currency spec (#12): one per test. */
   fxers: Guest[]
   rebasers: Guest[]
+  /** The paging spec (#166): one per test. */
+  pagers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */
@@ -93,6 +95,16 @@ export async function readyButton(page: Page, name: string | RegExp) {
   const button = page.getByRole('button', { name })
   await expect(button).toBeEnabled(TOKEN_WAIT)
   return button
+}
+
+/**
+ * Opens /guest with nobody signed in: the demo starts by itself once
+ * Turnstile issues a token (#167). Waits for the group page; returns its URL.
+ */
+export async function startDemo(page: Page) {
+  await page.goto('/guest')
+  await expect(page).toHaveURL(GROUP_URL, TOKEN_WAIT)
+  return page.url()
 }
 
 /** Clicks a guest button and waits for the group page; returns its URL. */

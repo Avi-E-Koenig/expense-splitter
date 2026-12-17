@@ -49,6 +49,8 @@ type Props = {
   onToken: (token: string | null) => void
   /** Shown in Cloudflare analytics, e.g. "sign-up". */
   action?: string
+  /** Called when the widget can't load or errors (its message shows too). */
+  onError?: () => void
   ref?: Ref<TurnstileHandle>
 }
 
@@ -62,7 +64,7 @@ type Status = 'loading' | 'ready' | 'error'
  * Callers: disable submit while a request is in flight and call reset() in
  * `finally`, success or not.
  */
-export function Turnstile({ onToken, action, ref }: Props) {
+export function Turnstile({ onToken, action, onError, ref }: Props) {
   // Literal read: Next inlines NEXT_PUBLIC_* values at build time.
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const container = useRef<HTMLDivElement>(null)
@@ -72,9 +74,16 @@ export function Turnstile({ onToken, action, ref }: Props) {
   // Latest callback without re-rendering the widget when the parent's
   // function identity changes.
   const onTokenRef = useRef(onToken)
+  const onErrorRef = useRef(onError)
   useEffect(() => {
     onTokenRef.current = onToken
+    onErrorRef.current = onError
   })
+  // Every way the widget can fail goes through here.
+  const fail = () => {
+    setStatus('error')
+    onErrorRef.current?.()
+  }
 
   useEffect(() => {
     const api = window.turnstile
@@ -109,7 +118,7 @@ export function Turnstile({ onToken, action, ref }: Props) {
         'timeout-callback': () => report(null),
         // Turnstile retries on its own; a handler stops it throwing.
         'error-callback': () => {
-          if (active) setStatus('error')
+          if (active) fail()
           report(null)
         },
       })
@@ -117,7 +126,7 @@ export function Turnstile({ onToken, action, ref }: Props) {
       // A bad site key throws synchronously. Report it after this effect,
       // like the widget's own callbacks, not as a render-time state change.
       queueMicrotask(() => {
-        if (active) setStatus('error')
+        if (active) fail()
       })
     }
     widgetId.current = id ?? null
@@ -149,7 +158,7 @@ export function Turnstile({ onToken, action, ref }: Props) {
         src={SCRIPT}
         strategy="afterInteractive"
         onReady={() => setScriptReady(true)}
-        onError={() => setStatus('error')}
+        onError={fail}
       />
       <div ref={container} />
       <p aria-live="polite" className="mt-2 text-sm text-error">

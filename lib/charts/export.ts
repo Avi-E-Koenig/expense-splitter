@@ -5,6 +5,7 @@
  * (buildExportSvg), never parsed as markup.
  */
 import type { CurrencyCode } from '@/lib/money/currencies'
+import { dayRange } from './format'
 import type { ChartExpense, ChartFilters } from './types'
 
 /** What a chart export is labelled with. */
@@ -67,10 +68,7 @@ export function exportRange(
   if (!from || !to) {
     return { rangeLabel: `${scope} · none yet`, rangeSlug: 'all' }
   }
-  const words =
-    from === to
-      ? fullDay.format(date(from))
-      : fullDay.formatRange(date(from), date(to))
+  const words = from === to ? fullDay.format(date(from)) : dayRange(from, to)
   return { rangeLabel: `${scope} · ${words}`, rangeSlug: `${from}_${to}` }
 }
 

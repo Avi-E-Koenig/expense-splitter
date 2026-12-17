@@ -113,7 +113,7 @@ export function ExpenseForm() {
               }
             />
           ) : (
-            // An edit keeps its currency (#20 decides cross-currency edits).
+            // No rate view (a caller without FX): the currency is fixed.
             <span className="shrink-0 rounded-md bg-bg-tertiary px-3 py-2 text-sm font-semibold">
               {currency}
             </span>

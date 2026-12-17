@@ -25,6 +25,11 @@ import {
 } from '@/lib/dashboard/filters'
 import { memberLabel, memberName, money } from '@/lib/dashboard/present'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
+import {
+  activityPage,
+  activityTotals,
+  ledgerSummary,
+} from '@/lib/dashboard/activity-page'
 import type { EntryContext } from '@/lib/expenses/types'
 import { NumberLocaleProvider } from '@/lib/money/number-locale'
 import { pageLocale } from '@/lib/preferences/server'
@@ -42,9 +47,12 @@ import { FilterPanel } from '../_components/filters/filter-panel'
 import { GroupCharts } from '../_components/group-charts'
 import { GroupHeader } from '../_components/group-header'
 import { EditSheet } from '../_components/edit/edit-sheet'
-import { LedgerEditProvider } from '../_components/edit/ledger-edit'
 import { EditLockProvider } from '../_components/edit/edit-lock'
 import { LiveActivityList, LiveBalances } from '../_components/edit/live'
+import {
+  ActivityPagesProvider,
+  PagedLedgerEdit,
+} from '../_components/activity-pages'
 import { GroupWelcome } from '../_components/group-welcome'
 import { GuestNudge } from '../_components/guest-prompt'
 import { RememberGroup } from '../_components/remember-group'
@@ -129,6 +137,20 @@ async function Dashboard({
     (item): item is ExpenseItem => item.kind === 'expense',
   )
   const emptyMessage = filtering ? 'Nothing matches these filters.' : undefined
+  // The list ships its first page only (#166); "Load more" asks for the
+  // rest. Everything else on the page is over the whole ledger.
+  const firstPage = activityPage(shown, {})
+  const ledger = ledgerSummary(activity)
+  // An ?edit= link (EDIT_PARAM in entry-provider.tsx) can name an expense
+  // past the first page: the editor gets it from the whole snapshot.
+  const editId = typeof rawParams.edit === 'string' ? rawParams.edit : null
+  const pinned =
+    (editId &&
+      activity.find(
+        (item): item is ExpenseItem =>
+          item.kind === 'expense' && item.id === editId.toLowerCase(),
+      )) ||
+    null
   const memberNames = new Map(members.map((m) => [m.id, memberName(m)]))
   const you = members.find((m) => m.isYou)
   const ctx = you && entryContext(dashboard, userId, you.id, locale)
@@ -174,7 +196,7 @@ async function Dashboard({
             group={group}
             members={members}
             balances={balances}
-            suggestions={settleCtx ? activity : null}
+            suggestions={settleCtx ? ledger : null}
             smallBalanceMinor={smallBalanceMinor}
           />
         </div>
@@ -215,7 +237,6 @@ async function Dashboard({
             locale={locale}
             group={group}
             members={members}
-            activity={activity}
             filters={filters}
             emptyMessage={emptyMessage}
             exportHref={`/groups/${id}/export.csv${filtersToSearch(filters)}`}
@@ -254,7 +275,7 @@ async function Dashboard({
   const withSettle = settleCtx ? (
     <GroupSettleEntry
       ctx={settleCtx}
-      knownSettlementIds={activity
+      knownSettlementIds={firstPage.items
         .filter((item) => item.kind === 'settlement')
         .map((item) => item.id)}
       ledgerRevision={dashboard.ledgerRevision}
@@ -268,28 +289,39 @@ async function Dashboard({
   // locale the server rendered with.
   return (
     <NumberLocaleProvider locale={locale}>
-      <EditLockProvider>
-        {ctx ? (
-          <GroupExpenseEntry
-            ctx={ctx}
-            knownExpenseIds={activity
-              .filter((item) => item.kind === 'expense')
-              .map((item) => item.id)}
-            ledgerRevision={dashboard.ledgerRevision}
-          >
-            <LedgerEditProvider
-              enabled={dashboard.ledgerEdit}
-              activity={activity}
-              balances={balances}
+      <ActivityPagesProvider
+        userId={userId}
+        groupId={group.id}
+        search={filtersToSearch(filters)}
+        first={firstPage.items}
+        hasMore={firstPage.hasMore}
+        totals={activityTotals(shown)}
+        ledgerRevision={dashboard.ledgerRevision}
+      >
+        <EditLockProvider>
+          {ctx ? (
+            <GroupExpenseEntry
+              ctx={ctx}
+              knownExpenseIds={firstPage.items
+                .filter((item) => item.kind === 'expense')
+                .map((item) => item.id)}
               ledgerRevision={dashboard.ledgerRevision}
             >
-              {withSettle}
-            </LedgerEditProvider>
-          </GroupExpenseEntry>
-        ) : (
-          withSettle
-        )}
-      </EditLockProvider>
+              <PagedLedgerEdit
+                enabled={dashboard.ledgerEdit}
+                ledger={ledger}
+                pinned={pinned}
+                balances={balances}
+                ledgerRevision={dashboard.ledgerRevision}
+              >
+                {withSettle}
+              </PagedLedgerEdit>
+            </GroupExpenseEntry>
+          ) : (
+            withSettle
+          )}
+        </EditLockProvider>
+      </ActivityPagesProvider>
     </NumberLocaleProvider>
   )
 }
@@ -359,6 +391,14 @@ function entryContext(
     })),
     categories: dashboard.categories,
     splitTypes: dashboard.splitTypes,
+    // Newest first; the current epoch is the newest rebase's (#20).
+    currencyEpoch: dashboard.rebases[0]?.epoch ?? 0,
+    rebases: dashboard.rebases.map(({ epoch, from, to, rate }) => ({
+      epoch,
+      from,
+      to,
+      rate,
+    })),
   }
 }
 

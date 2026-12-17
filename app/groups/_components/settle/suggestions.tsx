@@ -4,7 +4,7 @@ import { useNumberLocale } from '@/lib/money/number-locale'
 import { PartyPopper } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { memberName, money } from '@/lib/dashboard/present'
-import type { ActivityItem, Balance, Group, Member } from '@/lib/dashboard/rows'
+import type { Balance, Group, Member } from '@/lib/dashboard/rows'
 import { MAX_ABS_AMOUNT_MINOR } from '@/lib/money/decimal'
 import type { Debt } from '@/lib/money/settle-types'
 import {
@@ -31,13 +31,19 @@ export function SettleSuggestions({
   group,
   members,
   balances,
-  activity,
+  debts,
+  count,
   smallBalanceMinor,
 }: {
   group: Group
   members: Member[]
   balances: Map<string, Balance>
-  activity: readonly ActivityItem[]
+  /**
+   * The whole ledger as debts and how many expenses and settlements it
+   * holds (#166: from the server's summary, never the list's pages).
+   */
+  debts: readonly Debt[]
+  count: number
   /**
    * Below this (group minor units) a payment is a small balance; null
    * shows every balance (lib/settlements/suggest.ts smallBalanceThreshold).
@@ -53,10 +59,10 @@ export function SettleSuggestions({
           order: m.sortOrder,
           net: balances.get(m.id)?.net ?? 0n,
         })),
-        activity,
+        { debts, count },
         smallBalanceMinor,
       ),
-    [members, balances, activity, smallBalanceMinor],
+    [members, balances, debts, count, smallBalanceMinor],
   )
   const settled = plan?.settled ?? false
   const announcement = useSettledAnnouncement(settled)
@@ -66,7 +72,7 @@ export function SettleSuggestions({
     return m.isYou ? `${m.name} (you)` : memberName(m)
   }
 
-  if (!plan || activity.length === 0) {
+  if (!plan || count === 0) {
     return <LiveNote text={announcement} />
   }
   return (

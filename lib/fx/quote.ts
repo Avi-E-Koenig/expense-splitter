@@ -13,6 +13,7 @@
 import {
   convertMinor,
   minorUnitFactor,
+  multiplyRates,
   roundHalfEven,
   type Rational,
 } from '../money/convert'
@@ -21,7 +22,7 @@ import { MoneyInputError } from '../money/errors'
 import type { CurrencyCode } from '../money/currencies'
 import { isFarFrom, validateManualRate } from './manual'
 import { rateStatus } from './policy'
-import { isStoredRate } from './write-contract'
+import { isStoredRate, type FxSource } from './write-contract'
 
 /** fx_pair's answer for a foreign pair, parsed. */
 export interface FxQuote {
@@ -131,6 +132,70 @@ export function manualRateMessage(code: string | null | undefined): string {
   }
 }
 
+/**
+ * An edited expense's saved rate (#165, docs/fx.md §5 "Edits"): kept by
+ * update_expense while the expense stays in `currency` and no manual rate
+ * is sent, whatever the cache holds now. `quote` is the group currency it
+ * was saved against: after a rebase (#20) it is a former one, and the
+ * amount is converted on from there at read time (§9).
+ */
+export interface KeptRate {
+  currency: CurrencyCode
+  /** Stored domain: 1 currency = rate quote. */
+  rate: string
+  quote: CurrencyCode
+  source: FxSource | null
+  /** The market snapshot's provider time, for a market rate. */
+  providerTs: string | null
+  staleAtSave: boolean
+  /**
+   * 1 quote = onward × today's group currency: the rebases since the
+   * expense's epoch, multiplied (#20, docs/fx.md §9). Exactly 1/1 when
+   * saved at the current epoch, which alone allows a direct conversion
+   * (matching currency codes don't: USD→EUR→USD composes). null when it
+   * can't be known (an older read, a rebase missing from the list).
+   */
+  onward: Rational | null
+  /**
+   * Saved at today's epoch: the only case a kept rate converts directly.
+   * Decided by the epochs, never by the onward product (an exact
+   * reciprocal round trip, USD→EUR 0.8 then 1.25, multiplies to 1 and is
+   * still a currency change, #173).
+   */
+  sameEpoch: boolean
+}
+
+const ONE: Rational = { num: 1n, den: 1n }
+
+/**
+ * The composed rate from `fromEpoch` to `toEpoch` (#20): the product of
+ * each later rebase's rate, exact. 1/1 for the same epoch; null when a
+ * step is missing from `rebases` or malformed.
+ */
+export function onwardRate(
+  rebases: readonly { epoch: number; rate: string }[],
+  fromEpoch: number,
+  toEpoch: number,
+): Rational | null {
+  if (fromEpoch === toEpoch) return ONE
+  if (fromEpoch > toEpoch) return null
+  let rate = ONE
+  for (let e = fromEpoch + 1; e <= toEpoch; e++) {
+    const step = rebases.find((r) => r.epoch === e)
+    if (!step || !isStoredRate(step.rate)) return null
+    rate = multiplyRates(rate, storedRate(step.rate))
+  }
+  return rate
+}
+
+/**
+ * A kept rate converts straight into today's group currency only when it
+ * was saved at today's epoch.
+ */
+export function keptIsDirect(kept: KeptRate, to: CurrencyCode): boolean {
+  return kept.quote === to && kept.sameEpoch
+}
+
 /** The rate a foreign entry would use, and how the form should show it. */
 export type RateView =
   /** The group's own currency: no rate at all. */
@@ -138,8 +203,17 @@ export type RateView =
   | {
       kind: 'foreign'
       quote: QuoteState
-      /** fresh or stale market pair; missing when there is none. */
-      status: 'fresh' | 'stale' | 'missing' | 'unknown'
+      /**
+       * fresh or stale market pair; missing when there is none; kept: an
+       * edit keeps its saved rate (`kept`), the market pair is only shown
+       * against a typed one.
+       */
+      status: 'fresh' | 'stale' | 'missing' | 'unknown' | 'kept'
+      /**
+       * An edit's saved rate for this currency: in use when status is
+       * kept, else what clearing the typed rate goes back to.
+       */
+      kept?: KeptRate
       /** The typed rate, if any, and its problem. */
       manual: {
         text: string
@@ -149,15 +223,30 @@ export type RateView =
         /** Beyond 0.01×–100× of the market rate (a warning, not a block). */
         farFromMarket: boolean
       } | null
-      /** The rate a save would use now: manual if typed and valid, else market. */
+      /**
+       * The rate a save would use now, against the group currency: manual
+       * if typed and valid, else the kept one (null when it is against a
+       * former group currency), else market.
+       */
       rate: string | null
-      /** The amount in the group currency at that rate, when both are known. */
+      /**
+       * The amount in today's group currency, when known: at that rate,
+       * or (a kept rate from an earlier epoch) converted at the saved rate,
+       * then composed through the rebases since, rounded once more, as the
+       * server does (docs/fx.md §9).
+       */
       converted: bigint | null
+      /**
+       * A kept rate from an earlier epoch: the amount in its own quote
+       * currency at that epoch (what update_expense stores), else absent.
+       */
+      stored?: bigint | null
     }
 
 /**
  * The form's rate view for `minor` (null while the amount isn't valid) in
- * `from`, for a group in `to`.
+ * `from`, for a group in `to`. `kept`: an edited expense's saved rate,
+ * used while `from` is still its currency and nothing is typed.
  */
 export function rateView(input: {
   from: CurrencyCode
@@ -165,10 +254,52 @@ export function rateView(input: {
   minor: bigint | null
   manualText: string
   quote: QuoteState
+  kept?: KeptRate
 }): RateView {
   const { from, to, minor, quote } = input
   if (from === to) return { kind: 'identity' }
   const market = quote.kind === 'ready' ? quote.quote.rate : null
+  // The saved rate applies to its own currency only: another currency
+  // (or back to the group's) is resolved afresh by the server.
+  const saved = input.kept?.currency === from ? input.kept : undefined
+  const kept = input.manualText === '' ? saved : undefined
+  if (kept) {
+    if (keptIsDirect(kept, to)) {
+      return {
+        kind: 'foreign',
+        quote,
+        status: 'kept',
+        kept,
+        manual: null,
+        rate: kept.rate,
+        converted:
+          minor !== null ? convertAt(minor, kept.rate, from, to) : null,
+      }
+    }
+    // Saved at an earlier epoch (#20): there is no rate to today's
+    // currency. Stored at the saved rate in its own quote currency, then
+    // composed onward: two roundings, as update_expense and the read do.
+    const stored =
+      minor !== null ? convertAt(minor, kept.rate, from, kept.quote) : null
+    let converted: bigint | null = null
+    if (stored !== null && kept.onward !== null) {
+      try {
+        converted = convertMinor(stored, kept.onward, kept.quote, to)
+      } catch (error) {
+        if (!(error instanceof MoneyInputError)) throw error
+      }
+    }
+    return {
+      kind: 'foreign',
+      quote,
+      status: 'kept',
+      kept,
+      manual: null,
+      rate: null,
+      converted,
+      stored,
+    }
+  }
   const status =
     quote.kind === 'ready'
       ? rateStatus(quote.quote, quote.checkedAt) === 'fresh'
@@ -206,6 +337,7 @@ export function rateView(input: {
     kind: 'foreign',
     quote,
     status,
+    ...(saved && { kept: saved }),
     manual,
     rate,
     converted:

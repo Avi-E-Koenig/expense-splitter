@@ -292,6 +292,30 @@ describe('a foreign currency (#12)', () => {
       quote: q,
     })
 
+  it('a typed rate is bound to the group currency it was typed against (#173 A)', () => {
+    const jpy = draft({
+      currency: 'JPY',
+      amount: '3000',
+      manualRate: '0.008',
+      manualRateTo: 'USD',
+    })
+    const typed = rateView({
+      from: 'JPY',
+      to: 'EUR',
+      minor: 3000n,
+      manualText: '0.008',
+      quote: { kind: 'error' },
+    })
+    const eur = { ...ctx, currency: 'EUR' as const }
+    expect(validateDraft(jpy, eur, typed).rate).toBe(
+      'The group’s currency is now EUR. Enter the rate in EUR again.',
+    )
+    expect(() => toRequest(jpy, eur, id(7))).toThrow()
+    // Against its own target, it stands.
+    expect(validateDraft(jpy, ctx, view(jpy)).rate).toBeUndefined()
+    expect(toRequest(jpy, ctx, id(7)).p_manual_rate).toBe('0.008')
+  })
+
   it('parses the amount in the expense’s currency', () => {
     expect(amountMinor(draft({ currency: 'JPY', amount: '2400' }), ctx)).toBe(
       2400n,

@@ -317,7 +317,7 @@ begin
             'public.leave_group(uuid, uuid, text)'::regprocedure,
             'public.create_category(uuid, uuid, text, text)'::regprocedure,
             'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+            'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text, integer)'::regprocedure,
             'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
             'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
             'public.set_preferences(text, text, text)'::regprocedure,
@@ -348,7 +348,7 @@ begin
                'public.leave_group(uuid, uuid, text)'::regprocedure,
                'public.create_category(uuid, uuid, text, text)'::regprocedure,
                'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
-               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+               'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text, integer)'::regprocedure,
                'public.delete_expense(uuid, uuid, integer, uuid)'::regprocedure,
                'public.delete_settlement(uuid, uuid, uuid)'::regprocedure,
                'public.set_preferences(text, text, text)'::regprocedure,
@@ -1198,7 +1198,7 @@ begin
 
   foreach fn in array array[
     'public.save_expense(uuid, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
-    'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
+    'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text, integer)'::regprocedure,
     'public.record_settlement(uuid, uuid, uuid, uuid, text, text, date, text, text)'::regprocedure]
   loop
     src := (select p.prosrc from pg_catalog.pg_proc p where p.oid = fn);
@@ -1214,7 +1214,7 @@ begin
   -- stored quote currency and epoch, and the result must fit the current
   -- currency (composed) before it is written.
   if (select p.prosrc from pg_catalog.pg_proc p
-       where p.oid = 'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure)
+       where p.oid = 'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text, integer)'::regprocedure)
      not like '%epoch := cur.fx_epoch;
     quote := cur.fx_quote_ccy;%effective := public.ledger_compose_current(p_group_id, epoch, group_amount);%raise exception ''AMOUNT_OUT_OF_RANGE''%fx_quote_ccy = quote,%' then
     raise exception 'fx writes: update_expense lost the cross-epoch rule (kept epoch, composed checks)';

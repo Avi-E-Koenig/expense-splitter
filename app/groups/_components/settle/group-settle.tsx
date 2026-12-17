@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { useMemo, type ReactNode } from 'react'
 import type { SettleContext } from '@/lib/settlements/types'
 import { useLocalToday } from '../add-expense/group-entry'
+import { useListed } from '../activity-pages'
 import { useOverlaidBalances } from '../edit/ledger-edit'
 import { SETTLE_VALUE, SettleProvider } from './settle-provider'
 
@@ -41,11 +42,12 @@ export function GroupSettleEntry({
     }),
     [ctx, today, overlaid],
   )
+  const listed = useListed('settlement', knownSettlementIds, ledgerRevision)
   return (
     <SettleProvider
       ctx={withToday}
-      knownSettlementIds={knownSettlementIds}
-      ledgerRevision={ledgerRevision}
+      knownSettlementIds={listed.ids}
+      ledgerRevision={listed.revision}
     >
       {children}
     </SettleProvider>

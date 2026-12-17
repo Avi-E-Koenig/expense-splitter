@@ -45,6 +45,8 @@ export interface GroupListEntry extends Group {
 export interface Category {
   id: string
   name: string
+  /** A Lucide name from public.category_icons(). */
+  icon: string
 }
 
 export interface Dashboard {
@@ -204,7 +206,7 @@ async function readCategories(
     (from, to) =>
       supabase
         .from('categories')
-        .select('id,name,group_id', { count: 'exact' })
+        .select('id,name,icon,group_id', { count: 'exact' })
         // The predefined ones, and this group's (not the user's other
         // groups', which RLS would also show).
         .or(`group_id.is.null,group_id.eq.${groupId}`)
@@ -213,15 +215,19 @@ async function readCategories(
     'categories',
   )
   const parsed = rows.map((r) => {
-    if (typeof r.id !== 'string' || typeof r.name !== 'string') {
+    if (
+      typeof r.id !== 'string' ||
+      typeof r.name !== 'string' ||
+      typeof r.icon !== 'string'
+    ) {
       bad('category')
     }
-    return { id: r.id, name: r.name, own: r.group_id !== null }
+    return { id: r.id, name: r.name, icon: r.icon, own: r.group_id !== null }
   })
   return parsed
     .sort(
       (a, b) =>
         compare(Number(a.own), Number(b.own)) || a.name.localeCompare(b.name),
     )
-    .map(({ id, name }) => ({ id, name }))
+    .map(({ id, name, icon }) => ({ id, name, icon }))
 }
