@@ -69,12 +69,16 @@ test.describe('/auth/callback with Supabase', () => {
     return { email, link, tokenHash, cookies: cookies() }
   }
 
-  test('same browser: the PKCE code is exchanged server-side', async ({
+  // #133: a verifier cookie alone proves nothing (the browser can write
+  // it). Without the es-email-flow record the app's own action seals, the
+  // code is never exchanged; auth-email-flow.spec.ts covers the app's
+  // forms, which do seal it.
+  test('a verifier copied in without its record: the code is never exchanged', async ({
     page,
     context,
     baseURL,
   }) => {
-    const { email, tokenHash, cookies } = await signUp(baseURL!)
+    const { tokenHash, cookies } = await signUp(baseURL!)
     // The browser that signed up holds the code verifier cookies
     // (supabase-js keeps one per flow plus an index).
     expect(cookies.some((c) => c.name.endsWith('-code-verifier'))).toBe(true)
@@ -89,17 +93,9 @@ test.describe('/auth/callback with Supabase', () => {
     // Our templates skip it, but Supabase's verify endpoint still turns a
     // PKCE hash into a ?code= for the callback (as OAuth does).
     await page.goto(supabaseVerifyUrl(tokenHash, `${baseURL}/auth/callback`))
-    // The callback lands on "/", which sends a new account (no groups yet)
-    // on to the new-group form (#130).
-    await expect(page).toHaveURL(`${baseURL}/groups/new`)
     expect(new URL(callbacks[0]).searchParams.has('code')).toBe(true)
-    expect(sessionCookie(await context.cookies())).toBeTruthy()
-    // Auth, not just the cookie, says it's this user.
-    expect(await userOf(await context.cookies())).toBe(email)
-
-    // A code is single-use.
-    await page.goto(callbacks[0])
     await expect(page).toHaveURL(/\/sign-in\?error=link$/)
+    expect(sessionCookie(await context.cookies())).toBeUndefined()
   })
 
   test('another device: a token_hash link signs in only after the confirm button', async ({

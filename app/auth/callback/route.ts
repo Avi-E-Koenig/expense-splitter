@@ -1,4 +1,9 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import {
+  EMAIL_FLOW_COOKIE,
+  EMAIL_FLOW_PATH,
+  openEmailFlow,
+} from '@/lib/auth/email-flow'
 import { parseLinkQuery } from '@/lib/auth/email-link'
 import {
   FIXED_VERIFIER,
@@ -22,7 +27,9 @@ import { createRouteClient } from '@/lib/supabase/server'
 /**
  * Where Supabase sends the user back (the only URL on the prod allow-list).
  * - ?code=…               OAuth and same-browser PKCE links: exchanged here.
- *                          Only the browser holding the code verifier can.
+ *                          Only the browser holding the code verifier can,
+ *                          and an email flow's only with its record
+ *                          (es-email-flow, #133).
  * - ?token_hash=…&type=…  email links that work on any device: NOT used on
  *                          GET (a mail scanner or a forged link would sign
  *                          someone in). Forwarded to /auth/confirm, where a
@@ -83,9 +90,21 @@ export async function GET(request: NextRequest) {
 
   // Named before the exchange, which writes cookie changes onto the request.
   const spentVerifiers = fixedVerifiers(request)
-  // No flow id: supabase-js reads the fixed <key>-code-verifier. The
-  // Google actions keep their verifier out of it, so a Google code can
-  // never be exchanged here, without the Google checks.
+  // No flow id: supabase-js reads the fixed <key>-code-verifier, which the
+  // browser can write. It is spent only if the email flow record opens
+  // against it (email-flow.ts): the Google actions keep their verifier out
+  // of the fixed key, and a Google verifier put back there by someone else
+  // has no record, so a Google code is never exchanged here, without the
+  // Google checks (#133). Refused: nothing is exchanged, and the record
+  // and the unproven verifier go, as after a failed exchange.
+  if (
+    !openEmailFlow(
+      request.cookies.get(EMAIL_FLOW_COOKIE)?.value,
+      request.cookies.getAll(),
+      authFlowSecretOf(process.env),
+    )
+  )
+    return emailSpent(expire(failed(), spentVerifiers))
   try {
     const route = createRouteClient(request)
     const { data, error } = await route.supabase.auth.exchangeCodeForSession(
@@ -97,14 +116,14 @@ export async function GET(request: NextRequest) {
     const redirectType = (data as { redirectType?: string | null } | null)
       ?.redirectType
     const to = redirectType === 'recovery' ? '/update-password' : link.next
-    if (!error) return route.apply(redirect(to))
+    if (!error) return emailSpent(route.apply(redirect(to)))
   } catch {
     // Misconfiguration or a network failure: the same generic error.
   }
   // Failed: only the verifier this exchange used goes (spent either way).
   // No queued cookie is applied, so a session already in this browser
   // stays as it was.
-  return expire(failed(), spentVerifiers)
+  return emailSpent(expire(failed(), spentVerifiers))
 }
 
 type Redirect = (path: string) => NextResponse
@@ -113,6 +132,15 @@ type Redirect = (path: string) => NextResponse
 function spent(response: NextResponse) {
   response.cookies.set(GOOGLE_FLOW_COOKIE, '', {
     path: GOOGLE_FLOW_PATH,
+    maxAge: 0,
+  })
+  return response
+}
+
+/** The email flow record is read once too: deleted with its own path. */
+function emailSpent(response: NextResponse) {
+  response.cookies.set(EMAIL_FLOW_COOKIE, '', {
+    path: EMAIL_FLOW_PATH,
     maxAge: 0,
   })
   return response

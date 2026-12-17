@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EMAIL_FLOW_MAX_AGE, openEmailFlow } from '@/lib/auth/email-flow'
 
 const auth = {
   signOut: vi.fn(),
@@ -8,16 +9,23 @@ const auth = {
   updateUser: vi.fn(),
   reauthenticate: vi.fn(),
   refreshSession: vi.fn(),
+  signUp: vi.fn(),
+  resetPasswordForEmail: vi.fn(),
 }
 vi.mock('@/lib/supabase/server', () => ({
   createActionClient: async () => ({ auth }),
 }))
 const jar = new Map<string, string>()
 const deleted: string[] = []
+const sets: { name: string; value: string; options: object }[] = []
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     getAll: () => [...jar].map(([name, value]) => ({ name, value })),
     delete: (name: string) => deleted.push(name),
+    set: (name: string, value: string, options: object) => {
+      sets.push({ name, value, options })
+      jar.set(name, value)
+    },
   }),
   headers: async () => new Headers({ host: 'localhost:3000' }),
 }))
@@ -27,7 +35,8 @@ vi.mock('next/navigation', () => ({
   },
 }))
 
-const { saveGuest, signOut, updatePassword } = await import('./actions')
+const { requestReset, saveGuest, signOut, signUp, updatePassword } =
+  await import('./actions')
 
 const PASSWORD = 'a-new-password-1'
 function form(extra: Record<string, string> = {}) {
@@ -425,5 +434,112 @@ describe('saveGuest (#18): a guest asks to save their demo', () => {
     auth.updateUser.mockRejectedValue(new Error('boom'))
     const state = await saveGuest({ email: '' }, guestForm())
     expect(state.message).toMatch(/went wrong on our side/)
+  })
+})
+
+// #133: every email PKCE flow start records the fixed verifier supabase-js
+// wrote, so the callback's generic ?code= exchange can tell it from one
+// put there by anyone else.
+describe('the email flow record (#133)', () => {
+  // A throwaway test value, not a real secret.
+  const SECRET = 'test-auth-flow-secret-0123456789abcdef'
+  const FIXED = 'sb-x-auth-token-code-verifier'
+  const VERIFIER = 'base64-ZW1haWw'
+  // What supabase-js does when an email flow starts: the verifier goes
+  // into the fixed key (and its own slot) before Auth is asked.
+  const writesVerifier = (result: unknown) => async () => {
+    jar.set(FIXED, VERIFIER)
+    jar.set('sb-x-auth-token-flow-f1-code-verifier', VERIFIER)
+    return result
+  }
+  const fields = (extra: Record<string, string>) => {
+    const data = new FormData()
+    for (const [k, v] of Object.entries(extra)) data.set(k, v)
+    return data
+  }
+  const record = () => sets.find((c) => c.name === 'es-email-flow')
+
+  beforeEach(async () => {
+    jar.clear()
+    sets.length = 0
+    vi.stubEnv('AUTH_FLOW_SECRET', SECRET)
+    const ok = writesVerifier({ data: {}, error: null })
+    auth.signUp.mockImplementation(ok)
+    auth.resetPasswordForEmail.mockImplementation(ok)
+    auth.updateUser.mockImplementation(ok)
+    auth.getUser.mockResolvedValue({
+      data: { user: { id: 'guest-a', is_anonymous: true } },
+      error: null,
+    })
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  const starts = {
+    'sign-up': () =>
+      signUp(
+        { email: '' },
+        fields({
+          email: 'new@example.com',
+          password: 'a-new-password-1',
+          captcha_token: 't',
+        }),
+      ),
+    'a reset request': () =>
+      requestReset(
+        { email: '' },
+        fields({ email: 'new@example.com', captcha_token: 't' }),
+      ),
+    'a guest’s email save': () =>
+      saveGuest(
+        { email: '' },
+        fields({ email: 'new@example.com', user: 'guest-a' }),
+      ),
+  }
+
+  it.each(Object.entries(starts))(
+    '%s seals a record over the fixed verifier, httpOnly and scoped to the callback',
+    async (_n, start) => {
+      expect(await start()).toMatchObject({ sent: true })
+      const set = record()
+      expect(set?.options).toMatchObject({
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/auth/callback',
+        maxAge: EMAIL_FLOW_MAX_AGE,
+      })
+      const cookies = [...jar].map(([name, value]) => ({ name, value }))
+      expect(openEmailFlow(set?.value, cookies, SECRET)).toBe(true)
+      // Over this verifier only.
+      const swapped = cookies.map((c) =>
+        c.name === FIXED ? { ...c, value: 'base64-Z29vZ2xl' } : c,
+      )
+      expect(openEmailFlow(set?.value, swapped, SECRET)).toBe(false)
+    },
+  )
+
+  it.each(Object.entries(starts))(
+    '%s refused by Auth: no record',
+    async (_n, start) => {
+      // Even with a verifier still in the jar: an error never seals.
+      const refused = writesVerifier({
+        data: {},
+        error: {
+          name: 'AuthApiError',
+          status: 500,
+          code: 'unexpected_failure',
+        },
+      })
+      auth.signUp.mockImplementation(refused)
+      auth.resetPasswordForEmail.mockImplementation(refused)
+      auth.updateUser.mockImplementation(refused)
+      await start()
+      expect(record()).toBeUndefined()
+    },
+  )
+
+  it('without AUTH_FLOW_SECRET: sent, but no record', async () => {
+    vi.stubEnv('AUTH_FLOW_SECRET', '')
+    expect(await starts['a reset request']()).toMatchObject({ sent: true })
+    expect(record()).toBeUndefined()
   })
 })

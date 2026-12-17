@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { sealEmailFlow } from '@/lib/auth/email-flow'
 import { type GoogleFlow, sealGoogleFlow } from '@/lib/auth/google-flow'
 
 type Write = { name: string; value: string; options: object }
@@ -46,6 +47,20 @@ const { GET } = await import('./route')
 
 const HASH = 'pkce_' + 'a1'.repeat(28)
 
+// The email PKCE flow (#133): the fixed verifier an email action left and
+// the record it sealed over it.
+// A throwaway test value, not a real secret.
+const EMAIL_SECRET = 'test-auth-flow-secret-0123456789abcdef'
+const FIXED = 'sb-x-auth-token-code-verifier'
+const FIXED_VALUE = 'base64-ZW1haWw'
+const emailRecord = (value = FIXED_VALUE) =>
+  `es-email-flow=${encodeURIComponent(
+    sealEmailFlow({ name: FIXED, value }, EMAIL_SECRET),
+  )}`
+/** An email flow's cookies (and any others). */
+const EMAIL = (...more: string[]) =>
+  [emailRecord(), `${FIXED}=${FIXED_VALUE}`, ...more].join('; ')
+
 /** Names of cookies a response expires (Max-Age=0, Path=/). */
 const expired = (res: Response) =>
   res.headers
@@ -87,8 +102,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 
 describe('GET /auth/callback', () => {
+  beforeEach(() => vi.stubEnv('AUTH_FLOW_SECRET', EMAIL_SECRET))
+
   it('exchanges a PKCE code, sets the session and goes to next', async () => {
-    const { to, res } = await get('?code=abc&next=%2Fgroups%2Fx%3Ftab%3D1')
+    const { to, res } = await get(
+      '?code=abc&next=%2Fgroups%2Fx%3Ftab%3D1',
+      EMAIL(),
+    )
     expect(exchangeCodeForSession).toHaveBeenCalledWith(
       'abc',
       undefined,
@@ -103,18 +123,21 @@ describe('GET /auth/callback', () => {
       data: { redirectType: 'recovery' },
       error: null,
     })
-    const { to } = await get('?code=abc&next=%2Fgroups')
+    const { to } = await get('?code=abc&next=%2Fgroups', EMAIL())
     expect(to.pathname).toBe('/update-password')
   })
 
   it('ignores a caller-supplied type=recovery on a code', async () => {
-    const { to } = await get('?code=abc&type=recovery')
+    const { to } = await get('?code=abc&type=recovery', EMAIL())
     expect(to.pathname).toBe('/')
   })
 
   it('goes home when next is unsafe', async () => {
     for (const next of ['//evil.example', 'https://evil.example', '/a/..//e']) {
-      const { to } = await get(`?code=abc&next=${encodeURIComponent(next)}`)
+      const { to } = await get(
+        `?code=abc&next=${encodeURIComponent(next)}`,
+        EMAIL(),
+      )
       expect(to.pathname).toBe('/')
     }
   })
@@ -150,7 +173,7 @@ describe('GET /auth/callback', () => {
     exchangeCodeForSession.mockResolvedValueOnce({ error: new Error('bad') })
     exchangeCodeForSession.mockRejectedValueOnce(new Error('network'))
     for (let i = 0; i < 2; i++) {
-      const { to } = await get('?code=abc&next=%2Fgroups')
+      const { to } = await get('?code=abc&next=%2Fgroups', EMAIL())
       expect(to.pathname).toBe('/sign-in')
       expect(to.searchParams.get('next')).toBe('/groups')
     }
@@ -171,16 +194,76 @@ describe('GET /auth/callback', () => {
     })
     const { res } = await get(
       '?code=abc',
-      [
-        'sb-x-auth-token-code-verifier=v',
+      EMAIL(
         `${VERIFIER}=w`,
         'sb-x-auth-token-flows-code-verifier=i',
         'sb-x-auth-token=s',
-      ].join('; '),
+      ),
     )
     expect(res.cookies.getAll().map((c) => [c.name, c.value])).toEqual([
-      ['sb-x-auth-token-code-verifier', ''],
+      [FIXED, ''],
+      ['es-email-flow', ''],
     ])
+  })
+
+  it('exchanges once and spends the email flow record (its own path)', async () => {
+    const { res } = await get('?code=abc', EMAIL())
+    expect(exchangeCodeForSession).toHaveBeenCalledTimes(1)
+    const record = res.headers
+      .getSetCookie()
+      .find((h) => h.startsWith('es-email-flow='))
+    expect(record).toMatch(/Max-Age=0/)
+    expect(record).toMatch(/Path=\/auth\/callback/)
+  })
+
+  // #133: the fixed verifier is browser-writable. Without a record that
+  // opens over it, a ?code= is never exchanged.
+  describe('a ?code= without an email flow record that opens', () => {
+    it.each([
+      ['no record', `${FIXED}=${FIXED_VALUE}`],
+      [
+        'a Google verifier substituted into the fixed cookie',
+        [emailRecord(), `${FIXED}=base64-Z29vZ2xl`].join('; '),
+      ],
+      [
+        'a record sealed under another secret',
+        [
+          `es-email-flow=${encodeURIComponent(
+            sealEmailFlow(
+              { name: FIXED, value: FIXED_VALUE },
+              'another-secret-0123456789abcdefghij',
+            ),
+          )}`,
+          `${FIXED}=${FIXED_VALUE}`,
+        ].join('; '),
+      ],
+      ['a record without its verifier', emailRecord()],
+      [
+        'a forged record',
+        `es-email-flow=${encodeURIComponent('{"exp":1,"mac":"00"}')}; ${FIXED}=${FIXED_VALUE}`,
+      ],
+    ])('%s: refused, nothing exchanged', async (_n, cookie) => {
+      const { to, res } = await get(
+        '?code=abc&next=%2Fgroups',
+        `${cookie}; sb-x-auth-token=s`,
+      )
+      expect(exchangeCodeForSession).not.toHaveBeenCalled()
+      expect(to.pathname).toBe('/sign-in')
+      expect([...to.searchParams]).toEqual([
+        ['error', 'link'],
+        ['next', '/groups'],
+      ])
+      // The session stays; the unproven verifier and the record go.
+      expect(res.cookies.get('sb-x-auth-token')).toBeUndefined()
+      expect(expired(res)).toEqual(cookie.includes(FIXED) ? [FIXED] : [])
+    })
+
+    it('without AUTH_FLOW_SECRET: refused', async () => {
+      vi.stubEnv('AUTH_FLOW_SECRET', '')
+      const { to } = await get('?code=abc', EMAIL())
+      expect(exchangeCodeForSession).not.toHaveBeenCalled()
+      expect(to.pathname).toBe('/sign-in')
+    })
   })
 
   it('redirects to the canonical origin in production', async () => {
