@@ -3,7 +3,12 @@ import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { DashboardSkeleton } from '../_components/dashboard-skeleton'
-import { currentUserId, isGuest, loadDashboard } from '@/lib/dashboard/queries'
+import {
+  currentUserId,
+  isGuest,
+  loadDashboard,
+  loadSmallBalanceThreshold,
+} from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
 import {
   applyFilters,
@@ -130,6 +135,10 @@ async function Dashboard({
   // Payments need checked balances (one per member, summing to zero).
   const settleCtx =
     balances && settleContext(dashboard, userId, you?.id, locale)
+  // The suggestions' "small balance" line (#123): read only when they show.
+  const smallBalanceMinor = settleCtx
+    ? await loadSmallBalanceThreshold(group.currency)
+    : null
 
   // Source order is the reading order: your position first, then the
   // members, then activity, then the charts. From lg up, activity moves to the wide left
@@ -166,6 +175,7 @@ async function Dashboard({
             members={members}
             balances={balances}
             suggestions={settleCtx ? activity : null}
+            smallBalanceMinor={smallBalanceMinor}
           />
         </div>
         <div className="space-y-6 lg:col-start-1 lg:row-start-1">

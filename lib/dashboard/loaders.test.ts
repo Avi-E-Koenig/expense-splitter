@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const log: string[] = []
 let claim: { promise: Promise<void>; release: () => void }
 let claimAnswer: { data: unknown; error: { message: string } | null }
+const fxCalls: unknown[] = []
+let fxAnswer: () => { data: unknown; error: { message: string } | null }
 
 function deferred() {
   let release!: () => void
@@ -20,7 +22,11 @@ const client = {
       data: { claims: { sub: 'u1', is_anonymous: false } },
     }),
   },
-  rpc: async (fn: string) => {
+  rpc: async (fn: string, args?: unknown) => {
+    if (fn === 'fx_pair') {
+      fxCalls.push(args)
+      return fxAnswer()
+    }
     log.push(`rpc:${fn}`)
     await claim.promise
     log.push(`done:${fn}`)
@@ -69,13 +75,20 @@ const LOADERS: Record<string, () => Promise<unknown>> = {
   isGroupOwner: () => queries.isGroupOwner(GROUP),
 }
 
-/** The exports that read no group data. */
-const NOT_LOADERS = ['currentUserId', 'isGuest', 'claimMemberLinks']
+/** The exports that read no group data (fx_pair reads market rates). */
+const NOT_LOADERS = [
+  'currentUserId',
+  'isGuest',
+  'claimMemberLinks',
+  'loadSmallBalanceThreshold',
+]
 
 beforeEach(() => {
   log.length = 0
   claim = deferred()
   claimAnswer = { data: [], error: null }
+  fxCalls.length = 0
+  fxAnswer = () => ({ data: null, error: null })
 })
 
 describe('the /groups loaders', () => {
@@ -129,5 +142,44 @@ describe('claimMemberLinks', () => {
       'claim_member_links failed:',
       'unexpected result',
     )
+  })
+})
+
+describe('loadSmallBalanceThreshold (#123)', () => {
+  const HOUR = 60 * 60 * 1000
+  const pair = (rate: string, updatedHoursAgo: number) => {
+    const updated = Date.now() - updatedHoursAgo * HOUR
+    return {
+      rate,
+      provider_updated_at: new Date(updated).toISOString(),
+      next_update_at: new Date(updated + 24 * HOUR).toISOString(),
+    }
+  }
+
+  it('is 1 USD in a USD group, without reading a rate', async () => {
+    await expect(queries.loadSmallBalanceThreshold('USD')).resolves.toBe(100n)
+    expect(fxCalls).toEqual([])
+  })
+
+  it('reads fx_pair from USD to the group currency and uses a fresh pair', async () => {
+    fxAnswer = () => ({ data: pair('0.8543', 1), error: null })
+    await expect(queries.loadSmallBalanceThreshold('EUR')).resolves.toBe(86n)
+    expect(fxCalls).toEqual([{ p_from: 'USD', p_to: 'EUR' }])
+  })
+
+  it('shows every balance (null) for a stale, missing or malformed pair, or a failed read', async () => {
+    const answers = [
+      () => ({ data: pair('0.85', 48), error: null }),
+      () => ({ data: null, error: null }),
+      () => ({ data: { rate: 'abc' }, error: null }),
+      () => ({ data: null, error: { message: 'boom' } }),
+      () => {
+        throw new Error('network')
+      },
+    ]
+    for (const answer of answers) {
+      fxAnswer = answer
+      await expect(queries.loadSmallBalanceThreshold('EUR')).resolves.toBeNull()
+    }
   })
 })

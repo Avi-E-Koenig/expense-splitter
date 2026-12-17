@@ -11,7 +11,6 @@ import {
   comparison,
   paymentsFor,
   settlePlan,
-  SMALL_BALANCE_MINOR,
   type SettlePlan,
   type Suggestion,
 } from '@/lib/settlements/suggest'
@@ -33,11 +32,17 @@ export function SettleSuggestions({
   members,
   balances,
   activity,
+  smallBalanceMinor,
 }: {
   group: Group
   members: Member[]
   balances: Map<string, Balance>
   activity: readonly ActivityItem[]
+  /**
+   * Below this (group minor units) a payment is a small balance; null
+   * shows every balance (lib/settlements/suggest.ts smallBalanceThreshold).
+   */
+  smallBalanceMinor: bigint | null
 }) {
   const locale = useNumberLocale()
   const plan = useMemo(
@@ -49,9 +54,9 @@ export function SettleSuggestions({
           net: balances.get(m.id)?.net ?? 0n,
         })),
         activity,
-        group.currency,
+        smallBalanceMinor,
       ),
-    [members, balances, activity, group.currency],
+    [members, balances, activity, smallBalanceMinor],
   )
   const settled = plan?.settled ?? false
   const announcement = useSettledAnnouncement(settled)
@@ -88,17 +93,12 @@ export function SettleSuggestions({
               ))}
             </ol>
           )}
-          {plan.small.length > 0 && (
+          {smallBalanceMinor !== null && plan.small.length > 0 && (
             <div>
               <h3 className="text-sm font-semibold">Small balances left</h3>
               <p className="text-xs text-text-secondary">
-                Under{' '}
-                {money(
-                  SMALL_BALANCE_MINOR[group.currency] ?? 0n,
-                  group.currency,
-                  locale,
-                )}{' '}
-                each: not suggested, but you can still record them.
+                Under {money(smallBalanceMinor, group.currency, locale)} each:
+                not suggested, but you can still record them.
               </p>
               <ul className="mt-2 space-y-2">
                 {plan.small.map((s) => (

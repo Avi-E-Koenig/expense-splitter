@@ -244,6 +244,7 @@ function Page({
         members={members}
         balances={balances}
         suggestions={settle ? activity : null}
+        smallBalanceMinor={100n}
       />
       {settle && <SettleNets />}
       {entryButtons && <AddExpenseButton id="main-add" />}

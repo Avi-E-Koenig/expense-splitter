@@ -120,8 +120,8 @@ test('the owner sees a deleted member marked in past activity', async ({
   const rows = parseCsvStrict(
     (await readFile((await file.path())!)).toString('utf8').slice(1),
   )
-  expect(rows[0].slice(5)).toEqual(['Paid by', 'Split type', 'Avery', BLAKE])
-  expect(rows[1][5]).toBe(BLAKE)
+  expect(rows[0].slice(6)).toEqual(['Paid by', 'Split type', 'Avery', BLAKE])
+  expect(rows[1][6]).toBe(BLAKE)
 
   // Still a name-only member: choosable in a new expense, marked, but not
   // ticked in the default split (Avi, 2026-12-16).

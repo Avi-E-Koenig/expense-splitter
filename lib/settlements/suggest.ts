@@ -6,35 +6,44 @@
  * affects the ledger, validation or what may be deleted.
  */
 import type { ActivityItem } from '@/lib/dashboard/rows'
-import type { CurrencyCode } from '@/lib/money/currencies'
+import { rateStatus } from '@/lib/fx/policy'
+import { storedRate, type FxQuote } from '@/lib/fx/quote'
+import { minorUnits, type CurrencyCode } from '@/lib/money/currencies'
 import { MAX_ABS_AMOUNT_MINOR } from '@/lib/money/decimal'
 import { directDebts, simplify } from '@/lib/money/simplify'
 import type { Debt } from '@/lib/money/settle-types'
 
+/** 1 USD in cents: a USD group's threshold needs no rate. */
+const USD_SMALL_BALANCE_MINOR = 100n
+
 /**
- * Below this a payment is a "small balance left", not a suggestion.
+ * Below this a payment is a "small balance left", not a suggestion, in the
+ * group currency's minor units; null shows every balance. Display only.
+ *
  * Spec #26: "Balances under the USD-1 equivalent show as 'small balance
- * left' (all shown if no fresh rate), still settleable." USD needs no
- * rate: 1 USD is 100 cents. The others need a fresh USD rate, which the
- * page doesn't have until multi-currency (#12): null, so every balance
- * shows. Display only.
+ * left' (all shown if no fresh rate), still settleable." docs/fx.md §7
+ * (story 110): a FRESH USD pair only.
+ *
+ * - USD: 100 cents.
+ * - Another currency: `usdPair` is fx_pair('USD', currency), "1 USD =
+ *   rate currency" (for a USD base that is the stored leg itself, never
+ *   rounded). Fresh at `now` (lib/fx/policy.ts): the smallest whole minor
+ *   amount that isn't under 1 USD, ceil(rate × 10^minor units). A balance
+ *   is small exactly when it is under 1 USD at that rate: for a whole
+ *   amount x, x < rate × 10^e ⇔ x < ceil(rate × 10^e). So €0.8543 = $1
+ *   gives 86 cents: €0.85 is small, €0.86 isn't.
+ * - Stale or missing pair: null.
  */
-export const SMALL_BALANCE_MINOR: Readonly<
-  Record<CurrencyCode, bigint | null>
-> = {
-  USD: 100n,
-  EUR: null,
-  GBP: null,
-  JPY: null,
-  CAD: null,
-  AUD: null,
-  CHF: null,
-  CNY: null,
-  INR: null,
-  MXN: null,
-  KRW: null,
-  KWD: null,
-  BHD: null,
+export function smallBalanceThreshold(
+  currency: CurrencyCode,
+  usdPair: FxQuote | null,
+  now: Date,
+): bigint | null {
+  if (currency === 'USD') return USD_SMALL_BALANCE_MINOR
+  if (usdPair === null || rateStatus(usdPair, now) !== 'fresh') return null
+  const { num, den } = storedRate(usdPair.rate)
+  const scaled = num * 10n ** BigInt(minorUnits(currency))
+  return (scaled + den - 1n) / den
 }
 
 export interface PlanMember {
@@ -90,7 +99,8 @@ export function ledgerEdges(activity: readonly ActivityItem[]): Debt[] {
 export function settlePlan(
   members: readonly PlanMember[],
   activity: readonly ActivityItem[],
-  currency: CurrencyCode,
+  /** smallBalanceThreshold's answer: null shows every balance. */
+  threshold: bigint | null,
 ): SettlePlan | null {
   let steps: Debt[]
   let direct: Debt[]
@@ -100,7 +110,6 @@ export function settlePlan(
   } catch {
     return null
   }
-  const threshold = SMALL_BALANCE_MINOR[currency]
   const suggestions: Suggestion[] = []
   const small: Suggestion[] = []
   for (const step of steps) {
