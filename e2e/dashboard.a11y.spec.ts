@@ -105,3 +105,54 @@ for (const scheme of SCHEMES) {
     })
   }
 }
+
+/**
+ * Every visible control smaller than 44 × 44 px (spec 123). Not counted:
+ * links inside running text (display: inline, WCAG 2.5.5's inline
+ * exception), the chart's marks (one tab stop; their values are also in
+ * the breakdown and the activity list), visually hidden inputs whose
+ * label is the target, and the skip link until it is focused.
+ */
+async function smallTargets(page: Page) {
+  return page.evaluate(() => {
+    const out = new Set<string>()
+    const controls = document.querySelectorAll<HTMLElement>(
+      'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=radio], [role=checkbox], [role=tab]',
+    )
+    for (const el of controls) {
+      if (el.closest('svg, [inert]')) continue
+      if (!el.checkVisibility()) continue
+      if (getComputedStyle(el).display === 'inline') continue
+      if (el.matches('.sr-only, .sr-only *')) continue
+      if (el instanceof HTMLInputElement && el.closest('label')) continue
+      const r = el.getBoundingClientRect()
+      if (r.width <= 1 || r.height <= 1) continue
+      if (r.width < 44 || r.height < 44) {
+        const name = (el.getAttribute('aria-label') ?? el.textContent ?? '')
+          .trim()
+          .slice(0, 40)
+        out.add(
+          `${el.tagName} "${name}" ${Math.round(r.width)}×${Math.round(r.height)}`,
+        )
+      }
+    }
+    return [...out]
+  })
+}
+
+test('375px: every control is a 44px touch target (spec 123)', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await open(page, baseURL, 'grp_japan_2024')
+  await expect(
+    page.getByRole('region', { name: 'Member balances' }),
+  ).toBeVisible()
+  expect(await smallTargets(page), 'the group page').toEqual([])
+  await expandEverything(page)
+  expect(await smallTargets(page), 'rows and the group list open').toEqual([])
+  await page.locator('#add-expense-button-mobile').click()
+  await expect(page.getByLabel('Amount', { exact: true })).toBeFocused()
+  expect(await smallTargets(page), 'Add expense open').toEqual([])
+})

@@ -52,7 +52,7 @@ export function NavDisclosure({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm lg:hidden"
+        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm lg:hidden"
       >
         <span className="min-w-0">
           <span className="text-text-secondary">Groups: </span>
