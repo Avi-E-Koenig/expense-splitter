@@ -15,6 +15,51 @@
     var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
 }
 
+/* Metric-matched fallbacks (#168), used until the web fonts load. next/font's
+   own fallback reads local(Arial) only, so a device without Arial (Linux,
+   Android) fell back to a wider system font: a guest's header wrapped at
+   375px, then unwrapped when Manrope arrived, and the page shifted.
+   Liberation Sans and Arimo share Arial's metrics, so the same overrides
+   fit them; Roboto and Helvetica are within about 0.2% of Arial's average
+   width. The overrides are next/font's own formula: Manrope's average
+   latin width over Arial's (regular and bold apart), ascent and descent
+   divided by that size-adjust. Plex Mono keeps next/font's values. */
+@font-face {
+  font-family: 'Manrope Metric Fallback';
+  font-weight: 100 500;
+  src:
+    local('Arial'), local('ArialMT'), local('Liberation Sans'),
+    local('LiberationSans'), local('Arimo'), local('Helvetica'),
+    local('Roboto'), local('Roboto-Regular');
+  ascent-override: 103.31%;
+  descent-override: 29.07%;
+  line-gap-override: 0%;
+  size-adjust: 103.19%;
+}
+@font-face {
+  font-family: 'Manrope Metric Fallback';
+  font-weight: 600 900;
+  src:
+    local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+    local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold'),
+    local('Helvetica Bold'), local('Roboto Bold'), local('Roboto-Bold');
+  ascent-override: 105.39%;
+  descent-override: 29.66%;
+  line-gap-override: 0%;
+  size-adjust: 101.15%;
+}
+@font-face {
+  font-family: 'Plex Mono Metric Fallback';
+  src:
+    local('Arial'), local('ArialMT'), local('Liberation Sans'),
+    local('LiberationSans'), local('Arimo'), local('Helvetica'),
+    local('Roboto'), local('Roboto-Regular');
+  ascent-override: 76.16%;
+  descent-override: 20.43%;
+  line-gap-override: 0%;
+  size-adjust: 134.59%;
+}
+
 /* dark: matches exactly when tokens.css switches to its dark palette:
    a manual data-theme="dark", or a dark OS unless light was chosen. */
 @custom-variant dark {
