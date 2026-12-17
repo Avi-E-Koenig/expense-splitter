@@ -168,13 +168,13 @@ flowchart LR
 
 ## Testing
 
-Counts from the release run of `main` at `07ba781` (2026-12-17, [run 50058617430](https://github.com/Avi-E-Koenig/expense-splitter/actions/runs/50058617430)):
+Counts from the release run of `main` at `5339765` (2026-12-17, [run 50086971417](https://github.com/Avi-E-Koenig/expense-splitter/actions/runs/50086971417)):
 
 | Kind                           | Count                                    | What they cover                                                                                                                        |
 | ------------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit and component (Vitest)    | 2,804 in 141 files                       | Money as properties with fast-check (allocations sum to the total, zero-sum balances, tie-breaks, 0/2/3-decimal currencies), FX, forms |
-| Database (Vitest, local stack) | 1,083 in 25 files                        | Write functions and RLS called as real users: forged amounts, cross-group access, replays, concurrency, limits, rebases, TS vs SQL     |
-| End-to-end, full stack         | 275 in Chromium                          | Guest, sign-up, reset, Google (stubbed), entry, edits, settling, filters, charts, rebase, account deletion, axe on each state          |
+| Unit and component (Vitest)    | 2,953 in 146 files                       | Money as properties with fast-check (allocations sum to the total, zero-sum balances, tie-breaks, 0/2/3-decimal currencies), FX, forms |
+| Database (Vitest, local stack) | 1,094 in 25 files                        | Write functions and RLS called as real users: forged amounts, cross-group access, replays, concurrency, limits, rebases, TS vs SQL     |
+| End-to-end, full stack         | 292 in Chromium                          | Guest, sign-up, reset, Google (stubbed), entry, edits, settling, filters, charts, rebase, account deletion, axe on each state          |
 | End-to-end, browser only       | 104 runs in Chromium, Firefox and WebKit | Landing, theme without a flash, Turnstile, keyboard paths, reflow at 320px with 200% text                                              |
 | Hosted acceptance              | 1 spec per release, on staging           | Confirmation, sign-in, password rules and reset against real hosted Auth                                                               |
 
