@@ -293,6 +293,7 @@ describe('an expense in another currency (#165)', () => {
       staleAtSave: true,
       // No epoch on an older read, before any rebase: today's.
       onward: { num: 1n, den: 1n },
+      sameEpoch: true,
     })
     // A round trip (USD→EUR→USD): the codes match, the epochs don't.
     const trip = {
@@ -313,6 +314,20 @@ describe('an expense in another currency (#165)', () => {
     })
     // No epoch on the row after a rebase: unknown, never assumed.
     expect(keptRate(eur, trip)?.onward).toBeNull()
+    // Directness is the epochs', not the product's: an exact reciprocal
+    // round trip multiplies to 1 and is still a change (#173).
+    const reciprocal = {
+      ...trip,
+      rebases: [
+        { epoch: 2, from: 'EUR' as const, to: 'USD' as const, rate: '1.25' },
+        { epoch: 1, from: 'USD' as const, to: 'EUR' as const, rate: '0.8' },
+      ],
+    }
+    const back = keptRate({ ...eur, fxEpoch: 0 }, reciprocal)!
+    expect(back.onward).toEqual({ num: 1n, den: 1n })
+    expect(back.sameEpoch).toBe(false)
+    expect(keptRate({ ...eur, fxEpoch: 2 }, reciprocal)?.sameEpoch).toBe(true)
+    expect(keptRate(eur, trip)?.sameEpoch).toBe(false)
     // An older read without a quote currency: the group's.
     const { fxQuote: _q, fx: _f, ...bare } = eur
     void _q

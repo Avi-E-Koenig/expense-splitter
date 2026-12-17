@@ -6,6 +6,7 @@ import {
   rateError,
   rateView,
   storedRate,
+  keptIsDirect,
   onwardRate,
   type KeptRate,
   type QuoteState,
@@ -237,6 +238,7 @@ describe('rateView with an edit’s saved rate (#165)', () => {
     providerTs: null,
     staleAtSave: false,
     onward: { num: 1n, den: 1n },
+    sameEpoch: true,
   }
   const view = (over: Partial<Parameters<typeof rateView>[0]> = {}) =>
     rateView({
@@ -297,7 +299,9 @@ describe('rateView with an edit’s saved rate (#165)', () => {
 
   it('against a former group currency with an unknown chain (#20): no rate to today’s, nothing converted', () => {
     expect(
-      view({ kept: { ...kept, quote: 'GBP', onward: null } }),
+      view({
+        kept: { ...kept, quote: 'GBP', onward: null, sameEpoch: false },
+      }),
     ).toMatchObject({
       status: 'kept',
       rate: null,
@@ -315,7 +319,7 @@ describe('rateView with an edit’s saved rate (#165)', () => {
       0,
       2,
     )
-    const v = view({ kept: { ...kept, onward } })
+    const v = view({ kept: { ...kept, onward, sameEpoch: false } })
     expect(v).toMatchObject({
       status: 'kept',
       rate: null,
@@ -323,6 +327,26 @@ describe('rateView with an edit’s saved rate (#165)', () => {
       converted: 1814n, // 1814.4, half-even
     })
     expect(rateError(v)).toBeNull()
+  })
+
+  it('an exact-reciprocal round trip (USD→EUR 0.8, back at 1.25) is still a currency change, though the product is 1 (#173)', () => {
+    const onward = onwardRate(
+      [
+        { epoch: 2, rate: '1.25' },
+        { epoch: 1, rate: '0.8' },
+      ],
+      0,
+      2,
+    )
+    expect(onward).toEqual({ num: 1n, den: 1n })
+    const k = { ...kept, onward, sameEpoch: false }
+    expect(keptIsDirect(k, 'USD')).toBe(false)
+    expect(view({ kept: k })).toMatchObject({
+      status: 'kept',
+      rate: null,
+      stored: 1680n,
+      converted: 1680n,
+    })
   })
 
   it('onwardRate: 1 for the same epoch, null for a missing step', () => {

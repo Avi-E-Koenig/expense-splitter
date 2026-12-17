@@ -1186,6 +1186,8 @@ describe('editing an expense', () => {
       p_split_type: 'equal',
       p_expense_id: dinner.id,
       p_expected_version: 2,
+      // The epoch it was reviewed against (#173).
+      p_expected_epoch: 0,
     })
     await act(async () =>
       resolve({
@@ -2199,6 +2201,195 @@ describe('editing the currency (#165, stories 86/88)', () => {
     )
   })
 
+  it('#173 r2 item 3: an exact-reciprocal round trip (USD→EUR 0.8, back at 1.25) still says the rate was converted onward', async () => {
+    nav.search = `edit=${id(31)}`
+    render(
+      <Page
+        activity={[izakaya()]}
+        splitTypes={ALL}
+        epoch={2}
+        rebases={[
+          { epoch: 2, from: 'EUR', to: 'USD', rate: '1.25' },
+          { epoch: 1, from: 'USD', to: 'EUR', rate: '0.8' },
+        ]}
+      />,
+    )
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent(
+        'Saved rate kept · Market rate · converted to USD after a currency change',
+      ),
+    )
+    expect(sheet()).toHaveTextContent('≈ $21.00')
+  })
+
+  it('#173 r2 item 1: the server refuses a save reviewed before a rebase; the notice shows, waits for the page, and the next save is reviewed', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'rebased',
+      epoch: 1,
+      currency: 'GBP',
+    })
+    nav.search = `edit=${museum.id}`
+    const { rerender } = render(<Page activity={[museum]} />)
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.5')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_expected_epoch: 0,
+      p_manual_rate: '1.5',
+    })
+    const notice = await screen.findByRole('group', {
+      name: 'Currency changed',
+    })
+    expect(notice).toHaveTextContent(
+      'The group’s currency changed to GBP while you were editing.',
+    )
+    await waitFor(() => expect(notice).toHaveFocus())
+    // The page doesn't have GBP yet: no continuing, no saving.
+    const go = within(notice).getByRole('button', { name: 'Continue editing' })
+    expect(go).toBeDisabled()
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(actions.update).toHaveBeenCalledTimes(1)
+    // The refreshed snapshot: GBP at epoch 1.
+    const rebased = { ...museum, groupAmount: 1250n }
+    rerender(
+      <Page
+        activity={[rebased]}
+        revision="6"
+        currency="GBP"
+        epoch={1}
+        rebases={[{ epoch: 1, from: 'USD', to: 'GBP', rate: '0.5' }]}
+      />,
+    )
+    await waitFor(() => expect(go).toBeEnabled())
+    await user.click(go)
+    // The USD rate is never reused against GBP.
+    expect(rateInput()).toHaveValue('')
+    await user.type(rateInput(), '0.9')
+    actions.update.mockReturnValue(new Promise(() => {}))
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(actions.update).toHaveBeenCalledTimes(2)
+    expect(lastArgs()).toMatchObject({
+      p_expected_epoch: 1,
+      p_manual_rate: '0.9',
+    })
+  })
+
+  it('#173 r2 item 2: an unconfirmed edit restored after a rebase is reviewed first; its typed rate is never reused', async () => {
+    const user = userEvent.setup()
+    const stored = {
+      p_group_id: group.id,
+      p_request_id: id(79),
+      p_amount_minor: '2000',
+      p_currency: 'EUR',
+      p_payer_member_id: ALEX,
+      p_participant_ids: [ALEX, BEN],
+      p_occurred_on: '2024-03-10',
+      p_category_id: FOOD,
+      p_description: 'Museum',
+      p_notes: null,
+      p_split_type: 'equal',
+      p_manual_rate: '1.5',
+      p_expense_id: museum.id,
+      p_expected_version: 1,
+      p_expected_epoch: 0,
+    }
+    localStorage.setItem(
+      `expense-splitter:edit-expense:${museum.id}:${ctx.userId}:${ctx.groupId}:${stored.p_request_id}`,
+      JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
+    )
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${museum.id}`
+    render(
+      <Page
+        activity={[{ ...museum, groupAmount: 1250n }]}
+        currency="GBP"
+        epoch={1}
+        rebases={[{ epoch: 1, from: 'USD', to: 'GBP', rate: '0.5' }]}
+      />,
+    )
+    const notice = await screen.findByRole('group', {
+      name: 'Currency changed',
+    })
+    // Untouched, but not retried before the review.
+    await user.click(
+      within(sheet()).getByRole('button', {
+        name: /^(Save changes|Try again)$/,
+      }),
+    )
+    expect(actions.update).not.toHaveBeenCalled()
+    await user.click(
+      within(notice).getByRole('button', { name: 'Continue editing' }),
+    )
+    // The USD rate is dropped: a new request, reviewed at epoch 1, with no
+    // typed rate (the saved one is kept, composed).
+    expect(rateInput()).toHaveValue('')
+    await user.click(
+      within(sheet()).getByRole('button', {
+        name: /^(Save changes|Try again)$/,
+      }),
+    )
+    expect(actions.update).toHaveBeenCalledTimes(1)
+    expect(lastArgs()).toMatchObject({ p_expected_epoch: 1 })
+    expect(lastArgs().p_request_id).not.toBe(stored.p_request_id)
+    expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+  })
+
+  it('#173 r2 item 2: an untouched restored edit with no typed rate retries under its own id after the review, so a committed one replays', async () => {
+    const user = userEvent.setup()
+    const stored = {
+      p_group_id: group.id,
+      p_request_id: id(80),
+      p_amount_minor: '4000',
+      p_currency: 'EUR',
+      p_payer_member_id: ALEX,
+      p_participant_ids: [ALEX, BEN],
+      p_occurred_on: '2024-03-10',
+      p_category_id: FOOD,
+      p_description: 'Museum',
+      p_notes: null,
+      p_split_type: 'equal',
+      p_expense_id: museum.id,
+      p_expected_version: 1,
+      p_expected_epoch: 0,
+    }
+    localStorage.setItem(
+      `expense-splitter:edit-expense:${museum.id}:${ctx.userId}:${ctx.groupId}:${stored.p_request_id}`,
+      JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
+    )
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${museum.id}`
+    render(
+      <Page
+        activity={[{ ...museum, groupAmount: 1250n }]}
+        currency="GBP"
+        epoch={1}
+        rebases={[{ epoch: 1, from: 'USD', to: 'GBP', rate: '0.5' }]}
+      />,
+    )
+    const notice = await screen.findByRole('group', {
+      name: 'Currency changed',
+    })
+    await user.click(
+      within(notice).getByRole('button', { name: 'Continue editing' }),
+    )
+    await user.click(
+      within(sheet()).getByRole('button', {
+        name: /^(Save changes|Try again)$/,
+      }),
+    )
+    expect(actions.update).toHaveBeenCalledWith(ctx.userId, {
+      ...stored,
+      p_expected_epoch: 1,
+    })
+  })
+
   /*
    * #173 review: the group's currency changing under an open editor, ×
    * what the draft holds, × the split. Every case asserts the preview, the
@@ -2208,7 +2399,7 @@ describe('editing the currency (#165, stories 86/88)', () => {
    * trip composes 1.08, not 1).
    */
   describe('the group currency changing mid-edit (#173)', () => {
-    type Change = 'none' | 'rebase' | 'round trip'
+    type Change = 'none' | 'rebase' | 'round trip' | 'reciprocal trip'
     type Held =
       'group currency' | 'own foreign kept' | 'typed rate' | 'switched'
     type Ccy = 'USD' | 'EUR' | 'JPY' | 'GBP'
@@ -2216,6 +2407,7 @@ describe('editing the currency (#165, stories 86/88)', () => {
       none: { ccy: 'USD', epoch: 0 },
       rebase: { ccy: 'EUR', epoch: 1 },
       'round trip': { ccy: 'USD', epoch: 2 },
+      'reciprocal trip': { ccy: 'USD', epoch: 2 },
     }
     const REBASES: Record<Change, RebaseStep[]> = {
       none: [],
@@ -2224,12 +2416,18 @@ describe('editing the currency (#165, stories 86/88)', () => {
         { epoch: 2, from: 'EUR', to: 'USD', rate: '1.2' },
         { epoch: 1, from: 'USD', to: 'EUR', rate: '0.9' },
       ],
+      // Exactly reciprocal: the product is 1, the epoch still moved.
+      'reciprocal trip': [
+        { epoch: 2, from: 'EUR', to: 'USD', rate: '1.25' },
+        { epoch: 1, from: 'USD', to: 'EUR', rate: '0.8' },
+      ],
     }
     // The composed rate since epoch 0, as num/den.
     const ONWARD: Record<Change, [bigint, bigint]> = {
       none: [1n, 1n],
       rebase: [9n, 10n],
       'round trip': [27n, 25n],
+      'reciprocal trip': [1n, 1n],
     }
     const MARKET: Record<string, string> = {
       'GBP>USD': '1.25',
@@ -2342,6 +2540,8 @@ describe('editing the currency (#165, stories 86/88)', () => {
           p_amount_minor: String(amount),
           p_split_type: type,
           ...(wireValues && { p_split_values: wireValues }),
+          // Reviewed against today's epoch (#173).
+          p_expected_epoch: target.epoch,
         },
         result: {
           expense_id: id(30),
@@ -2364,6 +2564,8 @@ describe('editing the currency (#165, stories 86/88)', () => {
           fx_quote_ccy: stored.quote,
           fx_epoch: stored.epoch,
           effective_group_amount_minor: String(g),
+          group_currency: target.ccy,
+          group_epoch: target.epoch,
           version: 3,
           shares: [ALEX, BEN].map((member_id, i) => ({
             member_id,
@@ -2374,18 +2576,19 @@ describe('editing the currency (#165, stories 86/88)', () => {
       }
     }
 
-    const CASES = (['none', 'rebase', 'round trip'] as const).flatMap(
-      (change) =>
-        (
-          [
-            'group currency',
-            'own foreign kept',
-            'typed rate',
-            'switched',
-          ] as const
-        ).flatMap((held) =>
-          (['equal', 'exact'] as const).map((type) => ({ change, held, type })),
-        ),
+    const CASES = (
+      ['none', 'rebase', 'round trip', 'reciprocal trip'] as const
+    ).flatMap((change) =>
+      (
+        [
+          'group currency',
+          'own foreign kept',
+          'typed rate',
+          'switched',
+        ] as const
+      ).flatMap((held) =>
+        (['equal', 'exact'] as const).map((type) => ({ change, held, type })),
+      ),
     )
 
     it.each(CASES)(
@@ -2460,6 +2663,19 @@ describe('editing the currency (#165, stories 86/88)', () => {
           await waitFor(() => expect(sheet()).toHaveTextContent(c.preview!))
         } else {
           expect(sheet()).not.toHaveTextContent('≈')
+        }
+        // A kept rate from an earlier epoch says it's converted onward,
+        // even when the codes match and the rates multiply to 1.
+        const keptOnward =
+          change !== 'none' &&
+          (held === 'own foreign kept' ||
+            (held === 'group currency' && c.target.ccy !== 'USD'))
+        if (keptOnward) {
+          expect(sheet()).toHaveTextContent(
+            `converted to ${c.target.ccy} after a currency change`,
+          )
+        } else {
+          expect(sheet()).not.toHaveTextContent('after a currency change')
         }
         await user.click(
           within(sheet()).getByRole('button', { name: 'Save changes' }),

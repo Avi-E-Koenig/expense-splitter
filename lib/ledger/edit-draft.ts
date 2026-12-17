@@ -113,6 +113,10 @@ export function keptRate(
     providerTs: item.fx?.providerTs ?? null,
     staleAtSave: item.fx?.staleAtSave ?? false,
     onward,
+    sameEpoch:
+      item.fxEpoch !== undefined
+        ? item.fxEpoch === current
+        : current === 0 && quote === ctx.currency,
   }
 }
 

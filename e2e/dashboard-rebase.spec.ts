@@ -239,3 +239,60 @@ test('a rebase under an open editor (#173): reviewed before any save, then compo
   await expect(page.locator('summary', { hasText: `${row}!` })).toBeVisible()
   await context.close()
 })
+
+test('a rebase in another tab before the save: the server refuses the typed rate, the editor asks for a review (#173)', async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ baseURL })
+  const page = await context.newPage()
+  await signInAs(context, baseURL, rebaser(4))
+  const group = rebaser(4).groups.grp_japan_2024!
+  const row = 'Izakaya dinner in Dotonbori'
+  const editor = page.getByRole('region', { name: 'Edit expense' })
+  await page.goto(`/groups/${group}`)
+  await expect(page).toHaveTitle(/Trip to Japan/)
+  await page.locator('summary', { hasText: row }).click()
+  await page.getByRole('button', { name: `Edit ${row}` }).click()
+  await expect(editor).toBeVisible()
+  // A JPY→USD rate, typed while the group is in USD.
+  await editor.getByRole('button', { name: 'Edit rate' }).click()
+  const rate = editor.getByLabel(/^Exchange rate/)
+  await rate.fill('0.007')
+
+  // Another tab moves the group to EUR; this page doesn't know yet.
+  const other = await context.newPage()
+  await other.goto(`/groups/${group}/settings`)
+  await section(other).getByLabel('New currency').selectOption('EUR')
+  await section(other).getByRole('button', { name: 'Preview' }).click()
+  await section(other).getByRole('button', { name: 'Change to EUR' }).click()
+  await expect(
+    section(other).getByText('The group’s currency is now EUR.'),
+  ).toBeVisible()
+  await other.close()
+
+  // Refused before anything is written: never read as JPY→EUR 0.007.
+  await editor.getByRole('button', { name: 'Save changes' }).click()
+  const notice = editor.getByRole('group', { name: 'Currency changed' })
+  await expect(notice).toContainText(
+    'The group’s currency changed to EUR while you were editing.',
+  )
+  await expect(notice).toBeFocused()
+  const go = notice.getByRole('button', { name: 'Continue editing' })
+  await expect(go).toBeEnabled()
+  // axe's document-title check flakes while a sheet re-renders (#139).
+  await expect(page).toHaveTitle(/Trip to Japan/)
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+  expect(violations, 'refused by the server').toEqual([])
+  await go.click()
+  await expect(notice).toBeHidden()
+  await expect(rate).toHaveValue('')
+  await rate.fill('0.006')
+  await editor.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor).toBeHidden()
+  // Saved against EUR at the rate typed for it: ¥42,600 × 0.006.
+  await expect(
+    page.locator('summary', { hasText: row }).getByText('≈ €255.60'),
+  ).toBeVisible()
+  await context.close()
+})

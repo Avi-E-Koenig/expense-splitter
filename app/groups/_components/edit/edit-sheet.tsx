@@ -233,18 +233,43 @@ function EditForm({ item }: { item: ExpenseItem }) {
     return () => api.releaseEditor(mine)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per editor
   }, [])
+  // The group’s currency as this draft was last reviewed against (#165).
+  // A rebase landing meanwhile (even a round trip back to the same code:
+  // the epoch moved) changes what every amount and rate means, and it
+  // doesn't bump the expense's version: the user reviews before saving.
+  // The page's snapshot, or newer: what the RPC said when it refused a
+  // save reviewed against an older epoch (GROUP_CURRENCY_CHANGED, #173),
+  // until the refreshed snapshot catches up.
+  const snapshotNow = {
+    currency: api.ctx.currency,
+    epoch: api.ctx.currencyEpoch ?? 0,
+  }
+  const [told, setTold] = useState<Reviewed | null>(null)
+  const catchingUp = told !== null && told.epoch > snapshotNow.epoch
+  const groupNow = catchingUp ? told : snapshotNow
+  const [reviewed, setReviewed] = useState<Reviewed>(snapshotNow)
+  const rebased =
+    reviewed.currency !== groupNow.currency || reviewed.epoch !== groupNow.epoch
   // An unconfirmed save of this expense (an earlier visit, a reload) comes
   // back as it was sent: saving retries it under the same id.
   useEffect(() => {
     const stored = store.read(api.ctx.userId, api.ctx.groupId)
     if (!stored) return
     const args = saveArgsOf(stored.args)
+    // What it was reviewed against (#173): its epoch, and that epoch's
+    // currency from the rebase list. A typed rate is bound to it, so after
+    // a rebase it is refused, never reused. A request stored before the
+    // epoch was sent: unknown, so reviewed again if the group ever rebased.
+    const was = reviewedOf(stored.args, api.ctx)
     // Its own currency, explicit (#165): never the group's of a later day.
     const restored: Draft = {
       ...draftFromRequest(args, api.ctx),
       ...(isCurrencyCode(args.p_currency) && { currency: args.p_currency }),
+      ...(args.p_manual_rate !== undefined &&
+        was.currency !== '' && { manualRateTo: was.currency }),
     }
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after hydration */
+    setReviewed(was)
     setSent({ args: stored.args, draft: restored })
     setDraft(restored)
     setExpected(stored.args.p_expected_version)
@@ -258,17 +283,6 @@ function EditForm({ item }: { item: ExpenseItem }) {
     if (conflict) conflictRef.current?.focus()
   }, [conflict])
 
-  // The group’s currency as this draft was last reviewed against (#165).
-  // A rebase landing meanwhile (even a round trip back to the same code:
-  // the epoch moved) changes what every amount and rate means, and it
-  // doesn't bump the expense's version: the user reviews before saving.
-  const groupNow = {
-    currency: api.ctx.currency,
-    epoch: api.ctx.currencyEpoch ?? 0,
-  }
-  const [reviewed, setReviewed] = useState(groupNow)
-  const rebased =
-    reviewed.currency !== groupNow.currency || reviewed.epoch !== groupNow.epoch
   const rebaseRef = useRef<HTMLDivElement>(null)
   const [rebaseFocus, setRebaseFocus] = useState(0)
   useEffect(() => {
@@ -295,7 +309,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
   const rate = editRateView(draft, ctx, base, quote)
 
   const build = (requestId: string, version: number): UpdateExpenseArgs =>
-    updateArgs(toRequest(draft, ctx, requestId), item.id, version)
+    updateArgs(
+      toRequest(draft, ctx, requestId),
+      item.id,
+      version,
+      reviewed.epoch,
+    )
 
   /**
    * The row as this request leaves it, or null when the draft's split
@@ -469,6 +488,16 @@ function EditForm({ item }: { item: ExpenseItem }) {
       api.closeEdit(editButtonId(item.id))
       return
     }
+    if (outcome.status === 'rebased') {
+      // Refused, never written: the notice says why, and the page catches
+      // up before the user can continue.
+      setTold({ epoch: outcome.epoch, currency: outcome.currency })
+      setReviewed((r) => (r.epoch === outcome.epoch ? { ...r, epoch: -1 } : r))
+      api.refresh()
+      setRebaseFocus((n) => n + 1)
+      api.announce(`Not saved. ${rebaseText(outcome.currency)}`)
+      return
+    }
     if (outcome.status === 'conflict' || outcome.status === 'gone') {
       setConflict(
         outcome.status === 'gone'
@@ -509,11 +538,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
    * conversion came to when it differs from the preview.
    */
   /** The answer is at a later epoch than this page's snapshot (#173). */
-  function unseenEpoch(result: { fx_epoch?: number }): boolean {
-    return (
-      result.fx_epoch !== undefined &&
-      result.fx_epoch > (ctx.currencyEpoch ?? 0)
-    )
+  function unseenEpoch(result: {
+    fx_epoch?: number
+    group_epoch?: number
+  }): boolean {
+    const epoch = result.group_epoch ?? result.fx_epoch
+    return epoch !== undefined && epoch > (ctx.currencyEpoch ?? 0)
   }
 
   function savedText(
@@ -524,6 +554,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       effective_group_amount_minor?: string
       fx_quote_ccy?: string
       fx_epoch?: number
+      group_epoch?: number
     },
     previewed: bigint | null,
   ): string {
@@ -550,7 +581,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
 
   /** The group’s currency moved under the draft: review it first. */
   function holdForReview(): boolean {
-    if (!rebased) return false
+    if (!rebased && !catchingUp) return false
     setRebaseFocus((n) => n + 1)
     api.announce(`Not saved. ${rebaseText(groupNow.currency)}`)
     return true
@@ -563,10 +594,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
    * amounts without bumping its version.
    */
   function reviewRebase() {
-    if (inFlight.current) return
+    // Not before the page has the new currency to show (#173).
+    if (inFlight.current || catchingUp) return
+    const unknown = reviewed.currency === ''
     setReviewed(groupNow)
     setDraft((d) =>
-      staleManualRate(d, api.ctx)
+      staleManualRate(d, api.ctx) || (unknown && (d.manualRate ?? '') !== '')
         ? { ...d, manualRate: '', manualRateTo: undefined }
         : d,
     )
@@ -584,8 +617,16 @@ function EditForm({ item }: { item: ExpenseItem }) {
       return
     }
     // Untouched since the unconfirmed send: the same request again.
+    // Reviewed since (#173): against the epoch reviewed now. The epoch
+    // isn't in the request hash, so a committed first send still replays.
     if (sent && draft === sent.draft) {
-      void send(sent.args, true)
+      const stale =
+        sent.args.p_expected_epoch !== undefined &&
+        sent.args.p_expected_epoch !== reviewed.epoch
+      void send(
+        stale ? { ...sent.args, p_expected_epoch: reviewed.epoch } : sent.args,
+        true,
+      )
       return
     }
     // Edited (or new): validate BEFORE building a request from it.
@@ -780,7 +821,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
           <button
             type="button"
             onClick={reviewRebase}
-            disabled={saving}
+            disabled={saving || catchingUp}
             className="min-h-11 rounded-md border border-border px-4 font-semibold"
           >
             Continue editing
@@ -940,4 +981,37 @@ function appliedRateText(
   return view.status === 'missing'
     ? 'There is no market rate for this currency: enter a rate before saving yours.'
     : 'Saving yours uses the market rate when it saves.'
+}
+
+/** A group currency and epoch a draft was reviewed against (#173). */
+interface Reviewed {
+  /** '' when unknown (a request stored before the epoch was sent). */
+  currency: CurrencyCode | ''
+  /** -1 when unknown, or refused against it. */
+  epoch: number
+}
+
+/**
+ * What a stored request was reviewed against: its epoch, and that epoch's
+ * currency (today's, or a rebase's from the list). A request without the
+ * epoch is unknown unless the group never rebased.
+ */
+function reviewedOf(
+  args: UpdateExpenseArgs,
+  ctx: Pick<EntryContext, 'currency' | 'currencyEpoch' | 'rebases'>,
+): Reviewed {
+  const now = ctx.currencyEpoch ?? 0
+  const epoch = args.p_expected_epoch
+  if (epoch === undefined) {
+    return now === 0
+      ? { currency: ctx.currency, epoch: 0 }
+      : { currency: '', epoch: -1 }
+  }
+  if (epoch === now) return { currency: ctx.currency, epoch }
+  const rebases = ctx.rebases ?? []
+  const currency =
+    rebases.find((r) => r.epoch === epoch)?.to ??
+    rebases.find((r) => r.epoch === epoch + 1)?.from ??
+    ''
+  return { currency, epoch }
 }

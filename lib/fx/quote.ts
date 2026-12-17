@@ -156,6 +156,13 @@ export interface KeptRate {
    * can't be known (an older read, a rebase missing from the list).
    */
   onward: Rational | null
+  /**
+   * Saved at today's epoch: the only case a kept rate converts directly.
+   * Decided by the epochs, never by the onward product (an exact
+   * reciprocal round trip, USD→EUR 0.8 then 1.25, multiplies to 1 and is
+   * still a currency change, #173).
+   */
+  sameEpoch: boolean
 }
 
 const ONE: Rational = { num: 1n, den: 1n }
@@ -181,14 +188,12 @@ export function onwardRate(
   return rate
 }
 
-const isOne = (r: Rational | null) => r !== null && r.num === r.den
-
 /**
  * A kept rate converts straight into today's group currency only when it
  * was saved at today's epoch.
  */
 export function keptIsDirect(kept: KeptRate, to: CurrencyCode): boolean {
-  return kept.quote === to && isOne(kept.onward)
+  return kept.quote === to && kept.sameEpoch
 }
 
 /** The rate a foreign entry would use, and how the form should show it. */
