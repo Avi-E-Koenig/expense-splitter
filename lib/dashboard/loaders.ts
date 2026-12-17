@@ -4,7 +4,10 @@
  * import it. The app imports queries.ts, never this file.
  */
 import { cache } from 'react'
+import { parseFxPair } from '@/lib/fx/quote'
 import type { ClaimedLink } from '@/lib/groups/member-email'
+import type { CurrencyCode } from '@/lib/money/currencies'
+import { smallBalanceThreshold } from '@/lib/settlements/suggest'
 import { createReadOnlyClient } from '@/lib/supabase/server'
 import { readGroupCategories } from './categories'
 import { readDashboard, readGroupList } from './read'
@@ -115,3 +118,27 @@ export const isGroupOwner = cache(async (groupId: string) => {
     .maybeSingle()
   return !error && data?.owner_id === userId
 })
+
+/**
+ * The settle-up suggestions' small-balance threshold for a group in
+ * `currency` (#123, docs/fx.md §7 story 110), judged fresh or not at this
+ * request's time. A USD group needs no rate. Otherwise it reads
+ * fx_pair('USD', currency) as the signed-in user; a failed or malformed
+ * read counts as no rate, so every balance shows. Never throws: the
+ * threshold is display only.
+ */
+export const loadSmallBalanceThreshold = cache(
+  async (currency: CurrencyCode): Promise<bigint | null> => {
+    const now = new Date()
+    if (currency === 'USD') return smallBalanceThreshold(currency, null, now)
+    try {
+      const { data, error } = await (
+        await createReadOnlyClient()
+      ).rpc('fx_pair', { p_from: 'USD', p_to: currency })
+      if (error) return null
+      return smallBalanceThreshold(currency, parseFxPair(data), now)
+    } catch {
+      return null
+    }
+  },
+)

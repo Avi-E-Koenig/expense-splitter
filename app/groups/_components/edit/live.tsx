@@ -38,6 +38,7 @@ export function LiveBalances({
   members,
   balances,
   suggestions,
+  smallBalanceMinor,
 }: {
   /** The page's number locale (#27). */
   locale: string
@@ -45,6 +46,8 @@ export function LiveBalances({
   members: Member[]
   balances: Map<string, Balance> | null
   suggestions: readonly ActivityItem[] | null
+  /** The suggestions' small-balance threshold (#123); null shows all. */
+  smallBalanceMinor: bigint | null
 }) {
   const shown = useOverlaidBalances(balances)
   const activity = useOverlaid(suggestions ?? [], DEFAULT_FILTERS)
@@ -66,6 +69,7 @@ export function LiveBalances({
           members={members}
           balances={shown}
           activity={activity}
+          smallBalanceMinor={smallBalanceMinor}
         />
       )}
     </>
