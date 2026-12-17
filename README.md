@@ -6,7 +6,7 @@ A full-stack group expense app: log shared costs in any of 13 currencies, split 
 
 - **Live site:** https://split.avi-koenig.dev
 - **Demo, no sign-up:** https://split.avi-koenig.dev/guest (one click opens a seeded demo with five groups, starting on Trip to Japan)
-- **Solution:** [My Frontend Mentor solutions](https://www.frontendmentor.io/profile/Avi-E-Koenig?tab=solutions)
+- **Solution:** [Expense Splitter on Frontend Mentor](https://www.frontendmentor.io/solutions/expense-splitter-nextjs-supabase-exact-multi-currency-money-qoII_NaNEm)
 - **Repository:** https://github.com/Avi-E-Koenig/expense-splitter
 
 ![The Trip to Japan dashboard at 1440px in light mode: the group list on the left, the activity list with yen and euro expenses in the middle, and "You are owed +$216.46" with member balances on the right](docs/screenshots/dashboard-desktop-light.webp)
