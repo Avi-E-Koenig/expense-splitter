@@ -40,6 +40,7 @@ export function DeleteGroup({
   const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
   const notice = useRef<HTMLParagraphElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
   const write = useWrite(deleteGroupAction, userId)
   // The revision the open confirm was shown against. Its counts and
   // "everyone is settled" hold for that revision only.
@@ -60,14 +61,32 @@ export function DeleteGroup({
     setChanged(true)
   }
 
-  // The native dialog follows: closed whenever no confirm is open, and
-  // focus goes to the notice when it closed because the group changed.
+  // The page as it is now, for an answer that arrives after it changed.
+  const current = useRef({ ledgerRevision, settled })
   useEffect(() => {
+    current.current = { ledgerRevision, settled }
+  })
+
+  // The native dialog follows: closed whenever no confirm is open (the
+  // browser may have closed it already), and focus goes to the notice
+  // when it closed because the group changed.
+  useEffect(() => {
+    if (confirming !== null) return
     const d = dialog.current
-    if (confirming !== null || !d?.open) return
-    d.close()
+    if (d?.open) d.close()
     if (changed) notice.current?.focus()
   }, [confirming, changed])
+
+  // An answer that leaves the confirm open (unconfirmed, or refused) is
+  // said in it, and focus belongs in it: on Cancel, once the render with
+  // the delete no longer pending has enabled it. Unless it's there already.
+  const [answered, setAnswered] = useState(0)
+  useEffect(() => {
+    if (answered === 0 || confirming === null) return
+    if (dialog.current?.contains(document.activeElement)) return
+    cancel.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per answer
+  }, [answered])
 
   function open() {
     if (write.pending) return
@@ -97,12 +116,28 @@ export function DeleteGroup({
       setConfirming(null)
       setChanged(true)
       router.refresh()
-    } else if (!dialog.current?.open) {
+    } else {
+      const now = current.current
+      const stillShown = confirming === now.ledgerRevision && now.settled
       // The browser closed it mid-delete and its close event hasn't run
-      // yet: reopen it, so this answer is seen and can be retried.
-      dialog.current?.showModal()
+      // yet: reopen it, so this answer is seen and can be retried. (A
+      // confirm the group changed under closes instead, and the notice
+      // says the answer.)
+      if (stillShown && !dialog.current?.open) dialog.current?.showModal()
+      setAnswered((n) => n + 1)
     }
   }
+
+  // What the delete's answer said, for the notice when the confirm that
+  // would have shown it is closed (the group changed meanwhile).
+  const unsaid = write.unconfirmed
+    ? ` ${UNCONFIRMED}`
+    : write.rejection &&
+        !write.rejection.field &&
+        write.rejection.code !== 'STALE_REVISION' &&
+        write.rejection.code !== 'GROUP_NOT_SETTLED'
+      ? ` ${write.rejection.message}`
+      : ''
 
   const count = (n: number, one: string, many: string) =>
     `${n} ${n === 1 ? one : many}`
@@ -116,13 +151,13 @@ export function DeleteGroup({
         ref={notice}
         tabIndex={-1}
         role="status"
-        className="text-sm empty:hidden"
+        aria-live="polite"
+        aria-atomic="true"
+        className="text-sm empty:sr-only"
       >
         {changed
           ? `The group changed since you opened the confirmation.${
-              // A delete in flight then went unanswered: the confirm that
-              // would have said so is closed, so this says it instead.
-              write.unconfirmed ? ` ${UNCONFIRMED}` : ''
+              unsaid
             } Check the latest, then delete again if it’s still what you want.`
           : ''}
       </p>
@@ -180,6 +215,7 @@ export function DeleteGroup({
           <button
             type="button"
             autoFocus
+            ref={cancel}
             disabled={write.pending}
             onClick={() => setConfirming(null)}
             className={secondary}

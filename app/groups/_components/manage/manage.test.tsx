@@ -662,6 +662,126 @@ describe('DeleteGroup', () => {
   })
 })
 
+describe('DeleteGroup: every ordering of a close and the answer (#157)', () => {
+  const props = {
+    userId: USER,
+    group: { id: GROUP, name: 'Trip to Japan' },
+    ledgerRevision: '17',
+    expenses: 13,
+    payments: 1,
+    afterDelete: '/groups/other',
+  }
+  const REFUSED = 'Only the owner can delete this group.'
+  const UNCONFIRMED_RE = /couldn.t confirm that change/
+  const CHANGED_RE = /^The group changed since you opened the confirmation/
+  type Kind =
+    'saved' | 'unknown' | 'network' | 'stale' | 'unsettled' | 'refused'
+  const settle: Record<
+    Kind,
+    (ok: (v: unknown) => void, fail: (e: unknown) => void) => void
+  > = {
+    saved: (ok) => ok(saved({ deleted: true })),
+    unknown: (ok) => ok({ status: 'unknown' }),
+    network: (_, fail) => fail(new TypeError('Failed to fetch')),
+    stale: (ok) =>
+      ok({ status: 'rejected', code: 'STALE_REVISION', message: 'Stale.' }),
+    unsettled: (ok) =>
+      ok({ status: 'rejected', code: 'GROUP_NOT_SETTLED', message: 'Owed.' }),
+    refused: (ok) =>
+      ok({ status: 'rejected', code: 'NOT_OWNER', message: REFUSED }),
+  }
+  const orders = ['answer', 'close, event, answer', 'close, answer, event']
+  const cases = orders.flatMap((order) =>
+    (Object.keys(settle) as Kind[]).flatMap((kind) =>
+      [false, true].map((change) => ({ order, kind, change })),
+    ),
+  )
+
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true
+    }
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false
+    }
+  })
+
+  it.each(cases)(
+    '$order, $kind, revision changed mid-delete: $change',
+    async ({ order, kind, change }) => {
+      let ok!: (v: unknown) => void
+      let fail!: (e: unknown) => void
+      action.deleteGroupAction.mockReturnValue(
+        new Promise((res, rej) => ((ok = res), (fail = rej))),
+      )
+      const { rerender } = render(<DeleteGroup {...props} settled />)
+      const opener = screen.getByRole('button', { name: 'Delete group…' })
+      await userEvent.click(opener)
+      const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'Delete group' }),
+      )
+      if (change)
+        rerender(<DeleteGroup {...props} settled ledgerRevision="18" />)
+      // The browser closes it (a repeated Escape gets through) and gives
+      // focus back to the opener; its close event is queued.
+      const nativeClose = () =>
+        act(() => {
+          dialog.close()
+          opener.focus()
+        })
+      const closeEvent = () =>
+        act(() => {
+          dialog.dispatchEvent(new Event('close'))
+        })
+      const answer = () => act(async () => settle[kind](ok, fail))
+      if (order === 'answer') await answer()
+      if (order === 'close, event, answer') {
+        nativeClose()
+        closeEvent()
+        await answer()
+      }
+      if (order === 'close, answer, event') {
+        nativeClose()
+        await answer()
+        closeEvent()
+      }
+
+      const notice = screen.getByRole('status')
+      if (kind === 'saved') {
+        expect(replace).toHaveBeenCalledWith('/groups/other')
+        return
+      }
+      expect(replace).not.toHaveBeenCalled()
+      const message =
+        kind === 'refused'
+          ? REFUSED
+          : kind === 'unknown' || kind === 'network'
+            ? UNCONFIRMED_RE
+            : null
+      if (kind === 'stale' || kind === 'unsettled' || change) {
+        // The confirm is closed: the notice says why, and has focus.
+        await waitFor(() => expect(dialog.open).toBe(false))
+        expect(notice).toHaveTextContent(CHANGED_RE)
+        if (message) expect(notice).toHaveTextContent(message)
+        expect(notice).toHaveFocus()
+        expect(opener).toBeEnabled()
+      } else {
+        // Still the confirm: the answer is shown in it, focus is in it,
+        // and the delete can be retried.
+        expect(dialog.open).toBe(true)
+        expect(screen.getByRole('dialog')).toBeVisible()
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(message!)
+        expect(dialog.contains(document.activeElement)).toBe(true)
+        expect(
+          within(dialog).getByRole('button', { name: 'Delete group' }),
+        ).toBeEnabled()
+        expect(notice).toBeEmptyDOMElement()
+      }
+    },
+  )
+})
+
 describe('NewGroupForm', () => {
   it('checks both names first, then creates and opens the group', async () => {
     action.createGroupAction.mockResolvedValue(
