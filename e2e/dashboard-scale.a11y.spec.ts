@@ -8,6 +8,13 @@ import {
   needsStack,
 } from './support/auth'
 import { signInAs, type Guest } from './support/guest'
+import {
+  addedMember,
+  createdGroup,
+  unknownValue,
+  valid,
+  type Check,
+} from '../test/body'
 import { expectNoOverflow } from './support/layout'
 
 // #22 (docs/acceptance.md, story 52): balances stay readable for a full
@@ -52,28 +59,40 @@ test.beforeAll(async () => {
     options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
   })
   expect(signIn.error).toBeNull()
-  const rpc = async (fn: string, args: Record<string, unknown>) => {
+  const rpc = async <T>(
+    fn: string,
+    args: Record<string, unknown>,
+    shape: Check<T>,
+  ) => {
     const { data, error } = await client.rpc(fn, args)
     expect(error, fn).toBeNull()
-    return data as Record<string, string>
+    return valid(fn, data, shape)
   }
-  const group = await rpc('create_group', {
-    p_request_id: randomUUID(),
-    p_name: 'Twenty of us',
-    p_description: null,
-    p_currency: 'USD',
-    p_owner_name: 'Owner Person',
-    p_avatar_color: COLORS[0],
-  })
+  const group = await rpc(
+    'create_group',
+    {
+      p_request_id: randomUUID(),
+      p_name: 'Twenty of us',
+      p_description: null,
+      p_currency: 'USD',
+      p_owner_name: 'Owner Person',
+      p_avatar_color: COLORS[0],
+    },
+    createdGroup,
+  )
   groupId = group.group_id
   const ids = [group.member_id]
   for (const [i, name] of NAMES.entries()) {
-    const added = await rpc('add_member', {
-      p_group_id: groupId,
-      p_request_id: randomUUID(),
-      p_name: name,
-      p_avatar_color: COLORS[(i + 1) % COLORS.length],
-    })
+    const added = await rpc(
+      'add_member',
+      {
+        p_group_id: groupId,
+        p_request_id: randomUUID(),
+        p_name: name,
+        p_avatar_color: COLORS[(i + 1) % COLORS.length],
+      },
+      addedMember,
+    )
     ids.push(added.member_id)
   }
   expect(ids).toHaveLength(20)
@@ -89,17 +108,21 @@ test.beforeAll(async () => {
     amount: string,
     description: string,
   ) =>
-    rpc('save_expense', {
-      p_group_id: groupId,
-      p_request_id: randomUUID(),
-      p_amount_minor: amount,
-      p_currency: 'USD',
-      p_payer_member_id: ids[payer],
-      p_participant_ids: among.map((i) => ids[i]),
-      p_occurred_on: '2026-12-01',
-      p_category_id: other!.id,
-      p_description: description,
-    })
+    rpc(
+      'save_expense',
+      {
+        p_group_id: groupId,
+        p_request_id: randomUUID(),
+        p_amount_minor: amount,
+        p_currency: 'USD',
+        p_payer_member_id: ids[payer],
+        p_participant_ids: among.map((i) => ids[i]),
+        p_occurred_on: '2026-12-01',
+        p_category_id: other!.id,
+        p_description: description,
+      },
+      unknownValue,
+    )
   const everyone = ids.map((_, i) => i)
   // Nobody ends at zero: the owner, 1 and 8 are owed; everyone else owes.
   await expense(0, everyone, '200000', 'Cabin for everyone')

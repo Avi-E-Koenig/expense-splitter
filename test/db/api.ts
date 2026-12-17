@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { authSession, recordOf, unknownValue, valid, type Check } from '../body'
 import { assertLocalApiUrl } from './local-url'
 
 /**
@@ -50,10 +51,9 @@ function describe(res: ApiResult): string {
 }
 
 function session(res: ApiResult, anonymous: boolean): User {
-  const b = res.body as { access_token?: string; user?: { id?: string } }
-  if (res.status !== 200 || !b?.access_token || !b.user?.id) {
-    throw new Error(`no session: ${describe(res)}`)
-  }
+  if (res.status !== 200) throw new Error(`no session: ${describe(res)}`)
+  // valid() names the field, never its value: this body holds tokens.
+  const b = valid('session', res.body, authSession)
   return { id: b.user.id, token: b.access_token, anonymous }
 }
 
@@ -123,16 +123,30 @@ export async function seedGuest(user: User | null): Promise<ApiResult> {
   return rest(user, 'rpc/seed_guest', { method: 'POST', body: {} })
 }
 
-/** Rows of a successful GET, or a thrown error with the response. */
-export async function rows<T = Record<string, unknown>>(
+/**
+ * Rows of a successful GET, each checked against `row` (by default, only
+ * that it is an object), or a thrown error with the response.
+ */
+export async function rows(
   user: User | null,
   path: string,
-): Promise<T[]> {
+): Promise<Record<string, unknown>[]>
+export async function rows<T>(
+  user: User | null,
+  path: string,
+  row: Check<T>,
+): Promise<T[]>
+export async function rows(
+  user: User | null,
+  path: string,
+  row: Check<unknown> = recordOf(unknownValue),
+): Promise<unknown[]> {
   const res = await rest(user, path)
   if (res.status !== 200 || !Array.isArray(res.body)) {
     throw new Error(`GET ${path}: ${describe(res)}`)
   }
-  return res.body as T[]
+  const list: unknown[] = res.body
+  return list.map((r, i) => valid(`rows(${path})[${i}]`, r, row))
 }
 
 /**

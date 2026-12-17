@@ -6,13 +6,14 @@
 import { anonymousUser, permanentUser, rest, type User } from './api'
 import { expectError, rpc } from './groups'
 import { pool } from './pool'
+import { body, nullable, obj, str } from '../body'
 
-type Prefs = {
-  default_currency: string | null
-  number_format: string
-  theme: string
-  updated_at: string
-}
+const isPrefs = obj({
+  default_currency: nullable(str),
+  number_format: str,
+  theme: str,
+  updated_at: str,
+})
 
 const set = (
   who: User | null,
@@ -30,9 +31,7 @@ const set = (
   })
 
 async function saved(who: User, args: Parameters<typeof set>[1]) {
-  const res = await set(who, args)
-  expect(res.status).toBe(200)
-  return res.body as Prefs
+  return body('saved', await set(who, args), isPrefs)
 }
 
 const readOwn = (who: User | null) =>

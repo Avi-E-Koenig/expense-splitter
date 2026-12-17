@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { cookieJarClient, needsStack, signedInAccount } from './support/auth'
+import {
+  addedMember,
+  createdGroup,
+  unknownValue,
+  valid,
+  type Check,
+} from '../test/body'
 import { expectNoOverflow } from './support/layout'
 
 // #117: a linked member who isn't the owner leaves a group from its
@@ -27,28 +34,40 @@ async function linkedKai(browser: Browser, baseURL: string | undefined) {
   const owner = await signedInAccount('leave-owner')
   const kai = await signedInAccount('leave-kai')
   const { client } = cookieJarClient(owner.cookies)
-  const rpc = async (fn: string, args: Record<string, unknown>) => {
+  const rpc = async <T>(
+    fn: string,
+    args: Record<string, unknown>,
+    shape: Check<T>,
+  ) => {
     const { data, error } = await client.rpc(fn, args)
     expect(error, fn).toBeNull()
-    return data as Record<string, string>
+    return valid(fn, data, shape)
   }
   const name = `Leave ${randomUUID().slice(0, 8)}`
-  const group = await rpc('create_group', {
-    p_request_id: randomUUID(),
-    p_name: name,
-    p_description: null,
-    p_currency: 'USD',
-    p_owner_name: 'Olivia',
-    p_avatar_color: '#6366F1',
-  })
-  const kaiId = (
-    await rpc('add_member', {
-      p_group_id: group.group_id,
+  const group = await rpc(
+    'create_group',
+    {
       p_request_id: randomUUID(),
-      p_name: 'Kai',
-      p_avatar_color: '#14B8A6',
-      p_email: kai.email,
-    })
+      p_name: name,
+      p_description: null,
+      p_currency: 'USD',
+      p_owner_name: 'Olivia',
+      p_avatar_color: '#6366F1',
+    },
+    createdGroup,
+  )
+  const kaiId = (
+    await rpc(
+      'add_member',
+      {
+        p_group_id: group.group_id,
+        p_request_id: randomUUID(),
+        p_name: 'Kai',
+        p_avatar_color: '#14B8A6',
+        p_email: kai.email,
+      },
+      addedMember,
+    )
   ).member_id
   const { data: other } = await client
     .from('categories')
@@ -57,17 +76,21 @@ async function linkedKai(browser: Browser, baseURL: string | undefined) {
     .eq('name', 'Other')
     .single()
   const spend = (amount: string) =>
-    rpc('save_expense', {
-      p_group_id: group.group_id,
-      p_request_id: randomUUID(),
-      p_amount_minor: amount,
-      p_currency: 'USD',
-      p_payer_member_id: group.member_id,
-      p_participant_ids: [kaiId],
-      p_occurred_on: '2026-12-01',
-      p_category_id: other!.id,
-      p_description: `Owed ${amount}`,
-    })
+    rpc(
+      'save_expense',
+      {
+        p_group_id: group.group_id,
+        p_request_id: randomUUID(),
+        p_amount_minor: amount,
+        p_currency: 'USD',
+        p_payer_member_id: group.member_id,
+        p_participant_ids: [kaiId],
+        p_occurred_on: '2026-12-01',
+        p_category_id: other!.id,
+        p_description: `Owed ${amount}`,
+      },
+      unknownValue,
+    )
   await spend('1200')
 
   const context = await browser.newContext()
@@ -155,7 +178,8 @@ test('the owner is offered no way to leave', async ({ page, baseURL }) => {
     p_avatar_color: '#6366F1',
   })
   expect(error).toBeNull()
-  await page.goto(`/groups/${(data as { group_id: string }).group_id}/settings`)
+  const { group_id } = valid('create_group', data, createdGroup)
+  await page.goto(`/groups/${group_id}/settings`)
   await expect(
     page.getByRole('heading', { name: 'Group settings' }),
   ).toBeVisible()

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { rest, rows, seedGuest, type ApiResult, type User } from './api'
 import { pool } from './pool'
+import { arrayOf, bool, nullable, num, obj, str, type Infer } from '../body'
 
 /**
  * Helpers for the ledger write tests (save_expense, record_settlement,
@@ -22,15 +23,16 @@ export type SaveArgs = {
   p_notes?: string | null
 }
 
-export type SaveResult = {
-  expense_id: string
-  replayed: boolean
-  ledger_revision: string
-  currency: string
-  amount_minor: string
-  group_amount_minor: string
-  shares: { member_id: string; share_minor: string; owed_minor: string }[]
-}
+export const isSaveResult = obj({
+  expense_id: str,
+  replayed: bool,
+  ledger_revision: str,
+  currency: str,
+  amount_minor: str,
+  group_amount_minor: str,
+  shares: arrayOf(obj({ member_id: str, share_minor: str, owed_minor: str })),
+})
+export type SaveResult = Infer<typeof isSaveResult>
 
 export function saveExpense(
   user: User | null,
@@ -93,7 +95,8 @@ export function pgError(res: ApiResult): { code?: string; message?: string } {
   return res.body as { code?: string; message?: string }
 }
 
-export type Member = { id: string; user_id: string | null; sort_order: number }
+const isMember = obj({ id: str, user_id: nullable(str), sort_order: num })
+export type Member = Infer<typeof isMember>
 
 export type Fixture = {
   user: User
@@ -111,15 +114,17 @@ export async function seededGroup(
 ): Promise<Fixture> {
   const res = await seedGuest(user)
   if (res.status !== 200) throw new Error(`seed_guest: HTTP ${res.status}`)
-  const groups = await rows<{ id: string; default_currency: string }>(
+  const groups = await rows(
     user,
     `groups?select=id,default_currency&sample_id=eq.${sample}`,
+    obj({ id: str, default_currency: str }),
   )
   const g = groups[0]
   if (!g) throw new Error(`no seeded group ${sample}`)
-  const members = await rows<Member>(
+  const members = await rows(
     user,
     `members?select=id,user_id,sort_order&group_id=eq.${g.id}&removed_at=is.null&order=sort_order`,
+    isMember,
   )
   const me = members.find((m) => m.user_id === user.id)
   if (!me) throw new Error('the guest is not a member of their group')

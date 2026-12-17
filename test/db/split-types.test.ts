@@ -22,9 +22,11 @@ import {
   saveExpense,
   seededGroup,
   snapshot,
+  isSaveResult,
   type SaveResult,
 } from './ledger'
 import { pool } from './pool'
+import { body } from '../body'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -88,9 +90,7 @@ describe('split types', () => {
   }
 
   async function saved(over: Record<string, unknown> = {}) {
-    const res = await save(over)
-    expect(res.status).toBe(200)
-    return res.body as SaveResult
+    return body('saved', await save(over), isSaveResult)
   }
 
   describe('save_expense', () => {

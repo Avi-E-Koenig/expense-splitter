@@ -12,6 +12,7 @@ import { permanentUser, type User } from './api'
 import { newGroup, rpc, type CreateResult } from './groups'
 import { otherCategory, saveExpense } from './ledger'
 import { assertLocalApiUrl } from './local-url'
+import { body, createdCategory } from '../body'
 
 function clientFor(user: User): SupabaseClient {
   return createClient(
@@ -42,8 +43,7 @@ describe('category settings reads', () => {
       p_name: name,
       p_icon: icon,
     })
-    expect(res.status).toBe(200)
-    return (res.body as { category_id: string }).category_id
+    return body('category', res, createdCategory).category_id
   }
 
   function expense(categoryId: string) {

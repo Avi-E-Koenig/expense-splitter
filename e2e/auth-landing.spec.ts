@@ -6,6 +6,7 @@ import {
   needsStack,
   signedInAccount,
 } from './support/auth'
+import { createdGroup, valid } from '../test/body'
 
 // #51: a sign-in with no `next` lands on this device's last-visited group,
 // while it still exists and the user is still a member; else (#130) on
@@ -45,7 +46,7 @@ async function accountWithGroup(tag: string) {
     p_avatar_color: '#6366F1',
   })
   expect(error).toBeNull()
-  const groupId = (data as { group_id: string }).group_id
+  const groupId = valid('create_group', data, createdGroup).group_id
   return { ...account, client, groupId }
 }
 
@@ -163,7 +164,7 @@ test('going Back to a group remembers it again', async ({
     p_avatar_color: '#6366F1',
   })
   expect(error).toBeNull()
-  const b = (data as { group_id: string }).group_id
+  const b = valid('create_group', data, createdGroup).group_id
 
   await signInViaForm(page, email, password)
   await expect(page).toHaveURL(/\/groups\/[0-9a-f-]{36}$/)

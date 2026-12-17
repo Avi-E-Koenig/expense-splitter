@@ -33,33 +33,56 @@ import {
   waitsOnAdvisoryLock,
 } from './ledger'
 import { pool } from './pool'
+import {
+  arrayOf,
+  body,
+  bool,
+  both,
+  literal,
+  nullable,
+  obj,
+  recordOf,
+  str,
+  unknownValue,
+  type Check,
+  type Infer,
+} from '../body'
 
 const NUM_RUNS = 300
 const HOUR = 3600_000
 const MAX_TX = 999_999_999_999_999n
 const today = () => new Date().toISOString().slice(0, 10)
 
-type FxFields = {
-  fx_rate: string
-  fx_source: 'market' | 'manual' | 'seed'
-  fx_provider_ts: string | null
-  fx_stale_at_save: boolean
-}
-type Saved = FxFields & {
-  expense_id: string
-  replayed: boolean
-  currency: string
-  amount_minor: string
-  group_amount_minor: string
-  shares: { member_id: string; share_minor: string; owed_minor: string }[]
-}
-type Settled = FxFields & {
-  settlement_id: string
-  replayed: boolean
-  amount_minor: string
-  group_amount_minor: string
-  remaining_minor: string
-}
+const isFxFields = obj({
+  fx_rate: str,
+  fx_source: literal('market', 'manual', 'seed'),
+  fx_provider_ts: nullable(str),
+  fx_stale_at_save: bool,
+})
+type FxFields = Infer<typeof isFxFields>
+const isSaved = both(
+  isFxFields,
+  obj({
+    expense_id: str,
+    replayed: bool,
+    currency: str,
+    amount_minor: str,
+    group_amount_minor: str,
+    shares: arrayOf(obj({ member_id: str, share_minor: str, owed_minor: str })),
+  }),
+)
+type Saved = Infer<typeof isSaved>
+const isSettled = both(
+  isFxFields,
+  obj({
+    settlement_id: str,
+    replayed: bool,
+    amount_minor: str,
+    group_amount_minor: str,
+    remaining_minor: str,
+  }),
+)
+type Settled = Infer<typeof isSettled>
 
 // ------------------------------------------------------------ the cache
 
@@ -173,11 +196,11 @@ function settleArgs(g: Group, over: Record<string, unknown> = {}) {
 const settle = (args: Record<string, unknown>) =>
   rpc(owner, 'record_settlement', args)
 
-function ok<T>(res: ApiResult): T {
-  if (res.status !== 200) {
-    throw new Error(`HTTP ${res.status}: ${JSON.stringify(res.body)}`)
-  }
-  return res.body as T
+/** A 200's body, checked against `shape` (or unread, without one). */
+function ok(res: ApiResult): unknown
+function ok<T>(res: ApiResult, shape: Check<T>): T
+function ok(res: ApiResult, shape: Check<unknown> = unknownValue) {
+  return body('ok', res, shape)
 }
 
 /** B owes `owed` (group minor units): `me` paid 2 × owed, split equally. */
@@ -555,7 +578,7 @@ describe('save_expense with a foreign currency', () => {
   it('a fresh market pair: the rate, its provider time, not stale', async () => {
     const g = await group('USD')
     const snap = await snapshot(HOUR, { EUR: '0.8' })
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     // 1 EUR = 1 / 0.8 = 1.25 USD; 10.00 EUR = 12.50 USD.
     expect(r).toMatchObject({
       currency: 'EUR',
@@ -585,7 +608,7 @@ describe('save_expense with a foreign currency', () => {
   it('a stale pair is still used, and flagged stale at save', async () => {
     const g = await group('USD')
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     expect(r).toMatchObject({ fx_rate: '1.25', fx_stale_at_save: true })
     expect((await expenseRow(r.expense_id)).fx_stale_at_save).toBe(true)
   })
@@ -593,7 +616,7 @@ describe('save_expense with a foreign currency', () => {
   it('a later snapshot at another rate leaves stored rates and balances alone (spec 97)', async () => {
     const g = await group('USD')
     await snapshot(2 * HOUR, { EUR: '0.8' })
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     const before = await nets(g.id)
     // The daily refresh lands a newer snapshot: 1 EUR = 2 USD now.
     await snapshot(0, { EUR: '0.5' })
@@ -603,14 +626,14 @@ describe('save_expense with a foreign currency', () => {
       group_amount_minor: '1250',
     })
     // New writes do use it.
-    const next = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const next = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     expect(next).toMatchObject({ fx_rate: '2', group_amount_minor: '2000' })
   })
 
   it('the stored flag is not recomputed when the pair later goes stale', async () => {
     const g = await group('USD')
     const snap = await snapshot(HOUR, { EUR: '0.8' })
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     await pool.query(
       `update public.fx_snapshots set provider_updated_at = provider_updated_at - interval '10 days',
               next_update_at = next_update_at - interval '10 days' where id = $1`,
@@ -630,7 +653,7 @@ describe('save_expense with a foreign currency', () => {
     const g = await group('GBP')
     const old = await snapshot(3 * 24 * HOUR, { EUR: '0.8', GBP: '0.5' })
     await snapshot(HOUR, { EUR: '0.9' }) // newest, but no GBP leg
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     // 1 EUR = 0.5 / 0.8 = 0.625 GBP, from the old snapshot only.
     expect(r).toMatchObject({ fx_rate: '0.625', fx_stale_at_save: true })
     expect(sameInstant(r.fx_provider_ts, old.updated)).toBe(true)
@@ -639,12 +662,13 @@ describe('save_expense with a foreign currency', () => {
   it('a refresh between preview and write: the write uses the new rate', async () => {
     const g = await group('USD')
     await snapshot(2 * HOUR, { EUR: '0.8' })
-    const preview = ok<{ rate: string }>(
+    const preview = ok(
       await rpc(owner, 'fx_pair', { p_from: 'EUR', p_to: 'USD' }),
+      obj({ rate: str }),
     )
     expect(preview.rate).toBe('1.25')
     await snapshot(HOUR, { EUR: '0.5' })
-    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await save(expenseArgs(g, { p_currency: 'EUR' })), isSaved)
     // The answer, not the preview, is authoritative (the UI compares).
     expect(r).toMatchObject({ fx_rate: '2', group_amount_minor: '2000' })
   })
@@ -653,9 +677,9 @@ describe('save_expense with a foreign currency', () => {
     const g = await group('USD')
     await snapshot(HOUR, { EUR: '0.8' })
     const args = expenseArgs(g, { p_currency: 'EUR' })
-    const first = ok<Saved>(await save(args))
+    const first = ok(await save(args), isSaved)
     await clearCache()
-    const again = ok<Saved>(await save(args))
+    const again = ok(await save(args), isSaved)
     expect(again).toEqual({ ...first, replayed: true })
   })
 
@@ -663,8 +687,9 @@ describe('save_expense with a foreign currency', () => {
     const g = await group('USD')
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
     const before = await cacheDigest()
-    const r = ok<Saved>(
+    const r = ok(
       await save(expenseArgs(g, { p_currency: 'EUR', p_manual_rate: '1.10' })),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '1.1',
@@ -678,7 +703,7 @@ describe('save_expense with a foreign currency', () => {
 
   it('a manual rate needs no cache at all', async () => {
     const g = await group('USD')
-    const r = ok<Saved>(
+    const r = ok(
       await save(
         expenseArgs(g, {
           p_currency: 'JPY',
@@ -686,6 +711,7 @@ describe('save_expense with a foreign currency', () => {
           p_manual_rate: '0.0067',
         }),
       ),
+      isSaved,
     )
     // 1500 JPY × 0.0067 = 10.05 USD.
     expect(r).toMatchObject({ fx_rate: '0.0067', group_amount_minor: '1005' })
@@ -721,7 +747,7 @@ describe('save_expense with a foreign currency', () => {
   it('the group currency: rate 1, market, no provider time, whatever the cache', async () => {
     const g = await group('USD')
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
-    const r = ok<Saved>(await save(expenseArgs(g)))
+    const r = ok(await save(expenseArgs(g)), isSaved)
     expect(r).toMatchObject({
       fx_rate: '1',
       fx_source: 'market',
@@ -765,7 +791,7 @@ describe('save_expense with a foreign currency', () => {
         } else if (want.ok === 0n) {
           expectError(res, '22023', 'AMOUNT_CONVERTS_TO_ZERO')
         } else {
-          expect(ok<Saved>(res).group_amount_minor).toBe(want.ok.toString())
+          expect(ok(res, isSaved).group_amount_minor).toBe(want.ok.toString())
         }
       },
     )
@@ -791,8 +817,8 @@ describe('save_expense with a foreign currency', () => {
     it('0.50 and 0.5 are the same request: it replays', async () => {
       const g = await group('USD')
       const args = expenseArgs(g, { p_currency: 'EUR', p_manual_rate: '0.50' })
-      const first = ok<Saved>(await save(args))
-      const again = ok<Saved>(await save({ ...args, p_manual_rate: '0.5' }))
+      const first = ok(await save(args), isSaved)
+      const again = ok(await save({ ...args, p_manual_rate: '0.5' }), isSaved)
       expect(again).toEqual({ ...first, replayed: true })
     })
 
@@ -811,7 +837,7 @@ describe('save_expense with a foreign currency', () => {
     it("without a manual rate the hash is #10's, so a legacy receipt replays", async () => {
       const g = await group('USD')
       const args = expenseArgs(g)
-      const first = ok<Saved>(await save(args))
+      const first = ok(await save(args), isSaved)
       // The hash #10 computed, byte for byte.
       const { rows } = await pool.query<{ want: string; got: string }>(
         `select encode(sha256(convert_to(jsonb_build_object(
@@ -843,7 +869,7 @@ describe('save_expense with a foreign currency', () => {
           where group_id = $1 and request_id = $2`,
         [g.id, args.p_request_id],
       )
-      const legacy = ok<Record<string, unknown>>(await save(args))
+      const legacy = ok(await save(args), recordOf(unknownValue))
       expect(legacy.replayed).toBe(true)
       expect(legacy.expense_id).toBe(first.expense_id)
       expect(legacy).not.toHaveProperty('fx_rate')
@@ -907,13 +933,14 @@ describe('save_expense with a foreign currency', () => {
 
 describe('update_expense and the stored rate', () => {
   async function newForeign(g: Group, manual?: string) {
-    return ok<Saved>(
+    return ok(
       await save(
         expenseArgs(g, {
           p_currency: 'EUR',
           ...(manual ? { p_manual_rate: manual } : {}),
         }),
       ),
+      isSaved,
     )
   }
 
@@ -939,7 +966,7 @@ describe('update_expense and the stored rate', () => {
     expect(saved.fx_stale_at_save).toBe(true)
     await clearCache()
     await snapshot(HOUR, { EUR: '0.5' })
-    const r = ok<Saved>(await update(g, saved.expense_id, 1))
+    const r = ok(await update(g, saved.expense_id, 1), isSaved)
     expect(r).toMatchObject({
       fx_rate: '1.25',
       fx_source: 'market',
@@ -958,7 +985,7 @@ describe('update_expense and the stored rate', () => {
   it('foreign and unchanged with no cache at all: still the stored rate', async () => {
     const g = await group('USD')
     const saved = await newForeign(g, '1.1')
-    const r = ok<Saved>(await update(g, saved.expense_id, 1))
+    const r = ok(await update(g, saved.expense_id, 1), isSaved)
     expect(r).toMatchObject({
       fx_rate: '1.1',
       fx_source: 'manual',
@@ -971,8 +998,9 @@ describe('update_expense and the stored rate', () => {
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
     const saved = await newForeign(g)
     const before = await cacheDigest()
-    const r = ok<Saved>(
+    const r = ok(
       await update(g, saved.expense_id, 1, { p_manual_rate: '1.5' }),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '1.5',
@@ -989,8 +1017,9 @@ describe('update_expense and the stored rate', () => {
     await snapshot(3 * 24 * HOUR, { EUR: '0.8', GBP: '0.5' })
     const saved = await newForeign(g)
     await snapshot(HOUR, { EUR: '0.8', GBP: '0.4' })
-    const r = ok<Saved>(
+    const r = ok(
       await update(g, saved.expense_id, 1, { p_currency: 'GBP' }),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '2.5',
@@ -1021,8 +1050,9 @@ describe('update_expense and the stored rate', () => {
       '22023',
       'FX_RATE_NOT_ALLOWED',
     )
-    const r = ok<Saved>(
+    const r = ok(
       await update(g, saved.expense_id, 1, { p_currency: 'USD' }),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '1',
@@ -1037,8 +1067,8 @@ describe('update_expense and the stored rate', () => {
   it('group currency → foreign: the market pair, with its provider time and a fresh flag', async () => {
     const g = await group('USD')
     const snap = await snapshot(HOUR, { EUR: '0.8' })
-    const saved = ok<Saved>(await save(expenseArgs(g)))
-    const r = ok<Saved>(await update(g, saved.expense_id, 1))
+    const saved = ok(await save(expenseArgs(g)), isSaved)
+    const r = ok(await update(g, saved.expense_id, 1), isSaved)
     expect(r).toMatchObject({
       currency: 'EUR',
       fx_rate: '1.25',
@@ -1056,10 +1086,11 @@ describe('update_expense and the stored rate', () => {
   it('group currency → foreign with a manual rate: manual, the cache untouched', async () => {
     const g = await group('USD')
     await snapshot(HOUR, { EUR: '0.8' })
-    const saved = ok<Saved>(await save(expenseArgs(g)))
+    const saved = ok(await save(expenseArgs(g)), isSaved)
     const before = await cacheDigest()
-    const r = ok<Saved>(
+    const r = ok(
       await update(g, saved.expense_id, 1, { p_manual_rate: '2' }),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '2',
@@ -1073,7 +1104,7 @@ describe('update_expense and the stored rate', () => {
 
   it('group currency → foreign with no pair and no manual rate: FX_RATE_REQUIRED, row unchanged', async () => {
     const g = await group('USD')
-    const saved = ok<Saved>(await save(expenseArgs(g)))
+    const saved = ok(await save(expenseArgs(g)), isSaved)
     expectError(
       await update(g, saved.expense_id, 1),
       '22023',
@@ -1090,8 +1121,9 @@ describe('update_expense and the stored rate', () => {
     const g = await group('USD')
     const snap = await snapshot(HOUR, { GBP: '0.5' })
     const saved = await newForeign(g, '1.1')
-    const r = ok<Saved>(
+    const r = ok(
       await update(g, saved.expense_id, 1, { p_currency: 'GBP' }),
+      isSaved,
     )
     expect(r).toMatchObject({
       fx_rate: '2',
@@ -1104,8 +1136,9 @@ describe('update_expense and the stored rate', () => {
   it('a stale version beats a missing rate: VERSION_CONFLICT with the current version, row unchanged', async () => {
     const g = await group('USD')
     const saved = await newForeign(g, '1.1')
-    ok<Saved>(
+    ok(
       await update(g, saved.expense_id, 1, { p_description: 'Renamed' }),
+      isSaved,
     )
     // GBP has no pair: the version is checked before any rate is resolved.
     const res = await update(g, saved.expense_id, 1, { p_currency: 'GBP' })
@@ -1125,27 +1158,29 @@ describe('update_expense and the stored rate', () => {
       p_request_id: randomUUID(),
       p_currency: 'GBP',
     }
-    const first = ok<Saved>(await update(g, saved.expense_id, 1, args))
+    const first = ok(await update(g, saved.expense_id, 1, args), isSaved)
     await clearCache()
     await snapshot(0, { GBP: '0.25' })
-    const again = ok<Saved>(await update(g, saved.expense_id, 1, args))
+    const again = ok(await update(g, saved.expense_id, 1, args), isSaved)
     expect(again).toEqual({ ...first, replayed: true })
 
     const manualId = randomUUID()
-    const m1 = ok<Saved>(
+    const m1 = ok(
       await update(g, saved.expense_id, 2, {
         p_request_id: manualId,
         p_currency: 'GBP',
         p_manual_rate: '0.50',
       }),
+      isSaved,
     )
     expect(m1).toMatchObject({ fx_rate: '0.5', fx_source: 'manual' })
-    const m2 = ok<Saved>(
+    const m2 = ok(
       await update(g, saved.expense_id, 2, {
         p_request_id: manualId,
         p_currency: 'GBP',
         p_manual_rate: '0.5',
       }),
+      isSaved,
     )
     expect(m2).toEqual({ ...m1, replayed: true })
   })
@@ -1165,7 +1200,7 @@ describe('update_expense and the stored rate', () => {
 
   it('AMOUNT_CONVERTS_TO_ZERO on an edit too', async () => {
     const g = await group('JPY')
-    const saved = ok<Saved>(
+    const saved = ok(
       await save(
         expenseArgs(g, {
           p_currency: 'KWD',
@@ -1173,6 +1208,7 @@ describe('update_expense and the stored rate', () => {
           p_manual_rate: '500',
         }),
       ),
+      isSaved,
     )
     expectError(
       await rpc(owner, 'update_expense', {
@@ -1192,10 +1228,11 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     const g = await group('USD')
     await debt(g, 10_000n)
     await snapshot(HOUR, { EUR: '0.8' })
-    const r = ok<Settled>(
+    const r = ok(
       await settle(
         settleArgs(g, { p_currency: 'EUR', p_amount_minor: '4000' }),
       ),
+      isSettled,
     )
     expect(r).toMatchObject({
       fx_rate: '1.25',
@@ -1212,16 +1249,18 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     const g = await group('USD')
     await debt(g, 10_000n)
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
-    const stale = ok<Settled>(
+    const stale = ok(
       await settle(settleArgs(g, { p_currency: 'EUR' })),
+      isSettled,
     )
     expect(stale.fx_stale_at_save).toBe(true)
     expect((await settlementRow(stale.settlement_id)).fx_stale_at_save).toBe(
       true,
     )
     const before = await cacheDigest()
-    const manual = ok<Settled>(
+    const manual = ok(
       await settle(settleArgs(g, { p_currency: 'EUR', p_manual_rate: '2' })),
+      isSettled,
     )
     expect(manual).toMatchObject({
       fx_source: 'manual',
@@ -1244,7 +1283,7 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     expectError(res, '22023', 'AMOUNT_EXCEEDS_BALANCE')
     expect((res.body as { details: string }).details).toBe('250')
     // 250 converts to 2.5 → 2 (half-even): exactly the cap.
-    const r = ok<Settled>(
+    const r = ok(
       await settle(
         settleArgs(g, {
           p_currency: 'EUR',
@@ -1252,6 +1291,7 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
           p_manual_rate: '0.01',
         }),
       ),
+      isSettled,
     )
     expect(r).toMatchObject({ group_amount_minor: '2', remaining_minor: '0' })
   })
@@ -1309,8 +1349,9 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     expectError(over, '22023', 'AMOUNT_EXCEEDS_BALANCE')
     expect((over.body as { details: string }).details).toBe('499999999999999')
     // Exactly the limit, in the group currency, is accepted.
-    const r = ok<Settled>(
+    const r = ok(
       await settle(settleArgs(g, { p_amount_minor: MAX_TX.toString() })),
+      isSettled,
     )
     expect(r.group_amount_minor).toBe(MAX_TX.toString())
   })
@@ -1319,8 +1360,8 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     const g = await group('USD')
     await debt(g, 10_000n)
     const args = settleArgs(g, { p_currency: 'EUR', p_manual_rate: '2.0' })
-    const first = ok<Settled>(await settle(args))
-    const again = ok<Settled>(await settle({ ...args, p_manual_rate: '2' }))
+    const first = ok(await settle(args), isSettled)
+    const again = ok(await settle({ ...args, p_manual_rate: '2' }), isSettled)
     expect(again).toEqual({ ...first, replayed: true })
     expectError(
       await settle({ ...args, p_manual_rate: undefined }),
@@ -1334,7 +1375,7 @@ describe('record_settlement in a foreign currency (fx.md §6)', () => {
     await debt(g, 10_000n)
     await snapshot(2 * HOUR, { EUR: '0.8' })
     await snapshot(HOUR, { EUR: '0.5' })
-    const r = ok<Settled>(await settle(settleArgs(g, { p_currency: 'EUR' })))
+    const r = ok(await settle(settleArgs(g, { p_currency: 'EUR' })), isSettled)
     expect(r).toMatchObject({ fx_rate: '2', group_amount_minor: '200' })
   })
 
@@ -1374,10 +1415,13 @@ describe('the snapshot read', () => {
     await snapshot(3 * 24 * HOUR, { EUR: '0.8' })
     ok(await save(expenseArgs(g, { p_currency: 'EUR' })))
     ok(await settle(settleArgs(g, { p_currency: 'EUR', p_manual_rate: '2' })))
-    const snap = ok<{
-      expenses: Record<string, unknown>[]
-      settlements: Record<string, unknown>[]
-    }>(await rpc(owner, 'get_group_snapshot', { p_group_id: g.id }))
+    const snap = ok(
+      await rpc(owner, 'get_group_snapshot', { p_group_id: g.id }),
+      obj({
+        expenses: arrayOf(recordOf(unknownValue)),
+        settlements: arrayOf(recordOf(unknownValue)),
+      }),
+    )
     expect(
       snap.expenses
         .map((e) => [e.currency, e.fx_source, e.fx_stale_at_save])

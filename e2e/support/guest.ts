@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { type BrowserContext, type Page, expect } from '@playwright/test'
 import { cookieJarClient, DUMMY_CAPTCHA_TOKEN } from './auth'
+import { seededGroups, valid } from '../../test/body'
 
 type Cookie = { name: string; value: string }
 
@@ -54,7 +55,7 @@ export async function seededGuest(): Promise<Guest> {
   const seeded = await client.rpc('seed_guest')
   expect(seeded.error).toBeNull()
   const groups = Object.fromEntries(
-    (seeded.data as { group_id: string; sample_id: string }[]).map((g) => [
+    valid('seed_guest', seeded.data, seededGroups).map((g) => [
       g.sample_id,
       g.group_id,
     ]),

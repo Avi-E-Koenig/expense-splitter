@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { anonymousUser, seedGuest, type SeededGroup, type User } from './api'
 import type pg from 'pg'
 import { pool } from './pool'
+import { body, seededGroups } from '../body'
 
 type Sample = {
   groups: {
@@ -29,9 +30,7 @@ const sample = JSON.parse(
 ) as Sample
 
 async function seeded(user: User): Promise<SeededGroup[]> {
-  const res = await seedGuest(user)
-  if (res.status !== 200) throw new Error(JSON.stringify(res))
-  return res.body as SeededGroup[]
+  return body('seeded', await seedGuest(user), seededGroups)
 }
 
 describe('seed_guest', () => {

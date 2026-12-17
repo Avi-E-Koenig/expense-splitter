@@ -24,6 +24,7 @@ import {
   userTransaction,
 } from './ledger'
 import { pool } from './pool'
+import { body, nullable, obj, savedExpense, str, valid } from '../body'
 
 type Outcome = {
   group_id: string
@@ -57,8 +58,15 @@ async function blockedOnAdvisoryLock(fn: string, ms = 5_000) {
 
 const preview = (who: User | null) => rpc(who, 'account_deletion_preview', {})
 type Preview = { plan: string | null; groups: Outcome[] }
-const planOf = async (who: User | null) =>
-  who ? (((await preview(who)).body as Preview | null)?.plan ?? null) : null
+/** The plan a preview showed; null without one (no session, refused). */
+async function planOf(who: User | null) {
+  const res = who ? await preview(who) : null
+  if (res?.status !== 200) return null
+  return (
+    valid('planOf', res.body, nullable(obj({ plan: nullable(str) })))?.plan ??
+    null
+  )
+}
 /** As the app does: confirm the plan the preview just showed. */
 const deleteData = async (who: User | null, plan?: string | null) =>
   rpc(who, 'delete_account_data', {
@@ -99,8 +107,7 @@ async function spend(owner: User, g: CreateResult, participants: string[]) {
     p_category_id: await otherCategory(),
     p_description: 'Dinner',
   })
-  expect(res.status).toBe(200)
-  return (res.body as { expense_id: string }).expense_id
+  return body('spend', res, savedExpense).expense_id
 }
 
 /**

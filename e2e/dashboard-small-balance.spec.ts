@@ -7,6 +7,13 @@ import {
   needsStack,
 } from './support/auth'
 import { signInAs, type Guest } from './support/guest'
+import {
+  addedMember,
+  createdGroup,
+  unknownValue,
+  valid,
+  type Check,
+} from '../test/body'
 
 // #123 (docs/fx.md §7, story 110): in a non-USD group the "small balance"
 // threshold is 1 USD at a FRESH USD pair; with a stale or missing pair every
@@ -30,10 +37,14 @@ test.beforeAll(async () => {
     options: { captchaToken: DUMMY_CAPTCHA_TOKEN },
   })
   expect(signIn.error).toBeNull()
-  const rpc = async (fn: string, args: Record<string, unknown>) => {
+  const rpc = async <T>(
+    fn: string,
+    args: Record<string, unknown>,
+    shape: Check<T>,
+  ) => {
     const { data, error } = await client.rpc(fn, args)
     expect(error, fn).toBeNull()
-    return data as Record<string, string>
+    return valid(fn, data, shape)
   }
   const { data: other } = await client
     .from('categories')
@@ -42,22 +53,30 @@ test.beforeAll(async () => {
     .eq('name', 'Other')
     .single()
   for (const currency of ['EUR', 'GBP', 'MXN'] as const) {
-    const group = await rpc('create_group', {
-      p_request_id: randomUUID(),
-      p_name: `Small balances ${currency}`,
-      p_description: null,
-      p_currency: currency,
-      p_owner_name: 'Sam',
-      p_avatar_color: '#6366F1',
-    })
+    const group = await rpc(
+      'create_group',
+      {
+        p_request_id: randomUUID(),
+        p_name: `Small balances ${currency}`,
+        p_description: null,
+        p_currency: currency,
+        p_owner_name: 'Sam',
+        p_avatar_color: '#6366F1',
+      },
+      createdGroup,
+    )
     const member = async (name: string) =>
       (
-        await rpc('add_member', {
-          p_group_id: group.group_id,
-          p_request_id: randomUUID(),
-          p_name: name,
-          p_avatar_color: '#0EA5E9',
-        })
+        await rpc(
+          'add_member',
+          {
+            p_group_id: group.group_id,
+            p_request_id: randomUUID(),
+            p_name: name,
+            p_avatar_color: '#0EA5E9',
+          },
+          addedMember,
+        )
       ).member_id
     const kai = await member('Kai')
     const lee = await member('Lee')
@@ -65,17 +84,21 @@ test.beforeAll(async () => {
       ['75', kai],
       ['1000', lee],
     ]) {
-      await rpc('save_expense', {
-        p_group_id: group.group_id,
-        p_request_id: randomUUID(),
-        p_amount_minor: amount,
-        p_currency: currency,
-        p_payer_member_id: group.member_id,
-        p_participant_ids: [who],
-        p_occurred_on: '2026-12-01',
-        p_category_id: other!.id,
-        p_description: `For ${amount}`,
-      })
+      await rpc(
+        'save_expense',
+        {
+          p_group_id: group.group_id,
+          p_request_id: randomUUID(),
+          p_amount_minor: amount,
+          p_currency: currency,
+          p_payer_member_id: group.member_id,
+          p_participant_ids: [who],
+          p_occurred_on: '2026-12-01',
+          p_category_id: other!.id,
+          p_description: `For ${amount}`,
+        },
+        unknownValue,
+      )
     }
     groups[currency] = group.group_id
   }

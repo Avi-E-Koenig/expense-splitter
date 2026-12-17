@@ -11,21 +11,21 @@ import {
   validArgs,
   type Fixture,
 } from './ledger'
+import { arrayOf, body, obj, str, type Infer } from '../body'
 
-type Entry = {
-  group: { id: string; created_at: string; ledger_revision: string }
-  members: { id: string }[]
-  balances: { member_id: string; net_minor: string }[]
-}
+const isEntry = obj({
+  group: obj({ id: str, created_at: str, ledger_revision: str }),
+  members: arrayOf(obj({ id: str })),
+  balances: arrayOf(obj({ member_id: str, net_minor: str })),
+})
+type Entry = Infer<typeof isEntry>
 
 function list(user: User | null) {
   return rest(user, 'rpc/get_group_list', { method: 'POST', body: {} })
 }
 
 async function read(user: User): Promise<Entry[]> {
-  const res = await list(user)
-  expect(res.status).toBe(200)
-  return res.body as Entry[]
+  return body('read', await list(user), arrayOf(isEntry))
 }
 
 /** The same rule as lib/dashboard balancesByMember. */
@@ -59,7 +59,7 @@ describe('get_group_list', () => {
 
   it('agrees with get_group_snapshot for every group', async () => {
     for (const e of await read(alice)) {
-      const s = (await snapshot(alice, e.group.id)).body as Entry
+      const s = body('snapshot', await snapshot(alice, e.group.id), isEntry)
       expect(e.group).toEqual(s.group)
       expect(e.members).toEqual(s.members)
       expect(e.balances).toEqual(s.balances)

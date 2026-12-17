@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { rest, type ApiResult, type User } from './api'
 import { pgError } from './ledger'
 import { pool } from './pool'
+import { addedMember, bool, obj, str, valid, type Infer } from '../body'
 
 /**
  * Helpers for the group and member write tests (#16): the RPCs as a real
@@ -16,12 +17,13 @@ export function rpc(
   return rest(user, `rpc/${name}`, { method: 'POST', body })
 }
 
-export type CreateResult = {
-  group_id: string
-  member_id: string
-  replayed: boolean
-  ledger_revision: string
-}
+export const isCreateResult = obj({
+  group_id: str,
+  member_id: str,
+  replayed: bool,
+  ledger_revision: str,
+})
+export type CreateResult = Infer<typeof isCreateResult>
 
 export type MemberResult = {
   group_id: string
@@ -52,7 +54,7 @@ export async function newGroup(
   if (res.status !== 200) {
     throw new Error(`create_group: HTTP ${res.status} ${pgError(res).message}`)
   }
-  return res.body as CreateResult
+  return valid('newGroup', res.body, isCreateResult)
 }
 
 /** Add a member by name as the owner and return its id. */
@@ -70,7 +72,7 @@ export async function addMember(
   if (res.status !== 200) {
     throw new Error(`add_member: HTTP ${res.status} ${pgError(res).message}`)
   }
-  return (res.body as MemberResult).member_id
+  return valid('addMember', res.body, addedMember).member_id
 }
 
 export async function revision(groupId: string): Promise<string> {

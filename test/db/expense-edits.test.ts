@@ -29,6 +29,7 @@ import {
   type SaveResult,
 } from './ledger'
 import { pool } from './pool'
+import { body, recordedSettlement, savedExpense } from '../body'
 
 type UpdateResult = SaveResult & { version: number }
 type DeleteResult = { replayed: boolean; ledger_revision: string } & (
@@ -78,8 +79,7 @@ describe('expense edits and deletes', () => {
       p_description: 'Dinner',
       ...over,
     })
-    expect(res.status).toBe(200)
-    return (res.body as SaveResult).expense_id
+    return body('newExpense', res, savedExpense).expense_id
   }
 
   async function editArgs(
@@ -179,8 +179,7 @@ describe('expense edits and deletes', () => {
       p_category_id: await otherCategory(),
       p_description: 'Elsewhere',
     })
-    expect(res.status).toBe(200)
-    return (res.body as SaveResult).expense_id
+    return body('elsewhere', res, savedExpense).expense_id
   }
 
   function expectStatus(res: ApiResult, status: number, message: string) {
@@ -567,8 +566,7 @@ describe('expense edits and deletes', () => {
         p_currency: 'USD',
         p_occurred_on: today(),
       })
-      expect(res.status).toBe(200)
-      return (res.body as { settlement_id: string }).settlement_id
+      return body('newSettlement', res, recordedSettlement).settlement_id
     }
 
     beforeAll(async () => {

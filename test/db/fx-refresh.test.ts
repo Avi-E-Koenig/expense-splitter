@@ -11,6 +11,7 @@ import { anonymousUser, rest, serviceRpc, type User } from './api'
 import { rpc } from './groups'
 import { stillPending, waitsOnLock } from './ledger'
 import { pool } from './pool'
+import { body, nullable, str } from '../body'
 
 type State = {
   lease_token: string | null
@@ -59,8 +60,7 @@ async function setState(sql: string) {
 
 async function claim(lease = 60): Promise<string | null> {
   const res = await serviceRpc('fx_claim_refresh', { p_lease_seconds: lease })
-  expect(res.status).toBe(200)
-  return res.body as string | null
+  return body('claim', res, nullable(str))
 }
 
 function apply(
