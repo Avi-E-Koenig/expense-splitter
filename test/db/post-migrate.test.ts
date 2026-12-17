@@ -63,6 +63,13 @@ const UPDATE = (() => {
   if (!match) throw new Error('no public.update_expense in the #20 migration')
   return match[0]
 })()
+const PLAN = (() => {
+  const match = /^create function public\.rebase_plan\([\s\S]*?^\$\$;$/m.exec(
+    rebaseMigration,
+  )
+  if (!match) throw new Error('no public.rebase_plan in the #20 migration')
+  return match[0].replace(/^create function/, 'create or replace function')
+})()
 const RATE_STATUS = writesDefinition('money.fx_rate_status')
 const MAX_ORIGINAL = writesDefinition('money.max_original')
 const CLAIM = definition('fx_claim_refresh')
@@ -1103,6 +1110,19 @@ describe('post-migrate checks', () => {
         'quote := grp.default_currency;',
       ),
       /update_expense lost the cross-epoch rule/,
+    ],
+    [
+      'rebase_plan bounding only the nets, not the gross columns',
+      PLAN.replace(
+        'greatest(a.paid, a.owed, a.sent, a.received)',
+        'greatest(0, 0)',
+      ),
+      /rebase_plan lost its stale-rate-first order or its balance bounds/,
+    ],
+    [
+      'rebase_plan checking the confirmed snapshot only after the amounts',
+      PLAN.replace('p_expected_snapshot is not null', 'false'),
+      /rebase_plan lost its stale-rate-first order or its balance bounds/,
     ],
     [
       'a nullable stale flag',

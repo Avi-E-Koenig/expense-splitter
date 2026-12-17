@@ -983,6 +983,31 @@ describe('read-time composition', () => {
     expectError(await preview(g, 'JPY'), '22023', 'REBASE_AMOUNT_OUT_OF_RANGE')
     expect((await snap(g)).rebases).toEqual([])
   })
+
+  it('offsetting settlements: nets stay 0 but a gross column would pass bigint', async () => {
+    // 13,000 each way of 5e14 cents (6.5e18 gross, inside bigint), each
+    // within the transaction bound in JPY (7.5e14), but 9.75e18 gross in
+    // JPY: past bigint, which group_balances could no longer read.
+    const g = await group('USD')
+    await fxSnapshot(HOUR, RATES)
+    await pool.query(
+      `insert into public.settlements
+         (group_id, from_member, to_member, amount_minor, currency, fx_rate,
+          fx_quote_ccy, fx_source, group_amount_minor, occurred_on)
+       select $1, case when i % 2 = 0 then $2 else $3 end::uuid,
+              case when i % 2 = 0 then $3 else $2 end::uuid,
+              500000000000000, 'USD', 1, 'USD', 'manual', 500000000000000,
+              current_date
+         from generate_series(1, 26000) i`,
+      [g.id, g.me, g.b],
+    )
+    expect([...(await expectZeroSum(g.id)).values()]).toEqual([0n, 0n, 0n])
+    expectError(await preview(g, 'JPY'), '22023', 'REBASE_AMOUNT_OUT_OF_RANGE')
+    // The same gross at EUR's 0.8 fits: the check is on the prospective
+    // columns, not the count.
+    ok<Plan>(await preview(g, 'EUR'))
+    expect((await snap(g)).rebases).toEqual([])
+  })
 })
 
 // ======================================================== stale previews
@@ -1011,6 +1036,33 @@ describe('stale previews', () => {
     await fxSnapshot(HOUR, { ...RATES, EUR: '0.81' })
     const res = await confirm(confirmArgs(g, plan))
     expect(res.body).toMatchObject({
+      message: 'REBASE_PREVIEW_STALE',
+      details: 'rate',
+    })
+  })
+
+  it('a newer rate that would refuse the plan: still REBASE_PREVIEW_STALE (rate)', async () => {
+    const g = await group('USD')
+    await fxSnapshot(2 * HOUR, RATES)
+    await spend(g, '999999999999999', 'USD')
+    const plan = ok<Plan>(await preview(g, 'EUR'))
+    // At 1.5 the expense would pass the transaction bound in EUR.
+    await fxSnapshot(HOUR, { ...RATES, EUR: '1.5' })
+    expectError(await preview(g, 'EUR'), '22023', 'REBASE_AMOUNT_OUT_OF_RANGE')
+    expect((await confirm(confirmArgs(g, plan))).body).toMatchObject({
+      message: 'REBASE_PREVIEW_STALE',
+      details: 'rate',
+    })
+  })
+
+  it('a market pair gone since the preview: REBASE_PREVIEW_STALE (rate)', async () => {
+    const g = await group('USD')
+    await fxSnapshot(HOUR, RATES)
+    await spend(g, '900', 'USD')
+    const plan = ok<Plan>(await preview(g, 'EUR'))
+    await pool.query(`delete from public.fx_snapshot_rates where quote = 'EUR'`)
+    expectError(await preview(g, 'EUR'), '22023', 'FX_RATE_REQUIRED')
+    expect((await confirm(confirmArgs(g, plan))).body).toMatchObject({
       message: 'REBASE_PREVIEW_STALE',
       details: 'rate',
     })

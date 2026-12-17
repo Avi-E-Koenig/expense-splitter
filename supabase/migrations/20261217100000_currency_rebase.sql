@@ -798,17 +798,24 @@ $$;
 --
 -- Refusals, in order: SAME_CURRENCY; REBASE_LIMIT (10 done);
 -- REBASE_NOT_NEEDED (no expense or settlement: update_group changes it);
--- the rate (MANUAL_RATE_NOT_ALLOWED while a fresh pair exists,
--- FX_RATE_REQUIRED with no pair and no manual rate); then
--- REBASE_AMOUNT_OUT_OF_RANGE if any row would land above the transaction
--- bound in the new currency (then reads could not show it).
+-- the rate (MANUAL_RATE_NOT_ALLOWED while a fresh pair exists;
+-- REBASE_PREVIEW_STALE 'rate' when the confirm's p_expected_snapshot is no
+-- longer the pair's, or the pair is gone; FX_RATE_REQUIRED with no pair
+-- and no manual rate); then REBASE_AMOUNT_OUT_OF_RANGE if any row would
+-- land above the transaction bound in the new currency, or any member's
+-- paid, owed, settled out, settled in or net would pass bigint (then
+-- group_balances could not read the group). The stale-rate check comes
+-- before any amount, so a confirm whose rate moved is always "stale",
+-- whatever the new rate would do.
 --
 -- The rate: a manual one (only when the pair is stale or missing), else
--- fx_pair's, stale or not (the stale flag is recorded).
+-- fx_pair's, stale or not (the stale flag is recorded). p_expected_snapshot
+-- is null for the preview and for a manual confirm.
 create function public.rebase_plan(
   p_group_id uuid,
   p_currency text,
   p_manual numeric,
+  p_expected_snapshot bigint,
   p_now timestamptz
 )
 returns jsonb
@@ -831,6 +838,7 @@ declare
   prev_cum numeric;
   balances jsonb;
   total numeric;
+  too_large boolean;
 begin
   select g.default_currency, g.currency_epoch, g.ledger_revision into grp
     from public.groups g where g.id = p_group_id;
@@ -859,6 +867,12 @@ begin
     v_source := 'manual';
     v_stale := false;
   else
+    if p_expected_snapshot is not null
+       and (pair is null
+            or (pair ->> 'snapshot_id')::bigint <> p_expected_snapshot) then
+      raise exception 'REBASE_PREVIEW_STALE' using errcode = '22023',
+        detail = 'rate';
+    end if;
     if pair is null then
       raise exception 'FX_RATE_REQUIRED' using errcode = '22023';
     end if;
@@ -881,17 +895,27 @@ begin
     raise exception 'REBASE_AMOUNT_OUT_OF_RANGE' using errcode = '22023';
   end if;
 
+  -- group_balances' five columns as they would read after the rebase,
+  -- each checked against bigint (ledger_amount's bound) before any is
+  -- accepted: offsetting rows keep a net small while the gross grows.
   with after as (
     select r.member_id,
-           sum(case when r.kind in ('expense', 'settlement_out')
-                    then r.amount_minor else -r.amount_minor end) as net
+           coalesce(sum(r.amount_minor)
+                    filter (where r.kind = 'expense'), 0) as paid,
+           coalesce(sum(r.amount_minor)
+                    filter (where r.kind = 'split'), 0) as owed,
+           coalesce(sum(r.amount_minor)
+                    filter (where r.kind = 'settlement_out'), 0) as sent,
+           coalesce(sum(r.amount_minor)
+                    filter (where r.kind = 'settlement_in'), 0) as received
       from public.ledger_effective_rows(p_group_id, p_currency, v_rate,
                                         mu_from, mu_to) r
      group by r.member_id
   ),
   rows_ as (
     select m.id, m.sort_order, b.net_minor as old_net,
-           public.ledger_amount(coalesce(a.net, 0)) as new_net
+           coalesce(a.paid - a.owed + a.sent - a.received, 0) as new_net,
+           greatest(a.paid, a.owed, a.sent, a.received) as gross
       from public.members m
       join public.group_balances b
         on b.group_id = p_group_id and b.member_id = m.id
@@ -904,9 +928,14 @@ begin
            'new_net_minor', x.new_net::text,
            'reopened', x.old_net = 0 and x.new_net <> 0)
          order by x.sort_order, x.id),
-         sum(x.new_net)
-    into balances, total
+         sum(x.new_net),
+         coalesce(bool_or(x.gross > 9223372036854775807
+                          or abs(x.new_net) > 9223372036854775807), false)
+    into balances, total, too_large
     from rows_ x;
+  if too_large then
+    raise exception 'REBASE_AMOUNT_OUT_OF_RANGE' using errcode = '22023';
+  end if;
   -- Each expense and settlement nets to zero by construction; a non-zero
   -- group is a bug, never a domain error.
   if total is distinct from 0 then
@@ -969,7 +998,8 @@ begin
     manual := money.parse_manual_rate(p_manual_rate);
   end if;
   perform public.authorize_group(p_group_id, uid, true);
-  return public.rebase_plan(p_group_id, p_currency, manual, clock_timestamp())
+  return public.rebase_plan(p_group_id, p_currency, manual, null,
+                            clock_timestamp())
          - 'from_minor_units' - 'to_minor_units' - 'cum_num';
 end
 $$;
@@ -1050,12 +1080,11 @@ begin
       detail = 'revision';
   end if;
 
-  plan := public.rebase_plan(p_group_id, p_currency, manual, clock_timestamp());
-  if manual is null
-     and (plan ->> 'snapshot_id') is distinct from p_snapshot_id::text then
-    raise exception 'REBASE_PREVIEW_STALE' using errcode = '22023',
-      detail = 'rate';
-  end if;
+  -- A market confirm's snapshot is checked inside the plan, right after
+  -- the pair is resolved and before any amount (REBASE_PREVIEW_STALE
+  -- 'rate').
+  plan := public.rebase_plan(p_group_id, p_currency, manual, p_snapshot_id,
+                             clock_timestamp());
 
   insert into public.currency_rebases
     (group_id, epoch, from_currency, to_currency, from_minor_units,
@@ -1089,7 +1118,7 @@ end
 $$;
 
 revoke all on function
-  public.rebase_plan(uuid, text, numeric, timestamptz),
+  public.rebase_plan(uuid, text, numeric, bigint, timestamptz),
   public.preview_currency_rebase(uuid, text, text),
   public.rebase_group_currency(uuid, uuid, text, text, bigint, text)
   from public, anon, authenticated, service_role;

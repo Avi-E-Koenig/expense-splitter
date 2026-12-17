@@ -1268,7 +1268,7 @@ begin
   if n <> 7 then
     raise exception 'rebase: % overloads, expected 7', n;
   end if;
-  if has_function_privilege('authenticated', 'public.rebase_plan(uuid, text, numeric, timestamp with time zone)', 'execute')
+  if has_function_privilege('authenticated', 'public.rebase_plan(uuid, text, numeric, bigint, timestamp with time zone)', 'execute')
      or has_function_privilege('authenticated', 'public.ledger_compose_current(uuid, integer, bigint)', 'execute') then
     raise exception 'rebase: an internal is executable by authenticated';
   end if;
@@ -1276,8 +1276,15 @@ begin
        where p.oid = 'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure) <> 'v'
      or (select p.prosrc from pg_catalog.pg_proc p
           where p.oid = 'public.rebase_group_currency(uuid, uuid, text, text, bigint, text)'::regprocedure)
-        not like '%perform public.lock_group_ledger(p_group_id);%perform public.authorize_group(p_group_id, uid, true);%group_receipt(%REBASE_PREVIEW_STALE%rebase_plan(%REBASE_PREVIEW_STALE%' then
+        not like '%perform public.lock_group_ledger(p_group_id);%perform public.authorize_group(p_group_id, uid, true);%group_receipt(%REBASE_PREVIEW_STALE%rebase_plan(p_group_id, p_currency, manual, p_snapshot_id,%' then
     raise exception 'rebase: rebase_group_currency lost its lock/owner/receipt/stale order';
+  end if;
+  -- The plan: a moved rate is stale before any amount is computed, and
+  -- every prospective balance column is bounded, not just the nets.
+  if (select p.prosrc from pg_proc p
+       where p.oid = 'public.rebase_plan(uuid, text, numeric, bigint, timestamp with time zone)'::regprocedure)
+       not like '%p_expected_snapshot is not null%REBASE_PREVIEW_STALE%FX_RATE_REQUIRED%ledger_effective_rows(%REBASE_AMOUNT_OUT_OF_RANGE%greatest(a.paid, a.owed, a.sent, a.received)%9223372036854775807%REBASE_AMOUNT_OUT_OF_RANGE%' then
+    raise exception 'rebase: rebase_plan lost its stale-rate-first order or its balance bounds';
   end if;
   if pg_catalog.pg_get_viewdef('public.group_balances'::regclass)
        not like '%ledger_effective_rows(g.id)%' then
