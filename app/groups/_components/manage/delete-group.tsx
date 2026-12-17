@@ -13,6 +13,10 @@ const danger =
  * refuses otherwise: GROUP_NOT_SETTLED), after a confirm that says what
  * goes. The delete names the ledger revision this page showed, so a change
  * made meanwhile is refused (STALE_REVISION) rather than deleted unseen.
+ *
+ * While the delete is in flight the confirm can't be dismissed (Cancel is
+ * disabled, Escape is blocked), so its answer, deleted or refused, is
+ * never left unannounced on a closed confirm (#154).
  */
 export function DeleteGroup({
   userId,
@@ -44,9 +48,14 @@ export function DeleteGroup({
 
   // The group changed while the confirm was open (a refresh after
   // STALE_REVISION, or any other): drop it (adjusting state while
-  // rendering, React's pattern for "reset on prop change"). Deleting needs
-  // a fresh confirm against the new counts, and only while still settled.
-  if (confirming !== null && (confirming !== ledgerRevision || !settled)) {
+  // rendering, React's pattern for "reset on prop change"), unless a
+  // delete is in flight, whose answer decides. Deleting needs a fresh
+  // confirm against the new counts, and only while still settled.
+  if (
+    confirming !== null &&
+    !write.pending &&
+    (confirming !== ledgerRevision || !settled)
+  ) {
     setConfirming(null)
     setChanged(true)
   }
@@ -61,6 +70,7 @@ export function DeleteGroup({
   }, [confirming, changed])
 
   function open() {
+    if (write.pending) return
     write.reset()
     setChanged(false)
     setConfirming(ledgerRevision)
@@ -68,7 +78,7 @@ export function DeleteGroup({
   }
 
   async function confirm() {
-    if (confirming === null || !settled) return
+    if (confirming === null || !settled || write.pending) return
     const outcome = await write.submit({
       p_group_id: group.id,
       p_expected_revision: confirming,
@@ -130,7 +140,12 @@ export function DeleteGroup({
         ref={dialog}
         aria-labelledby={`${id}-dialog-title`}
         aria-describedby={`${id}-dialog-body`}
-        onClose={() => setConfirming(null)}
+        onCancel={(e) => {
+          if (write.pending) e.preventDefault()
+        }}
+        onClose={() => {
+          if (!write.pending) setConfirming(null)
+        }}
         className="m-auto max-w-md rounded-xl border border-border bg-surface p-6 text-text-primary backdrop:bg-black/50"
       >
         <h2 id={`${id}-dialog-title`} className="text-lg font-semibold">
@@ -152,6 +167,7 @@ export function DeleteGroup({
           <button
             type="button"
             autoFocus
+            disabled={write.pending}
             onClick={() => setConfirming(null)}
             className={secondary}
           >

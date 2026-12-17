@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ManagedMember } from './members-manager'
 
@@ -557,6 +557,60 @@ describe('DeleteGroup', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Delete group' })).toBeNull()
     expect(action.deleteGroupAction).not.toHaveBeenCalled()
+  })
+
+  it('while deleting, Cancel is disabled, Escape is blocked, and a change waits (#154)', async () => {
+    let answer!: (v: unknown) => void
+    action.deleteGroupAction.mockReturnValue(new Promise((r) => (answer = r)))
+    const { rerender } = render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    const dialog = screen.getByRole('dialog')
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+    expect(cancel).toBeDisabled()
+    expect(
+      within(dialog).getByRole('button', { name: 'Deleting…' }),
+    ).toBeDisabled()
+    const escape = new Event('cancel', { cancelable: true })
+    dialog.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(true)
+    // A refresh mid-flight doesn't close it: the answer decides.
+    rerender(<DeleteGroup {...props} settled ledgerRevision="18" />)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await act(async () => answer(saved({ deleted: true })))
+    expect(replace).toHaveBeenCalledWith('/groups/other')
+  })
+
+  it('a close event mid-delete keeps the confirm for its answer', async () => {
+    let answer!: (v: unknown) => void
+    action.deleteGroupAction.mockReturnValue(new Promise((r) => (answer = r)))
+    render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    const dialog = screen.getByRole('dialog')
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    await act(async () => answer({ status: 'unknown' }))
+    // Still the open confirm: the unconfirmed delete can be retried.
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete group' }),
+    ).toBeEnabled()
+  })
+
+  it('once the delete is answered, Escape and Cancel work again', async () => {
+    action.deleteGroupAction.mockResolvedValue({ status: 'unknown' })
+    render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    const dialog = screen.getByRole('dialog')
+    const escape = new Event('cancel', { cancelable: true })
+    dialog.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(false)
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Cancel' }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
 
