@@ -680,7 +680,9 @@ function EntryState({
       inFlight.current = false
       setSaving(false)
       // A guest's change counts toward the save nudge (#18 part C).
-      if (outcome.status === 'saved') noteLedgerChange(ctx.userId)
+      if (outcome.status === 'saved') {
+        noteLedgerChange(ctx.userId, args.p_request_id)
+      }
       settle(args, outcome, previewed, previewedConverted, plan.retry)
       // Closed while saving: the user is elsewhere, leave focus alone.
       if (outcome.status === 'saved' && openRef.current && live.current) {

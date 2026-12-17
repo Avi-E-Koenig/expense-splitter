@@ -24,7 +24,7 @@ const SAVE_LABEL = 'Save your demo'
  */
 export function GuestChangeCounter({ userId }: { userId: string }) {
   useEffect(
-    () => onLedgerChange(userId, () => countGuestChange(userId)),
+    () => onLedgerChange(userId, (id) => countGuestChange(userId, id)),
     [userId],
   )
   return null

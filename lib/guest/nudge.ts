@@ -9,8 +9,14 @@
  * deleted, a payment recorded or deleted. The write paths announce it with
  * `noteLedgerChange`; the sidebar's `GuestChangeCounter`, mounted only for
  * guests, counts it. So a permanent account's writes are never stored.
+ *
+ * Each change carries its request id, and a request counts once: a retried
+ * request can be confirmed twice (the original answer and its replay, e.g.
+ * in two tabs). Accepted trade-off: two tabs writing the record at the same
+ * moment can lose an increment (no cross-tab lock); that only delays the
+ * nudge by a change.
  */
-import { PREFIX, readStored, writeStored } from '@/lib/ledger/requests'
+import { PREFIX, readStored, UUID, writeStored } from '@/lib/ledger/requests'
 
 /** The nudge shows from this many changes on. */
 export const NUDGE_AFTER = 3
@@ -22,9 +28,15 @@ export const GUEST_PROMPT =
 export interface NudgeState {
   changes: number
   dismissed: boolean
+  /** Request ids already counted: at most NUDGE_AFTER, then counting stops. */
+  counted: string[]
 }
 
-export const DEFAULT_NUDGE: NudgeState = { changes: 0, dismissed: false }
+export const DEFAULT_NUDGE: NudgeState = {
+  changes: 0,
+  dismissed: false,
+  counted: [],
+}
 
 export const nudgeKey = (userId: string) => `${PREFIX}:guest-nudge:${userId}`
 
@@ -45,6 +57,11 @@ export function readNudge(userId: string): NudgeState {
       typeof stored.dismissed === 'boolean'
         ? stored.dismissed
         : DEFAULT_NUDGE.dismissed,
+    counted: Array.isArray(stored.counted)
+      ? stored.counted
+          .filter((id): id is string => typeof id === 'string' && UUID.test(id))
+          .slice(0, NUDGE_AFTER)
+      : [...DEFAULT_NUDGE.counted],
   }
 }
 
@@ -60,11 +77,18 @@ function write(userId: string, next: NudgeState) {
   window.dispatchEvent(new CustomEvent(UPDATED, { detail: userId }))
 }
 
-export function countGuestChange(userId: string) {
+/** One confirmed write of `requestId`; a request already counted is not. */
+export function countGuestChange(userId: string, requestId: string) {
+  if (!UUID.test(requestId)) return
   const now = readNudge(userId)
-  // Past the threshold the exact count no longer matters: stop writing.
-  if (now.changes >= NUDGE_AFTER) return
-  write(userId, { ...now, changes: now.changes + 1 })
+  // Past the threshold the exact count no longer matters: stop writing (so
+  // the id set stays bounded).
+  if (now.changes >= NUDGE_AFTER || now.counted.includes(requestId)) return
+  write(userId, {
+    ...now,
+    changes: now.changes + 1,
+    counted: [...now.counted, requestId].slice(-NUDGE_AFTER),
+  })
 }
 
 export function dismissNudge(userId: string) {
@@ -91,14 +115,23 @@ export function subscribeNudge(userId: string, onChange: () => void) {
  * A ledger write the server confirmed. Every write path calls this for any
  * user; only a guest's counter (if mounted) listens.
  */
-export function noteLedgerChange(userId: string) {
-  window.dispatchEvent(new CustomEvent(CHANGE, { detail: userId }))
+export function noteLedgerChange(userId: string, requestId: string) {
+  window.dispatchEvent(
+    new CustomEvent(CHANGE, { detail: { userId, requestId } }),
+  )
 }
 
-/** Calls back on each confirmed ledger write by this user. */
-export function onLedgerChange(userId: string, callback: () => void) {
+/** Calls back, with its request id, on each confirmed write by this user. */
+export function onLedgerChange(
+  userId: string,
+  callback: (requestId: string) => void,
+) {
   const listener = (event: Event) => {
-    if ((event as CustomEvent).detail === userId) callback()
+    const detail = (event as CustomEvent).detail as
+      { userId?: unknown; requestId?: unknown } | undefined
+    if (detail?.userId === userId && typeof detail.requestId === 'string') {
+      callback(detail.requestId)
+    }
   }
   window.addEventListener(CHANGE, listener)
   return () => window.removeEventListener(CHANGE, listener)

@@ -337,7 +337,7 @@ export function LedgerEditProvider({
     }
     if (outcome.status === 'deleted') {
       // A guest's change counts toward the save nudge (#18 part C).
-      noteLedgerChange(ctx.userId)
+      noteLedgerChange(ctx.userId, key)
       settle(key, outcome.result.ledger_revision)
       announce(`Deleted ${label}. Balances updated.`)
       return

@@ -8,6 +8,13 @@ import {
 } from './guest-prompt'
 
 const ME = '00000000-0000-4000-8000-000000000001'
+let seq = 0
+/** A confirmed write of a new request. */
+const change = () =>
+  noteLedgerChange(
+    ME,
+    `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
+  )
 
 beforeEach(() => localStorage.clear())
 
@@ -44,10 +51,10 @@ describe('GuestNudge', () => {
     add.focus()
     // Mounted empty from the start, so the later text is announced.
     expect(live(container)).toHaveTextContent('')
-    act(() => noteLedgerChange(ME))
-    act(() => noteLedgerChange(ME))
+    act(() => change())
+    act(() => change())
     expect(nudge()).toBeNull()
-    act(() => noteLedgerChange(ME))
+    act(() => change())
     expect(nudge()).toHaveTextContent(GUEST_PROMPT)
     expect(
       screen.getAllByRole('link', { name: 'Save your demo' })[0],
@@ -73,13 +80,13 @@ describe('GuestNudge', () => {
     )
     expect(nudge()).toBeNull()
     expect(screen.getByRole('heading', { name: 'Trip to Japan' })).toHaveFocus()
-    expect(JSON.parse(localStorage.getItem(nudgeKey(ME))!)).toEqual({
+    expect(JSON.parse(localStorage.getItem(nudgeKey(ME))!)).toMatchObject({
       changes: 3,
       dismissed: true,
     })
     unmount()
     render(<Page />)
-    act(() => noteLedgerChange(ME))
+    act(() => change())
     expect(nudge()).toBeNull()
   })
 
@@ -93,9 +100,20 @@ describe('GuestNudge', () => {
     expect(nudge()).toBeNull()
   })
 
+  it('one request confirmed twice counts once (#145 review)', () => {
+    render(<Page />)
+    const id = '00000000-0000-4000-8000-0000000000aa'
+    act(() => noteLedgerChange(ME, id))
+    act(() => noteLedgerChange(ME, id))
+    act(() => change())
+    expect(nudge()).toBeNull()
+    act(() => change())
+    expect(nudge()).not.toBeNull()
+  })
+
   it("an account's writes are not counted (no counter mounted)", () => {
     render(<GuestNudge userId={ME} />)
-    for (let i = 0; i < 3; i++) act(() => noteLedgerChange(ME))
+    for (let i = 0; i < 3; i++) act(() => change())
     expect(nudge()).toBeNull()
     expect(localStorage.getItem(nudgeKey(ME))).toBeNull()
   })
