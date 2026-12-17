@@ -153,10 +153,12 @@ describe('settlesRequest', () => {
   })
 
   it('allows exactly the codes the group-write RPCs raise, less NOT_AUTHENTICATED', () => {
-    // The group writes, and #19's (add_member replaced, set_member_email).
+    // The group writes, #19's (add_member replaced, set_member_email) and
+    // #117's leave_group.
     const sql = [
       'supabase/migrations/20261215200005_group_writes.sql',
       'supabase/migrations/20261215200012_members_email.sql',
+      'supabase/migrations/20261217120000_leave_group.sql',
     ]
       .map((f) => readFileSync(f, 'utf8'))
       .join('\n')

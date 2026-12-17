@@ -70,6 +70,23 @@ const PLAN = (() => {
   if (!match) throw new Error('no public.rebase_plan in the #20 migration')
   return match[0].replace(/^create function/, 'create or replace function')
 })()
+// #117's leave_group, as CREATE OR REPLACE, for the break cases.
+const LEAVE = (() => {
+  const source = readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../supabase/migrations/20261217120000_leave_group.sql',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  )
+  const match = /^create function public\.leave_group\([\s\S]*?^\$\$;$/m.exec(
+    source,
+  )
+  if (!match) throw new Error('no public.leave_group in the #117 migration')
+  return match[0].replace(/^create function/, 'create or replace function')
+})()
 const RATE_STATUS = writesDefinition('money.fx_rate_status')
 const MAX_ORIGINAL = writesDefinition('money.max_original')
 const CLAIM = definition('fx_claim_refresh')
@@ -1177,6 +1194,53 @@ describe('post-migrate checks', () => {
       "a refusal's detail in the group currency",
       SETTLE.replace('detail = max_x::text;', 'detail = cap::text;'),
       /record_settlement lost the transaction-capped cap or the max_original search/,
+    ],
+    // #117: leave a group.
+    [
+      'leave_group callable by anon',
+      'grant execute on function public.leave_group(uuid, uuid, text) to anon',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'leave_group as an invoker',
+      'alter function public.leave_group(uuid, uuid, text) security invoker',
+      /definer\/EXECUTE wrong/,
+    ],
+    [
+      'leave_group keeping the email',
+      LEAVE.replace('set user_id = null, email = null', 'set user_id = null'),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      'leave_group replaying anyone’s receipt before authorizing',
+      LEAVE.replace('and x.created_by = uid', ''),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      'leave_group replaying any hash before authorizing',
+      LEAVE.replace('and x.request_hash = hash;', ';'),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      // The hash names the operation and the actor too, so behaviour can't
+      // tell these filters apart: the source pins them.
+      'leave_group replaying another operation before authorizing',
+      LEAVE.replace("and x.operation = 'leave_group' and", 'and'),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      'leave_group letting the owner leave',
+      LEAVE.replace("raise exception 'OWNER_CANNOT_LEAVE'", "raise notice 'X'"),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      'a second leave_group overload',
+      `create function public.leave_group(uuid, uuid) returns jsonb
+         language sql security invoker set search_path = ''
+         as $$ select null::jsonb $$;
+       revoke all on function public.leave_group(uuid, uuid)
+         from public, anon, authenticated, service_role`,
+      /leave group: 2 overloads/,
     ],
   ])('fail on %s', async (_, breakIt, message) => {
     const client = await pool.connect()
