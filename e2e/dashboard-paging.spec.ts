@@ -44,6 +44,20 @@ function countActions(page: Page) {
   return seen
 }
 
+/**
+ * Until React hydrates it, "Load more" is the server's inert HTML and a
+ * click on it is lost (seen on CI). Wait for its React props.
+ */
+async function hydrated(page: Page) {
+  await expect
+    .poll(() =>
+      loadMore(page).evaluate((el) =>
+        Object.keys(el).some((k) => k.startsWith('__reactProps')),
+      ),
+    )
+    .toBe(true)
+}
+
 async function openPaged(page: Page, baseURL: string | undefined, i: number) {
   const guest = pager(i)
   const name = `Paged group ${i}`
@@ -52,6 +66,7 @@ async function openPaged(page: Page, baseURL: string | undefined, i: number) {
   const path = `/groups/${groupId}`
   const response = await page.goto(path)
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+  await hydrated(page)
   return { path, response, groupId }
 }
 
@@ -152,6 +167,7 @@ test('filters page over the whole ledger; the CSV still has every row', async ({
   await expect(rows(page)).toHaveCount(25)
   await expect(activity(page)).toContainText('32 expenses · 0 settlements')
   await expect(activity(page)).toContainText('Showing 25 of 32')
+  await hydrated(page)
   await loadMore(page).click()
   await expect(rows(page)).toHaveCount(32)
   await expect(loadMore(page)).toHaveCount(0)
