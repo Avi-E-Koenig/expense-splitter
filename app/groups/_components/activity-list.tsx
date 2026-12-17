@@ -156,7 +156,7 @@ function Amounts({
   group: Group
 }) {
   return (
-    <span className="flex flex-col items-end text-right">
+    <span className="ml-auto flex flex-col items-end text-right">
       <Money
         locale={locale}
         minor={amount}
@@ -200,13 +200,13 @@ function ExpenseRow({
       <summary
         id={`row-expense-${item.id}`}
         data-row-focus
-        className={`${DAY_HOST} flex cursor-pointer list-none items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden`}
+        className={`${DAY_HOST} flex cursor-pointer list-none flex-wrap items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden`}
       >
         <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
           <CategoryIcon name={item.category.icon} />
           <span className="sr-only">{item.category.name}</span>
         </span>
-        <span className="min-w-0 flex-1">
+        <span className="min-w-12 flex-1">
           <span className="block font-medium [overflow-wrap:anywhere]">
             {item.description}
           </span>
@@ -305,12 +305,12 @@ function SettlementRow({
   const foreignSettlement = item.currency !== group.currency
   return (
     <div
-      className={`${DAY_HOST} flex items-start gap-3 bg-owed-subtle px-4 py-3`}
+      className={`${DAY_HOST} flex flex-wrap items-start gap-3 bg-owed-subtle px-4 py-3`}
     >
       <span className="rounded-lg bg-surface p-2 text-owed">
         <HandCoins aria-hidden="true" className="size-4" />
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-12 flex-1">
         <span className="block [overflow-wrap:anywhere]">
           <span className="font-medium">{name(members, item.from)}</span>
           <span className="text-text-secondary"> paid </span>
@@ -338,7 +338,7 @@ function SettlementRow({
           </span>
         )}
       </span>
-      <span className="flex flex-col items-end gap-1">
+      <span className="ml-auto flex flex-col items-end gap-1">
         <Amounts
           locale={locale}
           amount={item.amount}
