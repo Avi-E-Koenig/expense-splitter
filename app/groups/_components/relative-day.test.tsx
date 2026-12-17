@@ -1,0 +1,97 @@
+import { act, render, screen } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+import { RelativeDay } from './relative-day'
+
+const zone = process.env.TZ
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  process.env.TZ = zone
+})
+
+function shown(container: HTMLElement): string {
+  // The visible label: the grid's last aria-hidden span that isn't hidden
+  // and isn't the tooltip.
+  const spans = [
+    ...container.querySelectorAll('time > span[aria-hidden="true"]'),
+  ].filter(
+    (s) =>
+      !s.classList.contains('invisible') && !s.hasAttribute('data-full-day'),
+  )
+  return spans.map((s) => s.textContent).join('|')
+}
+
+describe('RelativeDay (#88)', () => {
+  it('reads Today in the viewer zone (UTC−8, after local midnight)', () => {
+    process.env.TZ = 'America/Los_Angeles'
+    vi.setSystemTime(new Date('2026-12-17T08:00:00Z'))
+    const { container } = render(<RelativeDay day="2026-12-17" />)
+    expect(shown(container)).toBe('Today')
+    const time = container.querySelector('time')!
+    expect(time.getAttribute('datetime')).toBe('2026-12-17')
+    // Screen readers get the label and the full date.
+    expect(screen.getByText('Today, Thursday, December 17, 2026')).toHaveClass(
+      'sr-only',
+    )
+    // The short date still holds the cell's width (no layout shift).
+    expect(screen.getByText('Dec 17, 2026')).toHaveClass('invisible')
+  })
+
+  it('reads Yesterday just before local midnight in UTC+14', () => {
+    process.env.TZ = 'Pacific/Kiritimati'
+    vi.setSystemTime(new Date('2026-12-16T09:59:59Z')) // Dec 16, 23:59:59
+    const { container } = render(<RelativeDay day="2026-12-15" />)
+    expect(shown(container)).toBe('Yesterday')
+  })
+
+  it('keeps the short date for older days, full date for hover/focus/SR', () => {
+    vi.setSystemTime(new Date(2026, 11, 17, 12))
+    const { container } = render(<RelativeDay day="2026-12-15" />)
+    expect(shown(container)).toBe('Dec 15, 2026')
+    expect(
+      screen.getByText('Tuesday, December 15, 2026', { selector: '.sr-only' }),
+    ).toBeInTheDocument()
+    expect(container.querySelector('[data-full-day]')).toHaveTextContent(
+      'Tuesday, December 15, 2026',
+    )
+  })
+
+  it('renders the short date on the server (no "today" there)', () => {
+    vi.setSystemTime(new Date(2026, 11, 17, 12))
+    const html = renderToString(<RelativeDay day="2026-12-17" />)
+    expect(html).not.toContain('Today')
+    expect(html).toContain('Dec 17, 2026')
+  })
+
+  it('moves Today to Yesterday when the tab comes back after midnight', () => {
+    vi.setSystemTime(new Date(2026, 11, 17, 23, 59))
+    const { container } = render(<RelativeDay day="2026-12-17" />)
+    expect(shown(container)).toBe('Today')
+    vi.setSystemTime(new Date(2026, 11, 18, 0, 1))
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(shown(container)).toBe('Yesterday')
+  })
+
+  it('Escape dismisses the full date until focus or hover moves (1.4.13)', () => {
+    const { unmount } = render(<RelativeDay day="2026-12-15" />)
+    const root = document.documentElement
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(root).toHaveAttribute('data-day-tips-dismissed')
+    act(() => {
+      document.dispatchEvent(new FocusEvent('focusin'))
+    })
+    expect(root).not.toHaveAttribute('data-day-tips-dismissed')
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    unmount()
+    expect(root).not.toHaveAttribute('data-day-tips-dismissed')
+  })
+})

@@ -1,6 +1,10 @@
 import {
   avatarTextColor,
   formatDay,
+  formatFullDay,
+  localToday,
+  previousDay,
+  relativeDay,
   initials,
   memberLabel,
   memberName,
@@ -56,6 +60,64 @@ describe('formatDay', () => {
   it('formats a date column without shifting it by time zone', () => {
     expect(formatDay('2024-03-27')).toBe('Mar 27, 2024')
     expect(formatDay('2024-01-01')).toBe('Jan 1, 2024')
+  })
+})
+
+describe('relativeDay (#88)', () => {
+  it('reads today and yesterday; other days keep the short form', () => {
+    expect(relativeDay('2026-12-17', '2026-12-17')).toBe('Today')
+    expect(relativeDay('2026-12-16', '2026-12-17')).toBe('Yesterday')
+    expect(relativeDay('2026-12-15', '2026-12-17')).toBeNull()
+    // A future date (the database allows tomorrow in UTC) isn't "Today".
+    expect(relativeDay('2026-12-18', '2026-12-17')).toBeNull()
+  })
+
+  it('crosses a month, a year and a leap day', () => {
+    expect(relativeDay('2026-11-30', '2026-12-01')).toBe('Yesterday')
+    expect(relativeDay('2025-12-31', '2026-01-01')).toBe('Yesterday')
+    expect(relativeDay('2028-02-29', '2028-03-01')).toBe('Yesterday')
+    expect(relativeDay('2026-02-28', '2026-03-01')).toBe('Yesterday')
+    expect(relativeDay('2025-12-30', '2026-01-01')).toBeNull()
+  })
+
+  it('previousDay is calendar arithmetic', () => {
+    expect(previousDay('2026-01-01')).toBe('2025-12-31')
+    expect(previousDay('2024-03-01')).toBe('2024-02-29')
+  })
+})
+
+describe('localToday across local midnight (#88)', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    process.env.TZ = zone
+  })
+
+  // The viewer's calendar date decides "Today", never the UTC date: a
+  // date-only value is compared as YYYY-MM-DD, with no Date parse.
+  it.each([
+    // UTC−8: local midnight of Dec 17 is 08:00Z.
+    ['America/Los_Angeles', '2026-12-17T07:59:59Z', '2026-12-16'],
+    ['America/Los_Angeles', '2026-12-17T08:00:00Z', '2026-12-17'],
+    // UTC+14: local midnight of Dec 17 is 10:00Z the day before.
+    ['Pacific/Kiritimati', '2026-12-16T09:59:59Z', '2026-12-16'],
+    ['Pacific/Kiritimati', '2026-12-16T10:00:00Z', '2026-12-17'],
+  ])('%s at %s is %s', (tz, instant, day) => {
+    process.env.TZ = tz
+    const today = localToday(new Date(instant))
+    expect(today).toBe(day)
+    expect(relativeDay('2026-12-17', today)).toBe(
+      day === '2026-12-17' ? 'Today' : null,
+    )
+    expect(relativeDay('2026-12-16', today)).toBe(
+      day === '2026-12-17' ? 'Yesterday' : 'Today',
+    )
+  })
+})
+
+describe('formatFullDay', () => {
+  it('spells out the weekday and month, without a time-zone shift', () => {
+    expect(formatFullDay('2026-12-17')).toBe('Thursday, December 17, 2026')
+    expect(formatFullDay('2024-01-01')).toBe('Monday, January 1, 2024')
   })
 })
 
