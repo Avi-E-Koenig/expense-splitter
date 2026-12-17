@@ -6,11 +6,16 @@
  * passes every member that can appear (payer or share), removed members
  * included, in the group's member order; that order sets the share columns.
  *
- * Columns, in this order: Date, Description, Amount, Currency, Category,
- * Paid by, Split type, then one column per member with that member's share.
- * A share is in the expense's original currency, so a row's shares sum to
- * its Amount and the Currency column labels both. An empty share cell means
- * the member wasn't in the split; "0.00" means a zero share.
+ * Columns, in this order: Date, Description, Amount, Currency,
+ * Amount (<group currency>), Category, Paid by, Split type, then one column
+ * per member with that member's share. A share is in the expense's original
+ * currency, so a row's shares sum to its Amount and the Currency column
+ * labels both. An empty share cell means the member wasn't in the split;
+ * "0.00" means a zero share.
+ *
+ * Amount (<group currency>) is the expense in the group's currency (#12,
+ * docs/fx.md §7), the figure balances use. The caller decides what that
+ * figure is (group-export.ts `expenseGroupAmount`); this only writes it.
  *
  * Amounts are minor-unit bigints written as exact decimals via lib/money
  * (never through a JS number). Every cell is guarded against formula
@@ -36,6 +41,8 @@ export interface CsvExpense {
   /** Original amount in `currency`'s minor units. */
   readonly amountMinor: MinorUnits
   readonly currency: CurrencyCode
+  /** The expense in the group currency's minor units. */
+  readonly groupAmountMinor: MinorUnits
   /** Category display name; null writes an empty cell. */
   readonly category: string | null
   readonly payerId: string
@@ -45,19 +52,25 @@ export interface CsvExpense {
 }
 
 export interface ExpensesCsvInput {
+  /** Names the group-amount column and sets its minor units. */
+  readonly groupCurrency: CurrencyCode
   readonly members: readonly CsvMember[]
   readonly expenses: readonly CsvExpense[]
 }
 
-export const EXPENSE_CSV_COLUMNS = [
-  'Date',
-  'Description',
-  'Amount',
-  'Currency',
-  'Category',
-  'Paid by',
-  'Split type',
-] as const
+/** The fixed columns, before the member share columns. */
+export function expenseCsvColumns(groupCurrency: CurrencyCode): string[] {
+  return [
+    'Date',
+    'Description',
+    'Amount',
+    'Currency',
+    `Amount (${groupCurrency})`,
+    'Category',
+    'Paid by',
+    'Split type',
+  ]
+}
 
 const SPLIT_TYPE_LABELS: Record<CsvSplitType, string> = {
   equal: 'Equal',
@@ -71,12 +84,15 @@ const SPLIT_TYPE_LABELS: Record<CsvSplitType, string> = {
  * headers and the "Paid by" values. Uniqueness is judged on the text as it
  * is written to the file, after the formula guard, so "=Alex" (written
  * "'=Alex") and a member named "'=Alex" don't share a header. A label
- * already taken (by an earlier member, a fixed column, or a later member's
+ * already taken (by an earlier member, one of `fixedColumns`, or a later member's
  * own name for a suffix) gets the lowest free " (n)" suffix, n >= 2.
  * Exact, case-sensitive comparison; names are not trimmed.
  */
-export function memberColumnHeaders(names: readonly string[]): string[] {
-  const used = new Set<string>(EXPENSE_CSV_COLUMNS.map(guardFormula))
+export function memberColumnHeaders(
+  names: readonly string[],
+  fixedColumns: readonly string[],
+): string[] {
+  const used = new Set<string>(fixedColumns.map(guardFormula))
   const taken = new Set(names.map(guardFormula))
   return names.map((name) => {
     let label = name
@@ -102,7 +118,11 @@ export function expensesToCsv(
 ): string {
   // One label per member, used for both the share column header and
   // "Paid by", so a duplicate name reads the same in both places.
-  const headers = memberColumnHeaders(input.members.map((m) => m.name))
+  const columns = expenseCsvColumns(input.groupCurrency)
+  const headers = memberColumnHeaders(
+    input.members.map((m) => m.name),
+    columns,
+  )
   const labels = new Map<string, string>()
   input.members.forEach((member, i) => {
     if (labels.has(member.id)) {
@@ -116,7 +136,7 @@ export function expensesToCsv(
     return label
   }
 
-  const header = [...EXPENSE_CSV_COLUMNS, ...headers]
+  const header = [...columns, ...headers]
 
   const rows = input.expenses.map((expense) => {
     for (const id of expense.shares.keys()) labelOf(id)
@@ -125,6 +145,7 @@ export function expensesToCsv(
       expense.description,
       amountToString(expense.amountMinor, expense.currency),
       expense.currency,
+      amountToString(expense.groupAmountMinor, input.groupCurrency),
       expense.category ?? '',
       labelOf(expense.payerId),
       SPLIT_TYPE_LABELS[expense.splitType],
