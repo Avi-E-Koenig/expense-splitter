@@ -356,3 +356,23 @@ Avi's decisions on #20 ([comment](https://github.com/Avi-E-Koenig/expense-splitt
 - **Manual rebase rate**: allowed only when no **fresh** snapshot exists for the pair (freshness by the SQL twin of `policy.ts`). It is recorded as manual in the rebase's **member-visible audit history**.
 
 What #12 provides for this: append-only snapshots with ids, and `fx_pair` returning the snapshot id and its times, so a rebase can record which snapshot it used and judge freshness in SQL.
+
+### Built (#20, DB PR): `20261217100000_currency_rebase.sql`
+
+Decisions on top of the above (Avi and the orchestrator, 2026-12-17):
+
+- **Basis: the stored group amount** at the row's epoch (as written above). That amount was rounded once when the row was saved, so an old row is rounded twice in all: once at save, once on read. The composition itself is one rounding, however many rebases follow.
+- **Identity rule**: a row whose **original** currency is the current group currency counts its exact `amount_minor` (an expense's members their exact `share_minor`), never a round trip. Expenses and settlements alike.
+- **Reopened** = a net of 0 before and not 0 after.
+- **No transactions, no rebase**: `REBASE_NOT_NEEDED`; such a group changes currency through `update_group` and keeps its 10 rebases.
+
+**Zero-sum.** Each expense's composed total is allocated across its splits with `money.allocate`'s rule (largest remainder, then the payer, sort order, id), weighted by the stored `owed_minor`. A settlement is one number on both sides. So every row nets to zero and so does the group; `rebase_plan` asserts it (an `XX000` bug, never a domain error).
+
+**Objects:**
+
+- `currency_rebases`: the audit list, one row per rebase (epoch 1–10, both currencies and their minor units, rate, source, snapshot id and provider time for a market rate, stale flag, `cum_num` = the product of every rate × 10¹² so far, the revision confirmed, every member's net before and after). Members read their groups' rows; no API role writes.
+- `ledger_round_half_even`, `ledger_compose`: the math in plain SQL, so the caller-run view needs no `money` access. Pinned to `money.round_half_even` and to an exact BigInt reference (both scale directions, 10 epochs, maximum amounts, extreme rates).
+- `ledger_effective_rows(group[, next currency, rate, minor units])`: every row in the current (or a previewed) currency. `group_balances` is rebuilt on it, so the snapshot, the group list, the settle cap, `delete_group`, `remove_member` and the account-deletion plan all compose.
+- `preview_currency_rebase(group, currency, manual_rate?)` and `rebase_group_currency(group, request_id, currency, expected_revision, snapshot_id?, manual_rate?)`: owner only. The preview is read-only; the confirm follows the ledger-write rules (lock, owner, receipt) and refuses a stale preview: `REBASE_PREVIEW_STALE` with detail `revision` (any write since) or `rate` (the pair now comes from another snapshot). Other refusals: `SAME_CURRENCY`, `REBASE_LIMIT`, `REBASE_NOT_NEEDED`, `FX_RATE_REQUIRED`, `MANUAL_RATE_NOT_ALLOWED` (a fresh pair exists), `MANUAL_RATE_INVALID`, `REBASE_AMOUNT_OUT_OF_RANGE` (a row would land above the transaction bound), `REBASE_RATE_INVALID` (not exactly one of snapshot / manual rate).
+- **Edits** (`update_expense`): the current group currency is the identity at the current epoch. An unchanged foreign currency without a manual rate keeps its rate, quote currency **and epoch**, and is composed on read. A manual rate or another currency resolves afresh at the current epoch. A kept-epoch result that composes to 0 or above the transaction bound is refused. The result adds `fx_quote_ccy`, `fx_epoch`, `effective_group_amount_minor`.
+- **Snapshot**: `group_amount_minor` (expenses, settlements) and `owed_minor` (splits) are now the **effective** amounts in the current group currency; the stored ones are beside them as `stored_group_amount_minor` / `stored_owed_minor`, with each row's `fx_quote_ccy` and `fx_epoch`, a root `rebases` list (newest first) and `capabilities.currency_rebase`. Before any rebase every effective value equals the stored one.
