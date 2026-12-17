@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { needsStack } from './support/auth'
-import { dashboardGuests, signInAs } from './support/guest'
+import { sql } from './support/account'
+import { needsDb, needsStack } from './support/auth'
+import { dashboardGuests, seededGuest, signInAs } from './support/guest'
 
 // #15 close-out: the charts on the real dashboard, not the fixture page
 // (charts.spec.ts): they follow a member + role filter from the URL, and
@@ -109,3 +110,45 @@ for (const width of [375, 1280]) {
     await expect.poll(() => chartShift(page)).toBeGreaterThan(0)
   })
 }
+
+// #176: a period that spans two months ("Feb 26 – Mar 3, 2024") came out
+// of Node's Intl with thin spaces round the dash and out of Chrome's with
+// plain ones, so hydrating the group page failed with React #418. The
+// Office Lunch sample spans Feb 7 – Mar 6 (by day); moving its first
+// lunch to Jan 24 makes the chart weekly, and its biggest one to Feb 29
+// makes the week of Feb 26 the highest.
+test('a highest week across two months hydrates without errors', async ({
+  page,
+  baseURL,
+}) => {
+  needsDb()
+  const guest = await seededGuest()
+  const groupId = guest.groups.grp_office_lunch
+  const moved = await sql(
+    `update public.expenses
+        set occurred_on = case description
+          when 'Thai Palace lunch' then date '2024-01-24'
+          when 'Sushi lunch' then date '2024-02-29' end
+      where group_id = $1
+        and description in ('Thai Palace lunch', 'Sushi lunch')
+      returning id`,
+    [groupId],
+  )
+  expect(moved).toHaveLength(2)
+
+  const problems: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(message.text())
+  })
+  page.on('pageerror', (error) => problems.push(error.message))
+  await signInAs(page.context(), baseURL, guest)
+  await page.goto(`/groups/${groupId}`)
+  const overTime = page.getByRole('figure', { name: 'Spending over time' })
+  await expect(overTime).toContainText('Highest week:')
+  // Hydration runs after the text is there: give React time to report.
+  await page.waitForLoadState('networkidle')
+  expect(problems.filter((p) => /hydrat|#418/i.test(p))).toEqual([])
+  await expect(overTime).toContainText(
+    'Highest week: Feb 26\u2009–\u2009Mar 3, 2024, $120.80.',
+  )
+})

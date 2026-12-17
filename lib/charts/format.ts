@@ -141,6 +141,19 @@ const shortMonthYear = utc({ month: 'short', year: '2-digit' })
 
 const date = (day: string) => new Date(`${day}T00:00:00Z`)
 
+/**
+ * A range of calendar days: "Mar 4 – 10, 2024", "Feb 26 – Mar 3, 2024",
+ * "Dec 30, 2024 – Jan 5, 2025". The spaces around the dash are always
+ * thin (U+2009): Node's ICU puts thin spaces there and Chrome's plain
+ * ones, so text rendered on the server and hydrated in Chrome differed
+ * (React #418, #176). Locale and time zone are already fixed.
+ */
+export function dayRange(from: string, to: string): string {
+  return fullDay
+    .formatRange(date(from), date(to))
+    .replace(/[ \u2009\u202f]–[ \u2009\u202f]/, '\u2009–\u2009')
+}
+
 const yearOf = (day: string) => date(day).getUTCFullYear()
 const quarterOf = (day: string) => Math.floor(date(day).getUTCMonth() / 3) + 1
 
@@ -159,7 +172,7 @@ function isWhole(bucket: TimeBucket, granularity: Granularity): boolean {
 export function periodLabel(bucket: TimeBucket, granularity: Granularity) {
   if (granularity === 'day') return fullDay.format(date(bucket.start))
   if (granularity === 'week' || !isWhole(bucket, granularity)) {
-    return fullDay.formatRange(date(bucket.start), date(bucket.end))
+    return dayRange(bucket.start, bucket.end)
   }
   const year = yearOf(bucket.start)
   switch (granularity) {
