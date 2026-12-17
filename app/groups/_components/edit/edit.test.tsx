@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { ledgerSummary } from '@/lib/dashboard/activity-page'
 import userEvent from '@testing-library/user-event'
 import type {
   ActivityItem,
@@ -208,6 +209,9 @@ function balancesOf(items: readonly ActivityItem[]): Map<string, Balance> {
 
 function Page({
   activity,
+  ledgerActivity = activity,
+  listRevision,
+  pinned,
   revision = '5',
   enabled = true,
   filters = DEFAULT_FILTERS,
@@ -219,7 +223,14 @@ function Page({
   epoch = 0,
   rebases = [],
 }: {
+  /** The rows the list has loaded. */
   activity: ActivityItem[]
+  /** The whole ledger (balances, summary); the loaded rows by default. */
+  ledgerActivity?: ActivityItem[]
+  /** The loaded rows' revision when it lags the page's (#166). */
+  listRevision?: string
+  /** An ?edit= target past the loaded rows (#166). */
+  pinned?: ExpenseItem
   revision?: string
   enabled?: boolean
   filters?: DashboardFilters
@@ -237,7 +248,7 @@ function Page({
   rebases?: RebaseStep[]
 }) {
   const shown = { ...group, currency }
-  const balances = balancesOf(activity)
+  const balances = balancesOf(ledgerActivity)
   const settleCtx: SettleContext = {
     userId: ctx.userId,
     groupId: ctx.groupId,
@@ -261,7 +272,7 @@ function Page({
         group={shown}
         members={members}
         balances={balances}
-        suggestions={settle ? activity : null}
+        suggestions={settle ? ledgerSummary(ledgerActivity) : null}
         smallBalanceMinor={100n}
       />
       {settle && <SettleNets />}
@@ -293,8 +304,11 @@ function Page({
         <LedgerEditProvider
           enabled={enabled}
           activity={activity}
+          ledger={ledgerSummary(ledgerActivity)}
+          pinned={pinned}
           balances={balances}
           ledgerRevision={revision}
+          listRevision={listRevision}
         >
           {settle ? (
             <GroupSettleEntry
@@ -2697,5 +2711,59 @@ describe('editing the currency (#165, stories 86/88)', () => {
         expect(yourBalance()).toHaveTextContent(c.balance)
       },
     )
+  })
+})
+
+describe('a list with only some pages loaded (#166)', () => {
+  it('a delete stays hidden until the LIST has it, not just the balances', async () => {
+    const user = userEvent.setup()
+    actions.deleteExpense.mockResolvedValue({
+      status: 'deleted',
+      result: { expense_id: dinner.id, replayed: false, ledger_revision: '6' },
+    })
+    const { rerender } = render(<Page activity={snapshot} />)
+    const before = yourBalance().textContent
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Delete Dinner' }))
+    await user.click(screen.getByRole('button', { name: 'Delete expense' }))
+    // Acknowledged: the delete now waits for revision 6.
+    await waitFor(() =>
+      expect(screen.getByText(/^Deleted Dinner/)).toBeInTheDocument(),
+    )
+    const optimistic = yourBalance().textContent
+    expect(optimistic).not.toBe(before)
+    const after = snapshot.filter((item) => item !== dinner)
+    // The page is at 6; the loaded rows are still being read again (5).
+    rerender(
+      <Page
+        activity={snapshot}
+        ledgerActivity={after}
+        revision="6"
+        listRevision="5"
+      />,
+    )
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    // The balances are the page's: the delete counted once, not twice.
+    expect(yourBalance().textContent).toBe(optimistic)
+    rerender(<Page activity={after} revision="6" listRevision="6" />)
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
+    expect(yourBalance().textContent).toBe(optimistic)
+  })
+
+  it('an ?edit= link to an expense the list has not loaded opens its editor', async () => {
+    nav.search = `edit=${dinner.id}`
+    render(
+      <Page
+        activity={[payback, taxi]}
+        ledgerActivity={snapshot}
+        pinned={dinner}
+      />,
+    )
+    const sheet = screen.getByRole('region', { name: 'Edit expense' })
+    expect(within(sheet).getByLabelText('Amount', { exact: true })).toHaveValue(
+      '30.00',
+    )
+    // It isn't added to the list.
+    expect(within(activityList()).queryByText('Dinner')).toBeNull()
   })
 })

@@ -30,6 +30,8 @@ export interface EntryMember {
 export interface EntryCategory {
   id: string
   name: string
+  /** Its Lucide icon name (an optimistic edit's row shows it, #166). */
+  icon?: string
 }
 
 /** What the form is for: who is looking, at which group, on which day. */

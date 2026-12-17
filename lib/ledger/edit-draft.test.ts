@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { ledgerSummary } from '@/lib/dashboard/activity-page'
 import type { ExpenseItem, SettlementItem } from '@/lib/dashboard/rows'
 import type { EntryContext } from '@/lib/expenses/types'
 import {
@@ -187,12 +188,15 @@ describe('settledSince', () => {
   })
   it('counts settlements recorded after the expense', () => {
     expect(
-      settledSince(item, [
+      settledSince(
         item,
-        settlement('2024-03-09T00:00:00Z'),
-        settlement('2024-03-11T00:00:00Z'),
-        settlement('2024-03-12T00:00:00Z'),
-      ]),
+        ledgerSummary([
+          item,
+          settlement('2024-03-09T00:00:00Z'),
+          settlement('2024-03-11T00:00:00Z'),
+          settlement('2024-03-12T00:00:00Z'),
+        ]).settlementTimes,
+      ),
     ).toBe(2)
   })
 })

@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { ledgerSummary } from '@/lib/dashboard/activity-page'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type {
@@ -182,7 +183,7 @@ function Page({
         group={group}
         members={people}
         balances={balances}
-        activity={activity}
+        {...ledgerSummary(activity)}
         smallBalanceMinor={smallBalanceMinor}
       />
       <SettleSheet />
@@ -402,7 +403,7 @@ describe('the pictures at a full group', () => {
         group={group}
         members={many}
         balances={balances}
-        activity={activity}
+        {...ledgerSummary(activity)}
         smallBalanceMinor={100n}
       />,
     )

@@ -14,8 +14,11 @@ import {
   overlayActivity,
   overlayBalances,
   overlaidView,
+  overlayCount,
+  overlayDebts,
   type Mutation,
 } from './overlay'
+import { ledgerSummary } from '@/lib/dashboard/activity-page'
 
 const A = 'a'
 const B = 'b'
@@ -231,6 +234,58 @@ describe('overlayBalances', () => {
         expect([...got.values()].reduce((s, b) => s + b.net, 0n)).toBe(0n)
       }),
     )
+  })
+})
+
+describe('overlayDebts and overlayCount (#166: the page has only some rows)', () => {
+  // The server summarises the whole ledger; the page loaded `snapshot`
+  // only. `unloaded` is a row it never saw.
+  const unloaded = expense('unloaded', B, { a: 700n, b: 700n })
+  const ledger = ledgerSummary([...snapshot, unloaded])
+  const deleteOf = (item: ActivityItem): Mutation =>
+    item.kind === 'expense'
+      ? { kind: 'delete-expense', key: item.id, expenseId: item.id }
+      : { kind: 'delete-settlement', key: item.id, settlementId: item.id }
+
+  it('is the server summary with no mutations', () => {
+    expect(overlayDebts(ledger.debts, snapshot, [])).toEqual(ledger.debts)
+    expect(overlayCount(ledger.count, snapshot, [])).toBe(4)
+  })
+
+  it('matches a summary of the whole ledger after any deletes and an edit of loaded rows (property)', () => {
+    const next = expense('dinner', C, { b: 500n, c: 900n })
+    fc.assert(
+      fc.property(fc.subarray(snapshot), fc.boolean(), (removed, edited) => {
+        const mutations = removed.map(deleteOf)
+        if (edited && !removed.includes(dinner)) {
+          mutations.push({ kind: 'edit', key: 'e', expenseId: 'dinner', next })
+        }
+        const after = [...snapshot, unloaded]
+          .filter((i) => !removed.includes(i))
+          .map((i) =>
+            edited && !removed.includes(dinner) && i === dinner ? next : i,
+          )
+        const want = ledgerSummary(after)
+        expect(overlayDebts(ledger.debts, snapshot, mutations)).toEqual(
+          want.debts.filter((d) => d.amount !== 0n),
+        )
+        expect(overlayCount(ledger.count, snapshot, mutations)).toBe(want.count)
+      }),
+    )
+  })
+
+  it('ignores a mutation of a row the page has not loaded', () => {
+    const m = [deleteOf(unloaded)]
+    expect(overlayDebts(ledger.debts, snapshot, m)).toEqual(ledger.debts)
+    expect(overlayCount(ledger.count, snapshot, m)).toBe(ledger.count)
+  })
+
+  it('an edit it cannot rebuild (next: null) changes nothing', () => {
+    const m: Mutation[] = [
+      { kind: 'edit', key: 'r', expenseId: 'dinner', next: null },
+    ]
+    expect(overlayDebts(ledger.debts, snapshot, m)).toEqual(ledger.debts)
+    expect(overlayCount(ledger.count, snapshot, m)).toBe(ledger.count)
   })
 })
 

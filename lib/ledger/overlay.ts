@@ -9,6 +9,7 @@
  * returned the ledger revision its write produced, and the page's
  * snapshot is at or past that revision.
  */
+import { debtsOf, sumDebts } from '@/lib/dashboard/activity-page'
 import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
 import { allocate } from '@/lib/money/allocate'
 import { AllocationError } from '@/lib/money/types'
@@ -19,6 +20,7 @@ import {
   type Balance,
   type ExpenseItem,
 } from '@/lib/dashboard/rows'
+import type { Debt } from '@/lib/money/settle-types'
 
 export type Mutation =
   | {
@@ -156,6 +158,47 @@ export function overlayBalances(
     })
   }
   return out
+}
+
+/**
+ * The whole ledger's debts (activity-page.ts ledgerSummary) as they will
+ * be: each mutated row's own debts taken out and the edit's put in, as
+ * overlayBalances does for the nets. Every mutation is of a row the page
+ * has loaded (`loaded`), so its original is there; one that isn't (gone
+ * from the list since) changes nothing, as in overlayBalances.
+ */
+export function overlayDebts(
+  debts: readonly Debt[],
+  loaded: readonly ActivityItem[],
+  mutations: readonly Mutation[],
+): Debt[] {
+  if (mutations.length === 0) return [...debts]
+  const byKey = new Map(loaded.map((item) => [keyOf(item), item]))
+  const changes: Debt[] = []
+  for (const [target, m] of latestByTarget(mutations)) {
+    const original = byKey.get(target)
+    if (!original) continue
+    if (m.kind === 'edit' && m.next === null) continue
+    for (const d of debtsOf(original)) changes.push({ ...d, amount: -d.amount })
+    if (m.kind === 'edit' && m.next) changes.push(...debtsOf(m.next))
+  }
+  // Each pair's sum keeps the original's share until it is taken out, so
+  // none goes below zero; a zero pair changes nobody's debts.
+  return sumDebts([...debts, ...changes]).filter((d) => d.amount !== 0n)
+}
+
+/** How many rows the whole ledger will hold: less the pending deletes. */
+export function overlayCount(
+  count: number,
+  loaded: readonly ActivityItem[],
+  mutations: readonly Mutation[],
+): number {
+  const keys = new Set(loaded.map(keyOf))
+  let deleted = 0
+  for (const [target, m] of latestByTarget(mutations)) {
+    if (m.kind !== 'edit' && keys.has(target)) deleted++
+  }
+  return count - deleted
 }
 
 /** Whether the snapshot (at `revision`) already includes this write. */
