@@ -17,6 +17,7 @@ import {
   type User,
 } from './api'
 import { addMember, expectError, newGroup, rpc } from './groups'
+import { pgError } from './ledger'
 import {
   nets,
   otherCategory,
@@ -1338,6 +1339,123 @@ describe('editing a row saved before a rebase', () => {
     }
     expectSplitsSum(s)
     await expectZeroSum(g.id)
+  })
+
+  describe('the reviewed epoch (#173, p_expected_epoch)', () => {
+    const receipts = async (requestId: string) =>
+      Number(
+        (
+          await pool.query(
+            'select count(*)::int as n from public.ledger_receipts where request_id = $1',
+            [requestId],
+          )
+        ).rows[0]!.n,
+      )
+    const version = async (id: string) =>
+      (
+        await pool.query('select version from public.expenses where id = $1', [
+          id,
+        ])
+      ).rows[0]!.version as number
+
+    it('a rebase between the review and the write: refused under the lock, nothing written', async () => {
+      const g = await group('USD')
+      await fxSnapshot(HOUR, RATES)
+      const e = await spend(g, '1000', 'EUR')
+      const before = await row(e.expense_id)
+      // The user reviewed at epoch 0 and typed EUR→USD 1.3; the rebase
+      // commits while the edit waits on the group lock.
+      const plan = ok<Plan>(await preview(g, 'GBP'))
+      const tx = await userTransaction(owner)
+      let committed = false
+      const requestId = randomUUID()
+      try {
+        await tx.query(
+          `select public.rebase_group_currency($1, $2, $3, $4, $5, null)`,
+          [g.id, randomUUID(), 'GBP', plan.ledger_revision, plan.snapshot_id],
+        )
+        const editing = edit(g, e.expense_id, 1, {
+          p_request_id: requestId,
+          p_manual_rate: '1.3',
+          p_expected_epoch: 0,
+        })
+        expect(await blockedOn('update_expense')).toBe(true)
+        await tx.done('commit')
+        committed = true
+        const refused = await editing
+        expectError(refused, 'PT409', 'GROUP_CURRENCY_CHANGED')
+        expect(pgError(refused)).toMatchObject({ details: '1 GBP' })
+      } finally {
+        if (!committed) await tx.done('rollback').catch(() => undefined)
+      }
+      // Never read as EUR→GBP 1.3: the row, its version and the receipts
+      // are untouched.
+      expect(await row(e.expense_id)).toEqual(before)
+      expect(await version(e.expense_id)).toBe(1)
+      expect(await receipts(requestId)).toBe(0)
+      // Reviewed again at epoch 1: saved, and the result names the group's
+      // currency and epoch.
+      const saved = ok<Saved & { group_currency: string; group_epoch: number }>(
+        await edit(g, e.expense_id, 1, {
+          p_manual_rate: '0.9',
+          p_expected_epoch: 1,
+        }),
+      )
+      expect(saved).toMatchObject({
+        fx_rate: '0.9',
+        fx_quote_ccy: 'GBP',
+        fx_epoch: 1,
+        group_currency: 'GBP',
+        group_epoch: 1,
+      })
+      await expectZeroSum(g.id)
+    })
+
+    it('a committed write replays its receipt even after a rebase, with any epoch', async () => {
+      const g = await group('USD')
+      await fxSnapshot(HOUR, RATES)
+      const e = await spend(g, '1000', 'EUR')
+      const args = {
+        p_request_id: randomUUID(),
+        p_manual_rate: '1.3',
+        p_expected_epoch: 0,
+      }
+      const first = ok<Saved & { group_epoch: number }>(
+        await edit(g, e.expense_id, 1, args),
+      )
+      expect(first).toMatchObject({ group_epoch: 0, group_currency: 'USD' })
+      await rebase(g, 'GBP')
+      // The same request (an unconfirmed retry), stale epoch or not.
+      for (const over of [args, { ...args, p_expected_epoch: 1 }]) {
+        expect(ok(await edit(g, e.expense_id, 1, over))).toMatchObject({
+          ...first,
+          replayed: true,
+        })
+      }
+      expect(await version(e.expense_id)).toBe(2)
+      expect(await receipts(args.p_request_id)).toBe(1)
+    })
+
+    it('an older client without the parameter: no check, as before', async () => {
+      const g = await group('USD')
+      await fxSnapshot(HOUR, RATES)
+      const e = await spend(g, '1000', 'EUR')
+      await rebase(g, 'GBP')
+      const saved = ok<Saved & { group_epoch: number }>(
+        await edit(g, e.expense_id, 1, { p_manual_rate: '0.9' }),
+      )
+      expect(saved).toMatchObject({
+        fx_quote_ccy: 'GBP',
+        fx_epoch: 1,
+        group_currency: 'GBP',
+        group_epoch: 1,
+      })
+      expectError(
+        await edit(g, e.expense_id, 2, { p_expected_epoch: -1 }),
+        '22023',
+        'EPOCH_INVALID',
+      )
+    })
   })
 
   it('a kept-epoch edit that composes to 0 or past the bound is refused', async () => {

@@ -45,7 +45,16 @@ function writesDefinition(qualified: string): string {
 }
 const SAVE = writesDefinition('public.save_expense')
 const SETTLE = writesDefinition('public.record_settlement')
-// #20 replaced update_expense (cross-epoch edits): break the live body.
+// #173 replaced update_expense (the reviewed epoch): break the live body.
+const epochMigration = readFileSync(
+  fileURLToPath(
+    new URL(
+      '../../supabase/migrations/20261217130000_update_expense_expected_epoch.sql',
+      import.meta.url,
+    ),
+  ),
+  'utf8',
+)
 const rebaseMigration = readFileSync(
   fileURLToPath(
     new URL(
@@ -57,11 +66,11 @@ const rebaseMigration = readFileSync(
 )
 const UPDATE = (() => {
   const match =
-    /^create or replace function public\.update_expense\([\s\S]*?^\$\$;$/m.exec(
-      rebaseMigration,
+    /^create function public\.update_expense\([\s\S]*?^\$\$;$/m.exec(
+      epochMigration,
     )
-  if (!match) throw new Error('no public.update_expense in the #20 migration')
-  return match[0]
+  if (!match) throw new Error('no public.update_expense in the #173 migration')
+  return match[0].replace(/^create function/, 'create or replace function')
 })()
 const PLAN = (() => {
   const match = /^create function public\.rebase_plan\([\s\S]*?^\$\$;$/m.exec(
@@ -747,7 +756,8 @@ describe('post-migrate checks', () => {
          p_payer_member_id uuid, p_participant_ids uuid[],
          p_occurred_on date, p_category_id uuid, p_description text,
          p_notes text default null, p_split_type text default null,
-         p_split_values text[] default null, p_manual_rate text default null)
+         p_split_values text[] default null, p_manual_rate text default null,
+         p_expected_epoch integer default null)
        returns jsonb language plpgsql volatile security definer
        set search_path = '' as $$ begin
          if btrim(p_description) = '' then return null; end if;
