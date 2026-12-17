@@ -95,12 +95,12 @@ The rule behind all four: **TypeScript previews, Postgres decides.** The browser
 - **Integer minor units** per ISO 4217 (JPY 0 decimals, KWD 3), carried as `bigint` in TypeScript and as decimal strings across every boundary. No financial calculation uses floats; only chart rendering turns amounts into JS numbers, for drawing.
 - **Every split reduces to weights** and is allocated by largest remainder with a fixed tie-break: the payer first, if the payer is in the split, then member order, then id. So an equal split's leftover cent goes to a participating payer, and every allocation sums exactly to the total ([`allocate.ts`](lib/money/allocate.ts)).
 - **One rounding, half-even**, in exact rational arithmetic ([`convert.ts`](lib/money/convert.ts)). Postgres's `round()` rounds half away from zero and its `numeric` division keeps about 16 significant digits, so the SQL side implements half-even itself and scales by multiplication.
-- **Rate snapshots:** an expense or settlement stores the rate it was converted at and its source (market, manual or sample data). A market rate also stores its provider time and whether it was stale when saved; a manual rate has no provider time.
+- **Rate snapshots:** an expense or settlement stores the rate it was converted at and its source (market, manual or sample data). A provider-sourced market rate also stores its provider time and whether it was stale when saved; a manual rate has no provider time.
   - **Editing:** by default, an expense that keeps its foreign currency keeps its stored rate, whatever the cache holds now. The exception: a manual rate typed in the editor replaces it. Changing the currency resolves a rate afresh.
   - **Stale rates:** a market rate is used even when it is out of date. The form marks it as outdated, and the row records that it was stale at save. With no rate at all, the user must enter one.
   - **Market snapshots** hold the supported currencies from one provider answer, stored append-only. A cross rate comes from a single snapshot and is rounded once.
 - **Read-time composition:** balances are derived, never stored, and after a currency change each row's group amount is composed from its own epoch when it is read ([story 4](#4-audited-currency-rebasing)).
-- **The TypeScript and SQL implementations are tested against each other** on generated inputs ([`test/db/money.diff.test.ts`](test/db/money.diff.test.ts)), so a discrepancy between the preview and the stored result shows up as a failing test.
+- **The TypeScript and SQL implementations are tested against each other** on generated inputs ([`test/db/money.diff.test.ts`](test/db/money.diff.test.ts)), so disagreements in conversion or allocation on those inputs fail the test.
 
 Details: [`docs/fx.md`](docs/fx.md).
 
@@ -236,7 +236,7 @@ Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
 
 ## Known limitations
 
-- **The server reads the whole ledger** for each group page and each "Load more". The list is paged in the browser, but balances, charts and direct debts are computed from every row. Paging in SQL means moving those summaries into SQL first: [#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175). The read is bounded: a group holds at most 1,000 expenses, a hard limit enforced in the database.
+- **The server reads the whole ledger** for each group page and each "Load more". The list is paged in the browser, but balances, charts and direct debts are computed from every row. Paging in SQL means moving those summaries into SQL first: [#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175). The database caps expenses at 1,000 per group, but settlements have no count limit.
 - **No automatic guest cleanup.** Guest data stays in the database, as the privacy page says. There is no retention job.
 - **No production monitoring** beyond the release's smoke checks yet: planned in [#169](https://github.com/Avi-E-Koenig/expense-splitter/issues/169).
 - **No scripted screen-reader pass** has been run.
