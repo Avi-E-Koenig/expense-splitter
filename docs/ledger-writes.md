@@ -70,7 +70,7 @@ That change kept the hash at `v: 1` on purpose. For input whose edge whitespace 
   - With a removed **linked** member's name, it is refused (`RESTORE_REQUIRES_ID`). Someone else with that name must not bring the account's access back. The owner uses `restore_member(id)`.
   - `rename_member` refuses any name in use, so a later re-add by name is never ambiguous.
 - **Removal** needs a zero net, read after the lock (`BALANCE_NOT_ZERO`, with detail = the net). It is never the owner's own member (`OWNER_MEMBER`; ownership transfer is #28). A removed member keeps their name in history and their row in `group_balances`. A removed linked user loses access. Removed members are refused only as the payer or participants of new expenses: a settlement can still involve them (#9).
-- **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20).
+- **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20: `rebase_group_currency`, contract in [fx.md](fx.md) §9, operation `rebase_group_currency`).
 
 ## Custom categories: #72
 

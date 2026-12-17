@@ -335,6 +335,68 @@ describe('ActivityList', () => {
     expect(screen.getAllByText('Outdated rate')).toHaveLength(1)
   })
 
+  it('after a currency change, a rate reads against the currency it was saved in (#20)', async () => {
+    // The group moved USD → EUR. Rows saved before keep their USD quote;
+    // a USD row is the old group currency at rate 1: no "1 USD = 1 USD"
+    // and never "1 USD = 1 EUR".
+    const eur: Group = { ...group, currency: 'EUR' }
+    const usdExpense: ExpenseItem = {
+      ...expense,
+      id: 'e2',
+      description: 'Hotel deposit',
+      currency: 'USD',
+      amount: 10000n,
+      groupAmount: 8000n,
+      fxRate: '1',
+      fxQuote: 'USD',
+      splits: [],
+    }
+    const jpySettlement: SettlementItem = {
+      ...settlement,
+      id: 's2',
+      currency: 'JPY',
+      amount: 1500n,
+      groupAmount: 804n,
+      fxRate: '0.0067',
+      fxQuote: 'USD',
+    }
+    const usdSettlement: SettlementItem = {
+      ...settlement,
+      id: 's3',
+      groupAmount: 12000n,
+      fxRate: '1',
+      fxQuote: 'USD',
+    }
+    render(
+      <ActivityList
+        locale="en-US"
+        group={eur}
+        members={withGone}
+        activity={[
+          { ...expense, fxQuote: 'USD' },
+          usdExpense,
+          jpySettlement,
+          usdSettlement,
+        ]}
+      />,
+    )
+    await userEvent.click(screen.getByText('Osaka Castle entry'))
+    await userEvent.click(screen.getByText('Hotel deposit'))
+    const items = screen.getAllByRole('listitem')
+    const jpy = items.find((li) =>
+      li.textContent?.includes('Osaka Castle entry'),
+    )!
+    expect(jpy).toHaveTextContent('1 JPY = 0.0067 USD')
+    expect(jpy).not.toHaveTextContent('EUR')
+    const usd = items.find((li) => li.textContent?.includes('Hotel deposit'))!
+    expect(usd).toHaveTextContent('converted: ≈ €80.00')
+    expect(usd).not.toHaveTextContent(/1 USD =/)
+    const paidJpy = items.find((li) => li.textContent?.includes('¥1,500'))!
+    expect(paidJpy).toHaveTextContent('1 JPY = 0.0067 USD')
+    const paidUsd = items.find((li) => li.textContent?.includes('$150.00'))!
+    expect(paidUsd).not.toHaveTextContent(/1 USD =/)
+  })
+
   it('says a seeded rate is sample data (#12)', async () => {
     render(
       <ActivityList

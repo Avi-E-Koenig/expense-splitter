@@ -775,6 +775,7 @@ describe('split types', () => {
     }
     expect(snap.capabilities).toEqual({
       ledger_edit: true,
+      currency_rebase: true,
       split_types: ['equal', 'exact', 'percentage', 'shares'],
     })
   })

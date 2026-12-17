@@ -1014,37 +1014,7 @@ describe('update_expense and the stored rate', () => {
     })
   })
 
-  it('saved against another group currency: FX_RATE_REQUIRED, the row untouched (until #20)', async () => {
-    const g = await group('USD')
-    await snapshot(HOUR, { EUR: '0.8', GBP: '0.5' })
-    const saved = await newForeign(g)
-    // A rebase as #20 might record it (no RPC can yet: CURRENCY_LOCKED).
-    await pool.query(
-      `update public.groups set default_currency = 'GBP',
-              currency_epoch = currency_epoch + 1 where id = $1`,
-      [g.id],
-    )
-    const rowText = async () =>
-      (
-        await pool.query<{ t: string }>(
-          `select e::text as t from public.expenses e where id = $1`,
-          [saved.expense_id],
-        )
-      ).rows[0]!.t
-    const before = await rowText()
-    // A description-only edit must not reprice it at today's EUR→GBP.
-    for (const over of [
-      { p_amount_minor: '1000', p_description: 'Renamed' },
-      { p_amount_minor: '1000', p_manual_rate: '0.6' },
-    ]) {
-      expectError(
-        await update(g, saved.expense_id, 1, over),
-        '22023',
-        'FX_RATE_REQUIRED',
-      )
-    }
-    expect(await rowText()).toBe(before)
-  })
+  // Rows saved before a currency rebase: test/db/currency-rebase.test.ts.
 
   it('AMOUNT_CONVERTS_TO_ZERO on an edit too', async () => {
     const g = await group('JPY')
