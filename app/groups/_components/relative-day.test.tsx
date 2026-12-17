@@ -111,4 +111,21 @@ describe('RelativeDay (#88)', () => {
     })
     expect(shown(container)).toBe('Dec 17, 2026')
   })
+
+  it('follows resize and scroll only while a full date is shown, and cleans up', () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const { container, unmount } = render(<RelativeDay day="2026-12-15" />)
+    expect(add).not.toHaveBeenCalledWith('resize', expect.anything())
+    act(() => {
+      container
+        .querySelector('time')!
+        .dispatchEvent(new Event('pointerover', { bubbles: true }))
+    })
+    expect(add).toHaveBeenCalledWith('resize', expect.any(Function))
+    const tip = container.querySelector<HTMLElement>('[data-full-day]')!
+    expect(tip.style.top).not.toBe('')
+    unmount()
+    expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
+  })
 })

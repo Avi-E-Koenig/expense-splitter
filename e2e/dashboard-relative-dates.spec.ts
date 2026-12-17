@@ -45,10 +45,10 @@ test('the full date stays up while the pointer moves from the date onto it', asy
   await expect(tip(time)).toBeVisible()
 })
 
-// The list clips its rows (overflow hidden, rounded corners): a date near
-// the right edge of a narrow screen must keep its full date inside it. At
-// 320px with 200% text (WCAG 1.4.4) every date sits far enough right.
-test('at 320px with 200% text the right-most full date stays inside the list', async ({
+// A date near the right edge of a narrow screen: its full date is seen
+// whole (the list clips its rows: overflow hidden). At 320px with 200%
+// text (WCAG 1.4.4) every date sits far enough right.
+test('at 320px with 200% text the right-most full date is shown whole', async ({
   page,
   baseURL,
 }) => {
@@ -63,15 +63,72 @@ test('at 320px with 200% text the right-most full date stays inside the list', a
   await time.scrollIntoViewIfNeeded()
   await time.hover()
   await expect(tip(time)).toBeVisible()
-  const inside = await tip(time).evaluate((el) => {
-    const list = el.closest('ul')!.getBoundingClientRect()
-    const box = el.getBoundingClientRect()
-    return {
-      left: box.left >= list.left - 0.5,
-      right: box.right <= list.right + 0.5,
-      top: box.top >= list.top - 0.5,
-      viewport: box.right <= document.documentElement.clientWidth + 0.5,
-    }
+  expect(await fullyShown(time)).toBe(true)
+})
+
+/** Is all of the full date's bubble really on screen: the middle of each
+ * edge (inset past the rounded corners) is in the viewport and hit-tests
+ * to the bubble, so nothing clips or covers it. */
+async function fullyShown(time: Locator) {
+  return tip(time)
+    .locator('> span')
+    .evaluate((bubble) => {
+      const b = bubble.getBoundingClientRect()
+      const x = (b.left + b.right) / 2
+      const y = (b.top + b.bottom) / 2
+      const points = [
+        [b.left + 2, y],
+        [b.right - 2, y],
+        [x, b.top + 2],
+        [x, b.bottom - 2],
+      ]
+      return points.every(([px, py]) => {
+        const hit = document.elementFromPoint(px, py)
+        return hit !== null && bubble.contains(hit)
+      })
+    })
+}
+
+// The last row scrolled up to the top of the viewport: no room above the
+// date, so the full date goes below it, past the bottom of the list,
+// and must still be seen whole.
+test('the last row near the top of the viewport: the full date is shown whole', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL)
+  // Room to scroll the last row up to the top.
+  await page.addStyleTag({ content: 'body { padding-bottom: 100vh }' })
+  const time = dates(page).last()
+  await time.evaluate((t) => {
+    window.scrollBy(0, t.getBoundingClientRect().top - 6)
   })
-  expect(inside).toEqual({ left: true, right: true, top: true, viewport: true })
+  await time.hover()
+  await expect(tip(time)).toBeVisible()
+  expect(await fullyShown(time)).toBe(true)
+})
+
+// Focus stays on the row while the window narrows: the full date follows.
+test('the full date follows a resize while focus stays on its row', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 700, height: 800 })
+  await openJapan(page, baseURL)
+  await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
+  const row = page
+    .getByRole('region', { name: 'Activity' })
+    .locator('summary[data-row-focus]')
+    .nth(2)
+  const time = row.locator('time')
+  await row.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(row).toBeFocused()
+  await expect(tip(time)).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 800 })
+  await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
+  await expect(row).toBeFocused()
+  await expect(tip(time)).toBeVisible()
+  await expect.poll(() => fullyShown(time)).toBe(true)
 })

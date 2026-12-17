@@ -75,56 +75,91 @@ function useViewerToday(): string | null {
  * buttons) so keyboard focus on the row shows the full date. */
 export const DAY_HOST = 'group/dayhost'
 
-/** Room kept between the full date and the edge of what clips it. */
+/** Room kept between the full date and the edge of the viewport. */
 const EDGE = 4
 
-/** The box the full date must stay inside: the nearest ancestor that
- * clips (the activity list), within the viewport. */
-function visibleBounds(el: Element) {
-  let left = 0
-  let top = 0
-  let right = document.documentElement.clientWidth
-  for (let a = el.parentElement; a; a = a.parentElement) {
-    const style = getComputedStyle(a)
-    if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
-      const box = a.getBoundingClientRect()
-      left = Math.max(left, box.left)
-      top = Math.max(top, box.top)
-      right = Math.min(right, box.right)
-      break
-    }
-  }
-  return { left, top, right }
+/** The full dates on screen now, kept placed while they stay shown. */
+const shownTips = new Set<HTMLElement>()
+
+function isShown(tip: HTMLElement) {
+  return tip.isConnected && getComputedStyle(tip).display !== 'none'
 }
 
 /**
- * Keeps a shown full date inside the visible bounds: no wider than them,
- * moved left from its date when it would pass the right edge, and below
- * the date instead of above when it would pass the top.
+ * Places a shown full date (position: fixed, so no ancestor's overflow
+ * clips it) whole inside the viewport: no wider than it, from its date's
+ * left edge or moved left as far as needed, above the date when it fits,
+ * else below; when neither fits, on the side with more room, kept on
+ * screen. The wrapper's padding reaches the date, so there is no gap for
+ * the pointer to cross (1.4.13 hoverable).
  */
 function place(tip: HTMLElement) {
-  tip.style.left = ''
-  tip.style.maxWidth = ''
-  delete tip.dataset.below
-  if (tip.getBoundingClientRect().width === 0) return // not shown
+  const vw = document.documentElement.clientWidth
+  const vh = document.documentElement.clientHeight
+  tip.style.maxWidth = `${Math.max(0, vw - 2 * EDGE)}px`
+  const { width, height } = tip.getBoundingClientRect()
   const date = tip.parentElement!.getBoundingClientRect()
-  const bounds = visibleBounds(tip)
-  tip.style.maxWidth = `${Math.max(0, bounds.right - bounds.left - 2 * EDGE)}px`
-  const box = tip.getBoundingClientRect()
-  const end = Math.min(date.left + box.width, bounds.right - EDGE)
-  const left = Math.max(end - box.width, bounds.left + EDGE)
-  tip.style.left = `${left - date.left}px`
-  if (box.top < bounds.top) tip.dataset.below = ''
+  const left = Math.max(EDGE, Math.min(date.left, vw - EDGE - width))
+  let below: boolean
+  let top: number
+  if (date.top - height >= EDGE) {
+    below = false
+    top = date.top - height
+  } else if (date.bottom + height <= vh - EDGE) {
+    below = true
+    top = date.bottom
+  } else {
+    below = vh - date.bottom > date.top
+    top = below ? date.bottom : date.top - height
+    top = Math.max(EDGE, Math.min(top, vh - EDGE - height))
+  }
+  if (below) tip.dataset.below = ''
+  else delete tip.dataset.below
+  tip.style.left = `${left}px`
+  tip.style.top = `${top}px`
 }
 
-/** Places the full dates a hover or a focus just showed. */
-function placeWithin(target: EventTarget | null, selector: string) {
+/** Re-places every shown full date (resize, scroll); forgets hidden ones
+ * and stops listening once none is shown. */
+function replace() {
+  for (const tip of shownTips) {
+    if (isShown(tip)) place(tip)
+    else shownTips.delete(tip)
+  }
+  if (shownTips.size === 0) stopFollowing()
+}
+
+let following = false
+function startFollowing() {
+  if (following) return
+  following = true
+  window.addEventListener('resize', replace)
+  // Capture: a scroll in any scroller moves the date.
+  document.addEventListener('scroll', replace, { capture: true, passive: true })
+}
+function stopFollowing() {
+  if (!following) return
+  following = false
+  window.removeEventListener('resize', replace)
+  document.removeEventListener('scroll', replace, { capture: true })
+}
+
+/** Places the full dates a hover or a focus just showed, and follows them. */
+function showWithin(target: EventTarget | null, selector: string) {
   if (!(target instanceof Element)) return
   const host = target.closest(selector)
   if (!host) return
   for (const tip of host.querySelectorAll<HTMLElement>('[data-full-day]')) {
+    if (!isShown(tip)) continue
     place(tip)
+    shownTips.add(tip)
   }
+  if (shownTips.size > 0) startFollowing()
+}
+
+/** After a hover, a focus or Escape ends: drop what is no longer shown. */
+function pruneSoon() {
+  if (shownTips.size > 0) requestAnimationFrame(replace)
 }
 
 /**
@@ -136,15 +171,17 @@ function placeWithin(target: EventTarget | null, selector: string) {
 const DISMISSED = 'dayTipsDismissed'
 let tipRows = 0
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') document.documentElement.dataset[DISMISSED] = ''
+  if (e.key !== 'Escape') return
+  document.documentElement.dataset[DISMISSED] = ''
+  pruneSoon()
 }
 function onFocus(e: FocusEvent) {
   delete document.documentElement.dataset[DISMISSED]
-  placeWithin(e.target, `.${CSS.escape(DAY_HOST)}`)
+  showWithin(e.target, `.${CSS.escape(DAY_HOST)}`)
 }
 function onPointer(e: PointerEvent) {
   delete document.documentElement.dataset[DISMISSED]
-  placeWithin(e.target, 'time[data-relative-day]')
+  showWithin(e.target, 'time[data-relative-day]')
 }
 function useDayTips() {
   useEffect(() => {
@@ -152,13 +189,19 @@ function useDayTips() {
       document.addEventListener('keydown', onKey)
       document.addEventListener('focusin', onFocus)
       document.addEventListener('pointerover', onPointer)
+      document.addEventListener('focusout', pruneSoon)
+      document.addEventListener('pointerout', pruneSoon)
     }
     return () => {
       if (--tipRows === 0) {
         document.removeEventListener('keydown', onKey)
         document.removeEventListener('focusin', onFocus)
         document.removeEventListener('pointerover', onPointer)
+        document.removeEventListener('focusout', pruneSoon)
+        document.removeEventListener('pointerout', pruneSoon)
         delete document.documentElement.dataset[DISMISSED]
+        shownTips.clear()
+        stopFollowing()
       }
     }
   }, [])
@@ -205,7 +248,7 @@ export function RelativeDay({ day }: { day: string }) {
       <span
         aria-hidden="true"
         data-full-day
-        className="absolute bottom-full left-0 z-10 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:top-full data-below:bottom-auto data-below:pt-1 data-below:pb-0"
+        className="fixed top-0 left-0 z-50 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:pt-1 data-below:pb-0"
       >
         <span className="block rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow">
           {full}
