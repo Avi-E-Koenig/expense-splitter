@@ -60,6 +60,16 @@ export async function landingPath(): Promise<string> {
 }
 
 /**
+ * Where a Server Action sends a permanent account that should land on
+ * `path`: "/" becomes landingPath() (#130). An action's redirect renders
+ * its target in the same response, without the proxy, so the proxy's
+ * "/" → /groups would never run for it.
+ */
+export async function accountDestination(path: string): Promise<string> {
+  return path === '/' ? landingPath() : path
+}
+
+/**
  * A same-origin path to redirect to, or the fallback. Only a path that
  * starts with one "/" passes; anything that could leave the site (a
  * scheme, "//host", "/\host") or loop back into the auth routes does not.

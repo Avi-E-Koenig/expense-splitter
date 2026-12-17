@@ -42,17 +42,27 @@ export async function lastGroupPath(): Promise<string | null> {
 /**
  * Where an account's home (/groups, #130) and a sign-in with no `next`
  * land: this device's last-visited group while the user can still see it,
- * else the first group in the sidebar's order, else the new-group form.
- * The list read claims email invites first (#19), so an invitee who just
- * signed up lands on the group they were added to. Never throws.
+ * else the sidebar's first group (newest first, as sortGroups orders it),
+ * else the new-group form. Never throws.
+ *
+ * It reads the groups without claiming email invites (#19) on purpose: the
+ * page it sends the user to claims them, and its sidebar then says "You
+ * were added to …". Claiming here would use up that one-time answer on a
+ * redirect nobody sees.
  */
 export async function groupsHome(): Promise<string> {
   const last = await lastGroupPath()
   if (last) return last
   try {
-    const { loadGroupList } = await import('@/lib/dashboard/loaders')
-    const [first] = await loadGroupList()
-    return first ? `/groups/${first.id}` : NEW_GROUP_PATH
+    const supabase = await createReadOnlyClient()
+    const { data, error } = await supabase
+      .from('groups')
+      .select('id')
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .limit(1)
+    const first = !error && Array.isArray(data) ? data[0]?.id : undefined
+    return isUuid(first) ? `/groups/${first}` : NEW_GROUP_PATH
   } catch {
     return NEW_GROUP_PATH
   }

@@ -3,7 +3,10 @@ export {}
 const store = new Map<string, string>()
 const maybeSingle = vi.fn()
 const eq = vi.fn(() => ({ maybeSingle }))
-const from = vi.fn(() => ({ select: () => ({ eq }) }))
+// groupsHome's list read: select().order().order().limit().
+const limit = vi.fn()
+const order = vi.fn(() => ({ order, limit }))
+const from = vi.fn(() => ({ select: () => ({ eq, order }) }))
 
 vi.mock('next/headers', () => ({
   cookies: async () => ({
@@ -14,10 +17,6 @@ vi.mock('next/headers', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createReadOnlyClient: async () => ({ from }),
 }))
-const loadGroupList = vi.fn()
-vi.mock('@/lib/dashboard/loaders', () => ({
-  loadGroupList: () => loadGroupList(),
-}))
 
 const { LAST_GROUP_COOKIE, groupsHome, lastGroupPath } =
   await import('./last-group')
@@ -26,7 +25,8 @@ const GROUP = '00000000-0000-4000-8000-000000000800'
 
 beforeEach(() => {
   store.clear()
-  loadGroupList.mockReset()
+  limit.mockReset()
+  order.mockClear()
   maybeSingle.mockReset()
   eq.mockClear()
   from.mockClear()
@@ -81,20 +81,32 @@ describe('groupsHome (#130)', () => {
     store.set(LAST_GROUP_COOKIE, GROUP)
     maybeSingle.mockResolvedValue({ data: { id: GROUP }, error: null })
     expect(await groupsHome()).toBe(`/groups/${GROUP}`)
-    expect(loadGroupList).not.toHaveBeenCalled()
+    expect(limit).not.toHaveBeenCalled()
   })
 
-  it("else the sidebar's first group", async () => {
+  it("else the sidebar's first group: newest first, then by id", async () => {
     store.set(LAST_GROUP_COOKIE, GROUP)
     maybeSingle.mockResolvedValue({ data: null, error: null })
-    loadGroupList.mockResolvedValue([{ id: OTHER }, { id: GROUP }])
+    limit.mockResolvedValue({ data: [{ id: OTHER }], error: null })
     expect(await groupsHome()).toBe(`/groups/${OTHER}`)
+    expect(order.mock.calls).toEqual([
+      ['created_at', { ascending: false }],
+      ['id', { ascending: true }],
+    ])
+    expect(limit).toHaveBeenCalledWith(1)
   })
 
-  it('else the new-group form, also when the list fails', async () => {
-    loadGroupList.mockResolvedValue([])
+  it.each([
+    ['no group', { data: [], error: null }],
+    ['a failed read', { data: null, error: { message: 'down' } }],
+    ['a malformed id', { data: [{ id: '../x' }], error: null }],
+  ])('else the new-group form: %s', async (_, answer) => {
+    limit.mockResolvedValue(answer)
     expect(await groupsHome()).toBe('/groups/new')
-    loadGroupList.mockRejectedValue(new Error('get_group_list failed'))
+  })
+
+  it('else the new-group form when the read throws', async () => {
+    limit.mockRejectedValue(new Error('network'))
     expect(await groupsHome()).toBe('/groups/new')
   })
 })

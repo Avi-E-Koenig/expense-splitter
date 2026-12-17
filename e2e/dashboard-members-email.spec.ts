@@ -117,11 +117,10 @@ test('owner adds an email; the invitee signs up and joins', async ({
   await expect(them.getByText(/Check your inbox/)).toBeVisible()
   await them.goto(await appEmailLink(invitee, 'signup'))
   await them.getByRole('button', { name: 'Confirm and sign in' }).click()
-  await expect(them).toHaveURL(`${baseURL}/`)
-
-  // Their next /groups page links them: the group is in their sidebar,
-  // and they're told once.
-  await them.goto('/groups/new')
+  // "/" sends an account on to its groups (#130); with none of their own
+  // yet, the new-group form. That page links them: the group is in their
+  // sidebar, and they're told once.
+  await expect(them).toHaveURL(`${baseURL}/groups/new`)
   await expect(nav(them).getByRole('status')).toHaveText(
     `You were added to ${name}.`,
   )

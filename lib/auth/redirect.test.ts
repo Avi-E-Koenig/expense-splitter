@@ -4,6 +4,7 @@ const groupsHome = vi.fn()
 vi.mock('./last-group', () => ({ groupsHome: () => groupsHome() }))
 import {
   PRODUCTION_ORIGIN,
+  accountDestination,
   isProtected,
   landingPath,
   safeNext,
@@ -165,5 +166,14 @@ describe('landingPath', () => {
     expect(await landingPath()).toBe(
       '/groups/00000000-0000-4000-8000-000000000800',
     )
+  })
+})
+
+describe('accountDestination (#130)', () => {
+  it('sends "/" to the account\'s home, anything else as given', async () => {
+    groupsHome.mockResolvedValue('/groups/new')
+    expect(await accountDestination('/')).toBe('/groups/new')
+    expect(await accountDestination('/settings')).toBe('/settings')
+    expect(await accountDestination('/?x=1')).toBe('/?x=1')
   })
 })

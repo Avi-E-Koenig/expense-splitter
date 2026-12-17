@@ -73,7 +73,7 @@ test('someone signs in after the page rendered: nothing is verified, the page as
 
   // A second, informed press confirms B.
   await page.getByRole('button', { name: 'Confirm and sign in' }).click()
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/new`)
   expect(await userOf(await context.cookies())).toBe(b.email)
 })
 
@@ -96,6 +96,6 @@ test('a session that expires before the press: the link’s account wins', async
     expired.cookies.map((c) => ({ ...c, url: baseURL! })),
   )
   await page.getByRole('button', { name: 'Confirm and sign in' }).click()
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/new`)
   expect(await userOf(await context.cookies())).toBe(b.email)
 })

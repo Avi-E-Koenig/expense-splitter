@@ -122,7 +122,7 @@ test.describe('/auth/callback with Supabase', () => {
     expect(violations).toEqual([])
 
     await page.getByRole('button', { name: 'Confirm and sign in' }).click()
-    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page).toHaveURL(`${baseURL}/groups/new`)
     expect(sessionCookie(await context.cookies())).toBeTruthy()
     // Auth, not just the cookie, says it's this user.
     expect(await userOf(await context.cookies())).toBe(email)

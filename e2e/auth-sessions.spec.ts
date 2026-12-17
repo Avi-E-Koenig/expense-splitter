@@ -141,7 +141,7 @@ test('email change: both addresses confirm through /auth/confirm', async ({
       page.getByRole('heading', { name: 'Confirm your new email' }),
     ).toBeVisible()
     await page.getByRole('button', { name: 'Confirm' }).click()
-    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page).toHaveURL(`${baseURL}/groups/new`)
   }
   expect(await identityOf(await context.cookies())).toMatchObject({
     id,

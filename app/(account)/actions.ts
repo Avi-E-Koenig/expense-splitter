@@ -18,7 +18,7 @@ import {
 } from '@/lib/auth/forms'
 import { callbackUrl } from '@/lib/auth/callback-url'
 import { passwordPending } from '@/lib/auth/password-pending'
-import { landingPath, safeNext } from '@/lib/auth/redirect'
+import { accountDestination, landingPath, safeNext } from '@/lib/auth/redirect'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
@@ -116,7 +116,9 @@ export async function signIn(_: FormState, data: FormData): Promise<FormState> {
   if (!('ok' in outcome)) return { email, ...outcome }
   // redirect() throws, so it runs after the try in call().
   const next = text(data, 'next')
-  redirect(next ? safeNext(next) : await landingPath())
+  redirect(
+    next ? await accountDestination(safeNext(next)) : await landingPath(),
+  )
 }
 
 export async function requestReset(

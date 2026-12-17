@@ -163,7 +163,7 @@ test.describe('with the local stack', () => {
 
     await page.goto(await appEmailLink(email, 'signup'))
     await page.getByRole('button', { name: 'Confirm and sign in' }).click()
-    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page).toHaveURL(`${baseURL}/groups/new`)
     await expect(header(page).getByText(email)).toBeVisible()
     // Auth itself (not just the cookie) says who this is.
     expect(await userOf(await context.cookies())).toBe(email)
