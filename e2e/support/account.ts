@@ -2,6 +2,13 @@ import { createClient } from '@supabase/supabase-js'
 import pg from 'pg'
 import { assertLocalDbUrl } from '../../test/db/local-url'
 import { assertLocalHttpOrigin } from '../../test/local-stack'
+import {
+  addedMember,
+  createdGroup,
+  unknownValue,
+  valid,
+  type Check,
+} from '../../test/body'
 import { readSession } from './auth'
 
 /**
@@ -54,31 +61,43 @@ export function actingAs(cookies: Cookie[]) {
       global: { headers: { Authorization: `Bearer ${token}` } },
     },
   )
-  async function rpc(name: string, args: Record<string, unknown>) {
+  async function rpc<T>(
+    name: string,
+    args: Record<string, unknown>,
+    shape: Check<T>,
+  ) {
     const { data, error } = await client.rpc(name, args)
     if (error) throw new Error(`${name}: ${error.message}`)
-    return data as Record<string, string>
+    return valid(name, data, shape)
   }
   return {
     userId,
     async createGroup(name: string, ownerName: string) {
-      const r = await rpc('create_group', {
-        p_request_id: crypto.randomUUID(),
-        p_name: name,
-        p_description: null,
-        p_currency: 'USD',
-        p_owner_name: ownerName,
-        p_avatar_color: '#3366CC',
-      })
+      const r = await rpc(
+        'create_group',
+        {
+          p_request_id: crypto.randomUUID(),
+          p_name: name,
+          p_description: null,
+          p_currency: 'USD',
+          p_owner_name: ownerName,
+          p_avatar_color: '#3366CC',
+        },
+        createdGroup,
+      )
       return { groupId: r.group_id, ownerMemberId: r.member_id }
     },
     async addMember(groupId: string, name: string) {
-      const r = await rpc('add_member', {
-        p_group_id: groupId,
-        p_request_id: crypto.randomUUID(),
-        p_name: name,
-        p_avatar_color: '#CC6633',
-      })
+      const r = await rpc(
+        'add_member',
+        {
+          p_group_id: groupId,
+          p_request_id: crypto.randomUUID(),
+          p_name: name,
+          p_avatar_color: '#CC6633',
+        },
+        addedMember,
+      )
       return r.member_id
     },
     /** An equal split, so the group is left unsettled. */
@@ -86,17 +105,21 @@ export function actingAs(cookies: Cookie[]) {
       const [category] = await sql<{ id: string }>(
         'select id from public.categories where group_id is null order by id limit 1',
       )
-      await rpc('save_expense', {
-        p_group_id: groupId,
-        p_request_id: crypto.randomUUID(),
-        p_amount_minor: '1000',
-        p_currency: 'USD',
-        p_payer_member_id: payer,
-        p_participant_ids: members,
-        p_occurred_on: new Date().toISOString().slice(0, 10),
-        p_category_id: category.id,
-        p_description: 'Dinner',
-      })
+      await rpc(
+        'save_expense',
+        {
+          p_group_id: groupId,
+          p_request_id: crypto.randomUUID(),
+          p_amount_minor: '1000',
+          p_currency: 'USD',
+          p_payer_member_id: payer,
+          p_participant_ids: members,
+          p_occurred_on: new Date().toISOString().slice(0, 10),
+          p_category_id: category.id,
+          p_description: 'Dinner',
+        },
+        unknownValue,
+      )
     },
     /** A payment of `minor` cents, in USD. */
     async addSettlement(
@@ -105,16 +128,20 @@ export function actingAs(cookies: Cookie[]) {
       to: string,
       minor: string,
     ) {
-      await rpc('record_settlement', {
-        p_group_id: groupId,
-        p_request_id: crypto.randomUUID(),
-        p_from_member: from,
-        p_to_member: to,
-        p_amount_minor: minor,
-        p_currency: 'USD',
-        p_occurred_on: new Date().toISOString().slice(0, 10),
-        p_note: null,
-      })
+      await rpc(
+        'record_settlement',
+        {
+          p_group_id: groupId,
+          p_request_id: crypto.randomUUID(),
+          p_from_member: from,
+          p_to_member: to,
+          p_amount_minor: minor,
+          p_currency: 'USD',
+          p_occurred_on: new Date().toISOString().slice(0, 10),
+          p_note: null,
+        },
+        unknownValue,
+      )
     },
   }
 }

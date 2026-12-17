@@ -10,13 +10,14 @@ import { anonymousUser, permanentUser, rest, rows, type User } from './api'
 import { expectError, rpc } from './groups'
 import { userTransaction } from './ledger'
 import { pool } from './pool'
+import { body, nullable, obj, str } from '../body'
 
-type Pair = {
-  rate: string
-  snapshot_id: string | null
-  provider_updated_at: string | null
-  next_update_at: string | null
-}
+const isPair = obj({
+  rate: str,
+  snapshot_id: nullable(str),
+  provider_updated_at: nullable(str),
+  next_update_at: nullable(str),
+})
 
 const SCALE = 10n ** 12n
 
@@ -63,9 +64,7 @@ async function pair(who: User | null, from: unknown, to: unknown) {
 }
 
 async function pairOf(who: User, from: string, to: string) {
-  const res = await pair(who, from, to)
-  expect(res.status).toBe(200)
-  return res.body as Pair | null
+  return body('pairOf', await pair(who, from, to), nullable(isPair))
 }
 
 async function cross(from: string, to: string): Promise<string | null> {

@@ -27,6 +27,22 @@ import {
   waitsOnAdvisoryLock,
 } from './ledger'
 import { pool } from './pool'
+import {
+  arrayOf,
+  body,
+  bool,
+  both,
+  literal,
+  nullable,
+  num,
+  obj,
+  optional,
+  recordOf,
+  str,
+  unknownValue,
+  type Check,
+  type Infer,
+} from '../body'
 import { allocate } from '@/lib/money/allocate'
 
 const HOUR = 3600_000
@@ -89,22 +105,37 @@ async function group(currency: string): Promise<Group> {
   return { id: g.group_id, me: g.member_id, b, c }
 }
 
-function ok<T>(res: ApiResult): T {
-  if (res.status !== 200) {
-    throw new Error(`HTTP ${res.status}: ${JSON.stringify(res.body)}`)
-  }
-  return res.body as T
+/** A 200's body, checked against `shape` (or unread, without one). */
+function ok(res: ApiResult): unknown
+function ok<T>(res: ApiResult, shape: Check<T>): T
+function ok(res: ApiResult, shape: Check<unknown> = unknownValue) {
+  return body('ok', res, shape)
 }
 
-type Saved = {
-  expense_id: string
-  group_amount_minor: string
-  fx_rate: string
-  fx_quote_ccy?: string
-  fx_epoch?: number
-  effective_group_amount_minor?: string
-  version?: number
-}
+const isSaved = obj({
+  expense_id: str,
+  group_amount_minor: str,
+  fx_rate: str,
+  fx_quote_ccy: optional(str),
+  fx_epoch: optional(num),
+  effective_group_amount_minor: optional(str),
+  version: optional(num),
+})
+type Saved = Infer<typeof isSaved>
+const isSavedWithShares = both(
+  isSaved,
+  obj({
+    shares: arrayOf(obj({ member_id: str, share_minor: str, owed_minor: str })),
+  }),
+)
+const isSavedAtEpoch = both(
+  isSaved,
+  obj({ group_currency: str, group_epoch: num }),
+)
+const isSettled = obj({ settlement_id: str })
+const isDeletionPlan = obj({
+  groups: arrayOf(obj({ group_id: str, unsettled: bool })),
+})
 
 async function spend(
   g: Group,
@@ -113,7 +144,7 @@ async function spend(
   over: Record<string, unknown> = {},
   who: User = owner,
 ): Promise<Saved> {
-  return ok<Saved>(
+  return ok(
     await rpc(who, 'save_expense', {
       p_group_id: g.id,
       p_request_id: randomUUID(),
@@ -126,6 +157,7 @@ async function spend(
       p_description: 'Dinner',
       ...over,
     }),
+    isSaved,
   )
 }
 
@@ -149,32 +181,29 @@ async function pay(
   })
 }
 
-type Balance = {
-  member_id: string
-  old_net_minor: string
-  new_net_minor: string
-  reopened: boolean
-}
-type Plan = {
-  group_id: string
-  ledger_revision: string
-  epoch: number
-  rebases_left: number
-  from_currency: string
-  to_currency: string
-  rate: string
-  rate_source: 'market' | 'manual'
-  snapshot_id: string | null
-  provider_updated_at: string | null
-  stale: boolean
-  balances: Balance[]
-  reopened: string[]
-}
-type Confirmed = Omit<Plan, 'ledger_revision'> & {
-  ledger_revision: string
-  rebase_id: string
-  replayed: boolean
-}
+const isBalance = obj({
+  member_id: str,
+  old_net_minor: str,
+  new_net_minor: str,
+  reopened: bool,
+})
+const isPlan = obj({
+  group_id: str,
+  ledger_revision: str,
+  epoch: num,
+  rebases_left: num,
+  from_currency: str,
+  to_currency: str,
+  rate: str,
+  rate_source: literal('market', 'manual'),
+  snapshot_id: nullable(str),
+  provider_updated_at: nullable(str),
+  stale: bool,
+  balances: arrayOf(isBalance),
+  reopened: arrayOf(str),
+})
+type Plan = Infer<typeof isPlan>
+const isConfirmed = both(isPlan, obj({ rebase_id: str, replayed: bool }))
 
 const preview = (g: Group, currency: string, manual?: string, who = owner) =>
   rpc(who, 'preview_currency_rebase', {
@@ -199,8 +228,8 @@ const confirm = (args: Record<string, unknown>, who = owner) =>
 
 /** Preview, then confirm what it showed. */
 async function rebase(g: Group, currency: string, manual?: string) {
-  const plan = ok<Plan>(await preview(g, currency, manual))
-  const done = ok<Confirmed>(await confirm(confirmArgs(g, plan, manual)))
+  const plan = ok(await preview(g, currency, manual), isPlan)
+  const done = ok(await confirm(confirmArgs(g, plan, manual)), isConfirmed)
   return { plan, done }
 }
 
@@ -210,48 +239,55 @@ async function expectZeroSum(groupId: string) {
   return n
 }
 
-type SnapExpense = {
-  id: string
-  amount_minor: string
-  currency: string
-  group_amount_minor: string
-  stored_group_amount_minor: string
-  fx_quote_ccy: string
-  fx_epoch: number
-}
-type SnapSplit = {
-  expense_id: string
-  member_id: string
-  share_minor: string
-  owed_minor: string
-  stored_owed_minor: string
-}
-type SnapSettlement = {
-  id: string
-  amount_minor: string
-  group_amount_minor: string
-  stored_group_amount_minor: string
-}
-type Snap = {
-  group: { default_currency: string }
-  balances: { member_id: string; net_minor: string }[]
-  expenses: SnapExpense[]
-  splits: SnapSplit[]
-  settlements: SnapSettlement[]
-  rebases: {
-    epoch: number
-    from_currency: string
-    to_currency: string
-    rate: string
-    rate_source: string
-    created_by: string | null
-    balances: Balance[]
-  }[]
-  capabilities: Record<string, unknown>
-}
+const isNets = arrayOf(obj({ member_id: str, net_minor: str }))
+const isSnap = obj({
+  group: obj({ default_currency: str }),
+  balances: isNets,
+  expenses: arrayOf(
+    obj({
+      id: str,
+      amount_minor: str,
+      currency: str,
+      group_amount_minor: str,
+      stored_group_amount_minor: str,
+      fx_quote_ccy: str,
+      fx_epoch: num,
+    }),
+  ),
+  splits: arrayOf(
+    obj({
+      expense_id: str,
+      member_id: str,
+      share_minor: str,
+      owed_minor: str,
+      stored_owed_minor: str,
+    }),
+  ),
+  settlements: arrayOf(
+    obj({
+      id: str,
+      amount_minor: str,
+      group_amount_minor: str,
+      stored_group_amount_minor: str,
+    }),
+  ),
+  rebases: arrayOf(
+    obj({
+      epoch: num,
+      from_currency: str,
+      to_currency: str,
+      rate: str,
+      rate_source: str,
+      created_by: nullable(str),
+      balances: arrayOf(isBalance),
+    }),
+  ),
+  capabilities: recordOf(unknownValue),
+})
+type Snap = Infer<typeof isSnap>
 
 async function snap(g: Group, who = owner): Promise<Snap> {
-  return ok<Snap>(await readSnapshot(who, g.id))
+  return ok(await readSnapshot(who, g.id), isSnap)
 }
 
 /** Every expense's effective splits sum to its effective total. */
@@ -565,7 +601,7 @@ describe('before any rebase, every balance reader agrees with the stored rows', 
     const want = new Map(stored.map((r) => [r.member_id, BigInt(r.net)]))
     expect(await nets(fx.groupId)).toEqual(want)
 
-    const s = ok<Snap>(await readSnapshot(guest, fx.groupId))
+    const s = ok(await readSnapshot(guest, fx.groupId), isSnap)
     expect(
       new Map(s.balances.map((b) => [b.member_id, BigInt(b.net_minor)])),
     ).toEqual(want)
@@ -578,8 +614,9 @@ describe('before any rebase, every balance reader agrees with the stored rows', 
       expect(t.group_amount_minor).toBe(t.stored_group_amount_minor)
     }
 
-    const list = ok<{ group: { id: string }; balances: Snap['balances'] }[]>(
+    const list = ok(
       await rpc(guest, 'get_group_list', {}),
+      arrayOf(obj({ group: obj({ id: str }), balances: isNets })),
     )
     expect(list.find((x) => x.group.id === fx.groupId)!.balances).toEqual(
       s.balances,
@@ -631,14 +668,16 @@ describe('before any rebase, every balance reader agrees with the stored rows', 
     // The account-deletion plan (permanent accounts only) reads them too.
     const g = await group('USD')
     await spend(g, '900', 'USD')
-    const plan = ok<{ groups: { group_id: string; unsettled: boolean }[] }>(
+    const plan = ok(
       await rpc(owner, 'account_deletion_preview', {}),
+      isDeletionPlan,
     )
     expect(plan.groups.find((x) => x.group_id === g.id)!.unsettled).toBe(true)
     ok(await pay(g, g.b, g.me, '300', 'USD'))
     ok(await pay(g, g.c, g.me, '300', 'USD'))
-    const settled = ok<{ groups: { group_id: string; unsettled: boolean }[] }>(
+    const settled = ok(
       await rpc(owner, 'account_deletion_preview', {}),
+      isDeletionPlan,
     )
     expect(settled.groups.find((x) => x.group_id === g.id)!.unsettled).toBe(
       false,
@@ -653,7 +692,7 @@ describe('preview and confirm', () => {
     const g = await group('USD')
     const sid = await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD') // 300 each; me +600, B −300, C −300
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     expect(plan).toMatchObject({
       epoch: 1,
       rebases_left: 9,
@@ -688,7 +727,7 @@ describe('preview and confirm', () => {
     // A preview writes nothing.
     expect((await snap(g)).group.default_currency).toBe('USD')
 
-    const done = ok<Confirmed>(await confirm(confirmArgs(g, plan)))
+    const done = ok(await confirm(confirmArgs(g, plan)), isConfirmed)
     expect(done).toMatchObject({ replayed: false, epoch: 1, rate: '0.8' })
     expect(BigInt(done.ledger_revision)).toBe(BigInt(plan.ledger_revision) + 1n)
     const s = await snap(g)
@@ -720,10 +759,10 @@ describe('preview and confirm', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     const args = confirmArgs(g, plan)
-    const first = ok<Confirmed>(await confirm(args))
-    const again = ok<Confirmed>(await confirm(args))
+    const first = ok(await confirm(args), isConfirmed)
+    const again = ok(await confirm(args), isConfirmed)
     expect(again).toEqual({ ...first, replayed: true })
     expectError(
       await confirm({ ...args, p_currency: 'GBP' }),
@@ -737,7 +776,7 @@ describe('preview and confirm', () => {
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
     expectError(await preview(g, 'EUR', undefined, bob), '42501', 'NOT_OWNER')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     expectError(await confirm(confirmArgs(g, plan), bob), '42501', 'NOT_OWNER')
     const stranger = await permanentUser()
     expectError(
@@ -747,9 +786,10 @@ describe('preview and confirm', () => {
     )
     ok(await confirm(confirmArgs(g, plan)))
 
-    const seen = await rows<{ to_currency: string; rate_source: string }>(
+    const seen = await rows(
       bob,
       `currency_rebases?select=to_currency,rate_source&group_id=eq.${g.id}`,
+      obj({ to_currency: str, rate_source: str }),
     )
     expect(seen).toEqual([{ to_currency: 'EUR', rate_source: 'market' }])
     expect(
@@ -804,7 +844,7 @@ describe('preview and confirm', () => {
     const g = await group('USD')
     await spend(g, '900', 'USD')
     // No pair at all: manual allowed.
-    const manual = ok<Plan>(await preview(g, 'EUR', '0.75'))
+    const manual = ok(await preview(g, 'EUR', '0.75'), isPlan)
     expect(manual).toMatchObject({
       rate: '0.75',
       rate_source: 'manual',
@@ -813,7 +853,7 @@ describe('preview and confirm', () => {
     })
     // A stale pair: market (flagged) or manual.
     await fxSnapshot(40 * HOUR, RATES)
-    expect(ok<Plan>(await preview(g, 'EUR'))).toMatchObject({
+    expect(ok(await preview(g, 'EUR'), isPlan)).toMatchObject({
       rate: '0.8',
       rate_source: 'market',
       stale: true,
@@ -872,9 +912,7 @@ describe('read-time composition', () => {
     const e0 = await spend(g, '1000', 'USD') // epoch 0, USD
     await rebase(g, 'EUR') // 1 USD = 0.8 EUR
     const e1 = await spend(g, '1000', 'EUR') // epoch 1, EUR
-    const t1 = ok<{ settlement_id: string }>(
-      await pay(g, g.b, g.me, '100', 'GBP'),
-    )
+    const t1 = ok(await pay(g, g.b, g.me, '100', 'GBP'), isSettled)
     await rebase(g, 'JPY') // 1 EUR = 187.5 JPY
     const s = await snap(g)
     const ex = new Map(s.expenses.map((e) => [e.id, e]))
@@ -914,9 +952,7 @@ describe('read-time composition', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     const e = await spend(g, '1001', 'EUR') // 1001 EUR-cents → USD at 1.25
-    const t = ok<{ settlement_id: string }>(
-      await pay(g, g.b, g.me, '99', 'EUR'),
-    )
+    const t = ok(await pay(g, g.b, g.me, '99', 'EUR'), isSettled)
     await rebase(g, 'EUR')
     const s = await snap(g)
     expect(s.expenses.find((x) => x.id === e.expense_id)).toMatchObject({
@@ -940,7 +976,7 @@ describe('read-time composition', () => {
     await spend(g, '100', 'USD') // owed: me 34, B 33, C 33
     ok(await pay(g, g.c, g.me, '33', 'USD')) // C settled
     expect((await nets(g.id)).get(g.c)).toBe(0n)
-    const plan = ok<Plan>(await preview(g, 'JPY'))
+    const plan = ok(await preview(g, 'JPY'), isPlan)
     // 100 ¢ → 150 ¥, allocated 51/50/49; C's 33 ¢ → 49.5 → 50 ¥.
     expect(plan.reopened).toEqual([g.c])
     expect(plan.balances.find((b) => b.member_id === g.c)).toEqual({
@@ -949,7 +985,7 @@ describe('read-time composition', () => {
       new_net_minor: '1',
       reopened: true,
     })
-    const done = ok<Confirmed>(await confirm(confirmArgs(g, plan)))
+    const done = ok(await confirm(confirmArgs(g, plan)), isConfirmed)
     expect(done.reopened).toEqual([g.c])
     expect((await nets(g.id)).get(g.c)).toBe(1n)
     await expectZeroSum(g.id)
@@ -961,7 +997,7 @@ describe('read-time composition', () => {
     await fxSnapshot(HOUR, RATES)
     await spend(g, '3000', 'KWD')
     const e = await spend(g, '1', 'KWD') // 1 fils
-    const t = ok<{ settlement_id: string }>(await pay(g, g.b, g.me, '1', 'KWD'))
+    const t = ok(await pay(g, g.b, g.me, '1', 'KWD'), isSettled)
     await rebase(g, 'JPY') // 1 KWD = 500 JPY: 1 fils = 0.5 ¥ → 0
     const s = await snap(g)
     expect(s.expenses.find((x) => x.id === e.expense_id)).toMatchObject({
@@ -1044,7 +1080,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     await spend(g, '300', 'USD', {}, bob)
     const res = await confirm(confirmArgs(g, plan))
     expect(res.body).toMatchObject({
@@ -1059,7 +1095,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(2 * HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     await fxSnapshot(HOUR, { ...RATES, EUR: '0.81' })
     const res = await confirm(confirmArgs(g, plan))
     expect(res.body).toMatchObject({
@@ -1072,7 +1108,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(2 * HOUR, RATES)
     await spend(g, '999999999999999', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     // At 1.5 the expense would pass the transaction bound in EUR.
     await fxSnapshot(HOUR, { ...RATES, EUR: '1.5' })
     expectError(await preview(g, 'EUR'), '22023', 'REBASE_AMOUNT_OUT_OF_RANGE')
@@ -1086,7 +1122,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     await pool.query(`delete from public.fx_snapshot_rates where quote = 'EUR'`)
     expectError(await preview(g, 'EUR'), '22023', 'FX_RATE_REQUIRED')
     expect((await confirm(confirmArgs(g, plan))).body).toMatchObject({
@@ -1099,7 +1135,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     const tx = await userTransaction(bob)
     try {
       await tx.save({
@@ -1131,7 +1167,7 @@ describe('stale previews', () => {
     const g = await group('USD')
     await fxSnapshot(HOUR, RATES)
     await spend(g, '900', 'USD')
-    const plan = ok<Plan>(await preview(g, 'EUR'))
+    const plan = ok(await preview(g, 'EUR'), isPlan)
     const tx = await userTransaction(owner)
     let committed = false
     try {
@@ -1200,8 +1236,9 @@ describe('editing a row saved before a rebase', () => {
     const e = await spend(g, '1000', 'EUR') // 1 EUR = 1.25 USD → 1250
     await rebase(g, 'GBP') // 1 USD = 0.5 GBP
     await fxSnapshot(0, { ...RATES, EUR: '0.9' }) // the market moved
-    const renamed = ok<Saved>(
+    const renamed = ok(
       await edit(g, e.expense_id, 1, { p_description: 'Renamed' }),
+      isSaved,
     )
     expect(renamed).toMatchObject({
       fx_rate: '1.25',
@@ -1218,8 +1255,9 @@ describe('editing a row saved before a rebase', () => {
       g: '1250',
     })
     // A new amount: converted at the kept rate into USD, then composed.
-    const bigger = ok<Saved>(
+    const bigger = ok(
       await edit(g, e.expense_id, 2, { p_amount_minor: '2000' }),
+      isSaved,
     )
     expect(bigger).toMatchObject({
       group_amount_minor: '2500',
@@ -1239,8 +1277,9 @@ describe('editing a row saved before a rebase', () => {
     await fxSnapshot(HOUR, RATES)
     const e = await spend(g, '1000', 'EUR')
     await rebase(g, 'GBP')
-    const manual = ok<Saved>(
+    const manual = ok(
       await edit(g, e.expense_id, 1, { p_manual_rate: '0.85' }),
+      isSaved,
     )
     expect(manual).toMatchObject({
       fx_rate: '0.85',
@@ -1249,8 +1288,9 @@ describe('editing a row saved before a rebase', () => {
       group_amount_minor: '850',
       effective_group_amount_minor: '850',
     })
-    const identity = ok<Saved>(
+    const identity = ok(
       await edit(g, e.expense_id, 2, { p_currency: 'GBP' }),
+      isSaved,
     )
     expect(identity).toMatchObject({
       fx_rate: '1',
@@ -1272,11 +1312,12 @@ describe('editing a row saved before a rebase', () => {
     const usd = await spend(g, '1000', 'USD')
     const gbp = await spend(g, '1000', 'GBP')
     await rebase(g, 'GBP')
-    const kept = ok<Saved>(
+    const kept = ok(
       await edit(g, usd.expense_id, 1, {
         p_currency: 'USD',
         p_amount_minor: '1001',
       }),
+      isSaved,
     )
     expect(kept).toMatchObject({
       fx_rate: '1',
@@ -1285,11 +1326,12 @@ describe('editing a row saved before a rebase', () => {
       group_amount_minor: '1001',
       effective_group_amount_minor: '500', // 500.5 → even
     })
-    const ident = ok<Saved>(
+    const ident = ok(
       await edit(g, gbp.expense_id, 1, {
         p_currency: 'GBP',
         p_amount_minor: '999',
       }),
+      isSaved,
     )
     expect(ident).toMatchObject({
       fx_rate: '1',
@@ -1306,11 +1348,10 @@ describe('editing a row saved before a rebase', () => {
     await rebase(g, 'GBP') // 0.5
     await fxSnapshot(0, { ...RATES, GBP: '0.4' })
     await rebase(g, 'USD') // 2.5: the round trip composes 1.25, not 1
-    const renamed = ok<
-      Saved & {
-        shares: { member_id: string; share_minor: string; owed_minor: string }[]
-      }
-    >(await edit(g, e.expense_id, 1, { p_description: 'Renamed' }))
+    const renamed = ok(
+      await edit(g, e.expense_id, 1, { p_description: 'Renamed' }),
+      isSavedWithShares,
+    )
     // Same codes, not the same epoch: never a direct 1250.
     expect(renamed).toMatchObject({
       fx_rate: '1.25',
@@ -1365,7 +1406,7 @@ describe('editing a row saved before a rebase', () => {
       const before = await row(e.expense_id)
       // The user reviewed at epoch 0 and typed EUR→USD 1.3; the rebase
       // commits while the edit waits on the group lock.
-      const plan = ok<Plan>(await preview(g, 'GBP'))
+      const plan = ok(await preview(g, 'GBP'), isPlan)
       const tx = await userTransaction(owner)
       let committed = false
       const requestId = randomUUID()
@@ -1395,11 +1436,12 @@ describe('editing a row saved before a rebase', () => {
       expect(await receipts(requestId)).toBe(0)
       // Reviewed again at epoch 1: saved, and the result names the group's
       // currency and epoch.
-      const saved = ok<Saved & { group_currency: string; group_epoch: number }>(
+      const saved = ok(
         await edit(g, e.expense_id, 1, {
           p_manual_rate: '0.9',
           p_expected_epoch: 1,
         }),
+        isSavedAtEpoch,
       )
       expect(saved).toMatchObject({
         fx_rate: '0.9',
@@ -1420,9 +1462,7 @@ describe('editing a row saved before a rebase', () => {
         p_manual_rate: '1.3',
         p_expected_epoch: 0,
       }
-      const first = ok<Saved & { group_epoch: number }>(
-        await edit(g, e.expense_id, 1, args),
-      )
+      const first = ok(await edit(g, e.expense_id, 1, args), isSavedAtEpoch)
       expect(first).toMatchObject({ group_epoch: 0, group_currency: 'USD' })
       await rebase(g, 'GBP')
       // The same request (an unconfirmed retry), stale epoch or not.
@@ -1441,8 +1481,9 @@ describe('editing a row saved before a rebase', () => {
       await fxSnapshot(HOUR, RATES)
       const e = await spend(g, '1000', 'EUR')
       await rebase(g, 'GBP')
-      const saved = ok<Saved & { group_epoch: number }>(
+      const saved = ok(
         await edit(g, e.expense_id, 1, { p_manual_rate: '0.9' }),
+        isSavedAtEpoch,
       )
       expect(saved).toMatchObject({
         fx_quote_ccy: 'GBP',

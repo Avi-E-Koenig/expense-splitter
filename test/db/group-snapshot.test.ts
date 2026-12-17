@@ -13,36 +13,38 @@ import {
   type Fixture,
   type SaveResult,
 } from './ledger'
+import { arrayOf, body, num, obj, str, type Infer } from '../body'
 
-type Snapshot = {
-  group: { id: string; ledger_revision: string; default_currency: string }
-  members: { id: string; sort_order: number }[]
-  balances: {
-    member_id: string
-    paid_minor: string
-    owed_minor: string
-    settled_out_minor: string
-    settled_in_minor: string
-    net_minor: string
-  }[]
-  expenses: {
-    id: string
-    payer_member_id: string
-    group_amount_minor: string
-    amount_minor: string
-  }[]
-  splits: { expense_id: string; member_id: string; owed_minor: string }[]
-  settlements: {
-    from_member: string
-    to_member: string
-    group_amount_minor: string
-  }[]
-}
+const isSnapshot = obj({
+  group: obj({ id: str, ledger_revision: str, default_currency: str }),
+  members: arrayOf(obj({ id: str, sort_order: num })),
+  balances: arrayOf(
+    obj({
+      member_id: str,
+      paid_minor: str,
+      owed_minor: str,
+      settled_out_minor: str,
+      settled_in_minor: str,
+      net_minor: str,
+    }),
+  ),
+  expenses: arrayOf(
+    obj({
+      id: str,
+      payer_member_id: str,
+      group_amount_minor: str,
+      amount_minor: str,
+    }),
+  ),
+  splits: arrayOf(obj({ expense_id: str, member_id: str, owed_minor: str })),
+  settlements: arrayOf(
+    obj({ from_member: str, to_member: str, group_amount_minor: str }),
+  ),
+})
+type Snapshot = Infer<typeof isSnapshot>
 
 async function read(user: User, groupId: string): Promise<Snapshot> {
-  const res = await snapshot(user, groupId)
-  expect(res.status).toBe(200)
-  return res.body as Snapshot
+  return body('read', await snapshot(user, groupId), isSnapshot)
 }
 
 /**
@@ -137,7 +139,7 @@ describe('get_group_snapshot', () => {
       // The save holds the group lock; the read takes none.
       const during = snapshot(alice, japan.groupId)
       expect(await stillPending(during, 2_000)).toBe(false)
-      const d = (await during).body as Snapshot
+      const d = body('snapshot', await during, isSnapshot)
       expect(d.group.ledger_revision).toBe(before.group.ledger_revision)
       expect(d.expenses).toHaveLength(before.expenses.length)
       await tx.done('commit')

@@ -21,6 +21,7 @@ import {
   waitsOnAdvisoryLock,
 } from './ledger'
 import { pool } from './pool'
+import { body, createdCategory, savedExpense } from '../body'
 
 type CategoryResult = {
   category_id: string
@@ -85,9 +86,8 @@ describe('category writes', () => {
     })
 
   async function newCategory(name: string, who = owner): Promise<string> {
-    const res = await create(who, name)
-    expect(res.status).toBe(200)
-    return (res.body as CategoryResult).category_id
+    return body('newCategory', await create(who, name), createdCategory)
+      .category_id
   }
 
   async function expenseIn(category: string): Promise<string> {
@@ -102,8 +102,7 @@ describe('category writes', () => {
       p_category_id: category,
       p_description: 'Thing',
     })
-    expect(res.status).toBe(200)
-    return (res.body as { expense_id: string }).expense_id
+    return body('expenseIn', res, savedExpense).expense_id
   }
 
   describe('create_category', () => {

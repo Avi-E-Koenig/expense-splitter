@@ -12,6 +12,7 @@ import {
   type User,
 } from './api'
 import { pool } from './pool'
+import { nullable, obj, recordOf, str } from '../body'
 
 const TABLES = [
   'groups',
@@ -73,9 +74,10 @@ describe('RLS as real users', () => {
 
   it.each(TABLES)('%s: a guest reads only their own groups', async (table) => {
     const col = GROUP_COLUMN[table]
-    const got = await rows<Record<string, string | null>>(
+    const got = await rows(
       alice,
       `${table}?select=${col}`,
+      recordOf(nullable(str)),
     )
     expect(got.length).toBeGreaterThan(0)
     for (const r of got) {
@@ -96,9 +98,10 @@ describe('RLS as real users', () => {
   )
 
   it('group_balances: own groups only', async () => {
-    const mine = await rows<{ group_id: string }>(
+    const mine = await rows(
       alice,
       'group_balances?select=group_id',
+      obj({ group_id: str }),
     )
     expect(new Set(mine.map((r) => r.group_id))).toEqual(new Set(aliceGroups))
     expect(
@@ -109,9 +112,10 @@ describe('RLS as real users', () => {
   it('a permanent user with no groups sees none, but sees the predefined categories', async () => {
     expect(await rows(perm, 'groups')).toEqual([])
     expect(await rows(perm, 'group_balances')).toEqual([])
-    const cats = await rows<{ group_id: string | null }>(
+    const cats = await rows(
       perm,
       'categories?select=group_id',
+      obj({ group_id: nullable(str) }),
     )
     expect(cats).toHaveLength(9)
     expect(cats.every((c) => c.group_id === null)).toBe(true)
@@ -119,7 +123,7 @@ describe('RLS as real users', () => {
 
   it("custom categories: your groups' are visible, another user's are not", async () => {
     const names = (
-      await rows<{ name: string }>(alice, 'categories?select=name')
+      await rows(alice, 'categories?select=name', obj({ name: str }))
     ).map((c) => c.name)
     expect(names).toContain('Alice only')
     expect(names).not.toContain('Bob only')
@@ -135,7 +139,9 @@ describe('RLS as real users', () => {
       [group, member.id],
     )
     expect(
-      (await rows<{ id: string }>(member, 'groups?select=id')).map((g) => g.id),
+      (await rows(member, 'groups?select=id', obj({ id: str }))).map(
+        (g) => g.id,
+      ),
     ).toEqual([group])
     expect(
       (await rows(member, `expenses?group_id=eq.${group}`)).length,

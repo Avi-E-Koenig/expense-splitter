@@ -22,6 +22,7 @@ import {
   waitsOnAdvisoryLock,
 } from './ledger'
 import { pool } from './pool'
+import { addedMember, body } from '../body'
 
 type Claimed = { group_id: string; group_name: string; member_id: string }
 type EmailResult = {
@@ -94,8 +95,7 @@ async function invited(
   email: string,
 ) {
   const res = await addWithEmail(owner, g.group_id, name, email)
-  expect(res.status).toBe(200)
-  return (res.body as { member_id: string }).member_id
+  return body('invited', res, addedMember).member_id
 }
 
 async function backendPid(client: { query: typeof pool.query }) {

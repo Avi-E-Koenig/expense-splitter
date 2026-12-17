@@ -8,6 +8,7 @@ import {
   uniqueEmail,
 } from './support/auth'
 import { expectNoOverflow } from './support/layout'
+import { createdGroup, valid } from '../test/body'
 
 // #19: the members manager's email controls, for accessibility. Each test
 // is an owner with an account (guests get no email field), with one
@@ -39,7 +40,7 @@ async function ownerWithInvites(page: Page, baseURL: string | undefined) {
     p_avatar_color: '#6366F1',
   })
   expect(group.error).toBeNull()
-  const groupId = (group.data as { group_id: string }).group_id
+  const groupId = valid('create_group', group.data, createdGroup).group_id
   for (const [member, email] of [
     ['Kai', null],
     ['Mia', uniqueEmail('a11y-mia')],

@@ -15,6 +15,7 @@ import {
   uniqueEmail,
 } from './support/auth'
 import { GROUP_URL, seededGuest, signInAs } from './support/guest'
+import { createdGroup, valid } from '../test/body'
 
 // #19: members by email (docs/members-email.md). An owner gives a member
 // an email; whoever signs in with it, verified, is linked on their next
@@ -70,7 +71,7 @@ async function groupViaRpc(cookies: Cookie[], name: string) {
     p_avatar_color: '#6366F1',
   })
   expect(error).toBeNull()
-  return { client, groupId: (data as { group_id: string }).group_id }
+  return { client, groupId: valid('create_group', data, createdGroup).group_id }
 }
 
 test('owner adds an email; the invitee signs up and joins', async ({
