@@ -25,7 +25,7 @@ export function NavLink({
     <Link
       href={`/groups/${groupId}`}
       aria-current={here ? 'page' : undefined}
-      className={`flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg border-l-4 px-3 py-2 text-sm hover:bg-bg-tertiary ${
+      className={`flex flex-wrap content-center items-baseline justify-between gap-x-3 rounded-lg border-l-4 px-3 py-2 text-sm hover:bg-bg-tertiary max-lg:min-h-11 ${
         // Not a tinted background: small owed/owe text on a tint falls
         // under 4.5:1 in the light theme.
         here

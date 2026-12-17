@@ -590,6 +590,23 @@ describe('save_expense with a foreign currency', () => {
     expect((await expenseRow(r.expense_id)).fx_stale_at_save).toBe(true)
   })
 
+  it('a later snapshot at another rate leaves stored rates and balances alone (spec 97)', async () => {
+    const g = await group('USD')
+    await snapshot(2 * HOUR, { EUR: '0.8' })
+    const r = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    const before = await nets(g.id)
+    // The daily refresh lands a newer snapshot: 1 EUR = 2 USD now.
+    await snapshot(0, { EUR: '0.5' })
+    expect(await nets(g.id)).toEqual(before)
+    expect(await expenseRow(r.expense_id)).toMatchObject({
+      fx_rate: '1.25',
+      group_amount_minor: '1250',
+    })
+    // New writes do use it.
+    const next = ok<Saved>(await save(expenseArgs(g, { p_currency: 'EUR' })))
+    expect(next).toMatchObject({ fx_rate: '2', group_amount_minor: '2000' })
+  })
+
   it('the stored flag is not recomputed when the pair later goes stale', async () => {
     const g = await group('USD')
     const snap = await snapshot(HOUR, { EUR: '0.8' })

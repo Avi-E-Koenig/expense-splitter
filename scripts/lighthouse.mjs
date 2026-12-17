@@ -122,6 +122,9 @@ try {
       scores: CATEGORIES.map((c) => median(reports.map((r) => score(r, c)))),
       all: CATEGORIES.map((c) => reports.map((r) => score(r, c)).join('/')),
       metrics: METRICS.map(([id]) => mid.audits[id].displayValue),
+      // Story 130's measure (#22): the median of the runs' own TTIs, not
+      // the TTI of the median-by-score run, with every run for the spread.
+      tti: reports.map((r) => r.audits.interactive.numericValue),
       bytes: transfer(mid),
       version: mid.lighthouseVersion,
       chrome: mid.environment.hostUserAgent.match(/Chrome\/[\d.]+/)?.[0],
@@ -145,6 +148,13 @@ try {
   console.log(`|---|${METRICS.map(() => '---').join('|')}|`)
   for (const r of rows)
     console.log(`| \`${r.path}\` | ${r.metrics.join(' | ')} |`)
+  const sec = (ms) => `${(ms / 1000).toFixed(2)} s`
+  console.log('\n| page | TTI, median of runs | runs |')
+  console.log('|---|---|---|')
+  for (const { path, tti } of rows)
+    console.log(
+      `| \`${path}\` | ${sec(median(tti))} | ${tti.map(sec).join(' · ')} |`,
+    )
   console.log(
     '\n| page | JS (own) | JS (third-party) | CSS | fonts | total | requests |',
   )
