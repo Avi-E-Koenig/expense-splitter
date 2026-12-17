@@ -606,6 +606,30 @@ describe('DeleteGroup', () => {
     ).toBeEnabled()
   })
 
+  it('closed mid-delete, answered before the close event: the confirm reopens', async () => {
+    let answer!: (v: unknown) => void
+    action.deleteGroupAction.mockReturnValue(new Promise((r) => (answer = r)))
+    render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+    // The browser closes it, and its close event is queued: the answer
+    // lands first, with the delete no longer pending.
+    act(() => dialog.close())
+    await act(async () => answer({ status: 'unknown' }))
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    expect(dialog.open).toBe(true)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(
+      within(dialog).getByText(/couldn.t confirm that change/),
+    ).toBeVisible()
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete group' }),
+    ).toBeEnabled()
+  })
+
   it('a change mid-delete, then no answer: the notice says it is unconfirmed', async () => {
     let fail!: (e: unknown) => void
     action.deleteGroupAction.mockReturnValue(

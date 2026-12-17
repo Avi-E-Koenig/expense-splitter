@@ -97,6 +97,10 @@ export function DeleteGroup({
       setConfirming(null)
       setChanged(true)
       router.refresh()
+    } else if (!dialog.current?.open) {
+      // The browser closed it mid-delete and its close event hasn't run
+      // yet: reopen it, so this answer is seen and can be retried.
+      dialog.current?.showModal()
     }
   }
 
@@ -148,6 +152,8 @@ export function DeleteGroup({
           if (write.pending) e.preventDefault()
         }}
         onClose={() => {
+          // Reopened since (an answer came first): this close is stale.
+          if (dialog.current?.open) return
           // The browser can close it despite the prevented cancel (Chrome
           // lets a repeated Escape through): reopen it for the answer.
           if (write.pending) dialog.current?.showModal()
