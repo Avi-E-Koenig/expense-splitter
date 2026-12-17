@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { needsStack } from './support/auth'
-import { dashboardGuests, signInAs } from './support/guest'
+import { dashboardGuests, seededGuest, signInAs } from './support/guest'
 
 // #22 (docs/perf.md, "Group page"): the signed-in group page on CI's
 // production build, as the shared owner on Trip to Japan. Read-only.
@@ -268,8 +268,9 @@ test('adding an expense: shown under 1 s after Save, on a 4× slower CPU', async
   // description is in the pending list or the activity list (the "Saving…"
   // row); "saved" is the server's "Saved …" notice. The CPU runs 4× slower,
   // as on Lighthouse's mobile profile; the network isn't throttled, since
-  // the optimistic row doesn't wait for it.
-  const guest = dashboardGuests().writers[7]!
+  // the optimistic row doesn't wait for it. A fresh guest per attempt, so
+  // a retry starts from the sample balance too.
+  const guest = await seededGuest()
   await signInAs(page.context(), baseURL, guest)
   await page.setViewportSize({ width: 375, height: 800 })
   await page.goto(`/groups/${guest.groups.grp_japan_2024}`)
@@ -327,6 +328,16 @@ test('adding an expense: shown under 1 s after Save, on a 4× slower CPU', async
   await expect(
     page.locator('p:not(.sr-only)').getByText(`Saved ${description}, $40.00.`),
   ).toBeVisible({ timeout: 15_000 })
+  // The balance follows the server's refresh, after the notice: wait for
+  // all three marks while the CPU is still throttled.
+  await page.waitForFunction(
+    () => {
+      const t = (window as unknown as { __t: Record<string, number> }).__t
+      return t.shown > 0 && t.saved > 0 && t.balance > 0
+    },
+    undefined,
+    { timeout: 15_000 },
+  )
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
   await cdp.detach()
   const t = await page.evaluate(
