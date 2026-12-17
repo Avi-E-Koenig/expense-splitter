@@ -40,6 +40,8 @@ setup('seed the dashboard guests', async () => {
   for (let i = 0; i < FXERS; i++) fxers.push(await seededGuest())
   const rebasers = []
   for (let i = 0; i < REBASERS; i++) rebasers.push(await seededGuest())
+  const pagers = []
+  for (let i = 0; i < PAGERS; i++) pagers.push(await seededGuest())
   await seedFxSnapshots()
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
@@ -50,6 +52,7 @@ setup('seed the dashboard guests', async () => {
     splitters,
     fxers,
     rebasers,
+    pagers,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -73,6 +76,8 @@ const SPLITTERS = 3
 const FXERS = 8
 /** #20's currency-change spec: each test rebases its own guest's group. */
 const REBASERS = 3
+/** #166's paging spec: one per test (each adds its own long group). */
+const PAGERS = 5
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)

@@ -272,7 +272,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       occurredOn: args.p_occurred_on,
       category: {
         name: category?.name ?? base.category.name,
-        icon: iconFor(category?.name, base, api.snapshot),
+        icon: category?.icon ?? iconFor(category?.name, base, api.snapshot),
       },
       notes: args.p_notes,
       splitType: type,
@@ -500,7 +500,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     announcement: '',
   }
 
-  const later = settledSince(base, api.snapshot)
+  const later = settledSince(base, api.ledger.settlementTimes)
   const changes =
     refreshed && latest ? conflictChanges(latest, draft, api.ctx, locale) : []
 
@@ -633,7 +633,10 @@ function EditForm({ item }: { item: ExpenseItem }) {
   )
 }
 
-/** A category's icon, from any row that uses it (the list has no icons). */
+/**
+ * A category's icon when the form's categories don't carry it: from any
+ * loaded row that uses it.
+ */
 function iconFor(
   name: string | undefined,
   base: ExpenseItem,

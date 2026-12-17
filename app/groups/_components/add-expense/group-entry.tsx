@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { localToday } from '@/lib/dashboard/present'
 import type { EntryContext } from '@/lib/expenses/types'
+import { useListed } from '../activity-pages'
 import { ADD_PARAM, ADD_VALUE, ExpenseEntryProvider } from './entry-provider'
 
 // Moved to lib/dashboard/present (#88 shares it); re-exported for callers.
@@ -59,11 +60,12 @@ export function GroupExpenseEntry({
   const isOpen = useSearchParams().get(ADD_PARAM) === ADD_VALUE
   const today = useLocalToday(ctx.today, isOpen)
   const withToday = useMemo(() => ({ ...ctx, today }), [ctx, today])
+  const listed = useListed('expense', knownExpenseIds, ledgerRevision)
   return (
     <ExpenseEntryProvider
       ctx={withToday}
-      knownExpenseIds={knownExpenseIds}
-      ledgerRevision={ledgerRevision}
+      knownExpenseIds={listed.ids}
+      ledgerRevision={listed.revision}
     >
       {children}
     </ExpenseEntryProvider>

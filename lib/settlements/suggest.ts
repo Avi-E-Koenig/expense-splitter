@@ -5,6 +5,7 @@
  * activity, in the group currency's bigint minor units. Nothing here
  * affects the ledger, validation or what may be deleted.
  */
+import { debtsOf } from '@/lib/dashboard/activity-page'
 import type { ActivityItem } from '@/lib/dashboard/rows'
 import { rateStatus } from '@/lib/fx/policy'
 import { storedRate, type FxQuote } from '@/lib/fx/quote'
@@ -78,18 +79,7 @@ export const paymentsFor = (amount: bigint) =>
 
 /** The ledger as debts: a split owes its payer; a payment is owed back. */
 export function ledgerEdges(activity: readonly ActivityItem[]): Debt[] {
-  const edges: Debt[] = []
-  for (const item of activity) {
-    if (item.kind === 'expense') {
-      for (const s of item.splits) {
-        edges.push({ from: s.memberId, to: item.payerId, amount: s.owed })
-      }
-    } else {
-      // A paid B: B now owes A that back.
-      edges.push({ from: item.to, to: item.from, amount: item.groupAmount })
-    }
-  }
-  return edges
+  return activity.flatMap(debtsOf)
 }
 
 /**
@@ -98,7 +88,12 @@ export function ledgerEdges(activity: readonly ActivityItem[]): Debt[] {
  */
 export function settlePlan(
   members: readonly PlanMember[],
-  activity: readonly ActivityItem[],
+  /**
+   * The whole ledger as debts (ledgerEdges, or the server's per-pair sums:
+   * directDebts nets pairs, so both give the same answer), and how many
+   * expenses and settlements it holds (#166: the page has only some).
+   */
+  ledger: { debts: readonly Debt[]; count: number },
   /** smallBalanceThreshold's answer: null shows every balance. */
   threshold: bigint | null,
 ): SettlePlan | null {
@@ -106,7 +101,7 @@ export function settlePlan(
   let direct: Debt[]
   try {
     steps = simplify(members)
-    direct = directDebts(members, ledgerEdges(activity))
+    direct = directDebts(members, ledger.debts)
   } catch {
     return null
   }
@@ -121,7 +116,7 @@ export function settlePlan(
     suggestions,
     small,
     direct,
-    settled: activity.length > 0 && members.every((m) => m.net === 0n),
+    settled: ledger.count > 0 && members.every((m) => m.net === 0n),
   }
 }
 
