@@ -97,8 +97,21 @@ function place(tip: HTMLElement) {
   const vw = document.documentElement.clientWidth
   const vh = document.documentElement.clientHeight
   tip.style.maxWidth = `${Math.max(0, vw - 2 * EDGE)}px`
-  const { width, height } = tip.getBoundingClientRect()
   const date = tip.parentElement!.getBoundingClientRect()
+  // Its date scrolled out of view (focus can stay on the row): hidden
+  // (visibility, so it stays tracked) rather than pinned to the edge over
+  // other content; shown again when the date comes back.
+  if (
+    date.bottom <= 0 ||
+    date.top >= vh ||
+    date.right <= 0 ||
+    date.left >= vw
+  ) {
+    tip.dataset.offscreen = ''
+    return
+  }
+  delete tip.dataset.offscreen
+  const { width, height } = tip.getBoundingClientRect()
   const left = Math.max(EDGE, Math.min(date.left, vw - EDGE - width))
   let below: boolean
   let top: number
@@ -248,7 +261,7 @@ export function RelativeDay({ day }: { day: string }) {
       <span
         aria-hidden="true"
         data-full-day
-        className="fixed top-0 left-0 z-50 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:pt-1 data-below:pb-0"
+        className="fixed top-0 left-0 z-50 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:pt-1 data-below:pb-0 data-offscreen:invisible"
       >
         <span className="block rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow">
           {full}

@@ -123,8 +123,6 @@ describe('RelativeDay (#88)', () => {
         .dispatchEvent(new Event('pointerover', { bubbles: true }))
     })
     expect(add).toHaveBeenCalledWith('resize', expect.any(Function))
-    const tip = container.querySelector<HTMLElement>('[data-full-day]')!
-    expect(tip.style.top).not.toBe('')
     unmount()
     expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
   })

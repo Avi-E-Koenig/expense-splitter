@@ -132,3 +132,39 @@ test('the full date follows a resize while focus stays on its row', async ({
   await expect(tip(time)).toBeVisible()
   await expect.poll(() => fullyShown(time)).toBe(true)
 })
+
+/** Keyboard focus on the nth expense row (focus-visible shows its date). */
+async function focusRow(page: Page, n: number) {
+  const row = page
+    .getByRole('region', { name: 'Activity' })
+    .locator('summary[data-row-focus]')
+    .nth(n)
+  await row.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(row).toBeFocused()
+  return row
+}
+
+// Focus stays on a row scrolled out of view: its full date must not stay
+// pinned to the viewport edge over other content, and comes back with it.
+test('the full date hides while its focused row is scrolled out of view', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await openJapan(page, baseURL)
+  const row = await focusRow(page, 2)
+  const time = row.locator('time')
+  await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
+  await expect(tip(time)).toBeVisible()
+  // Scroll the row well below the bottom of the viewport.
+  await time.evaluate((t) =>
+    window.scrollBy(0, t.getBoundingClientRect().top - 2 * innerHeight),
+  )
+  await expect(row).toBeFocused()
+  await expect(tip(time)).toBeHidden()
+  await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
+  await expect(tip(time)).toBeVisible()
+  await expect.poll(() => fullyShown(time)).toBe(true)
+})
