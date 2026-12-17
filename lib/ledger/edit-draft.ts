@@ -7,7 +7,10 @@ import type { ActivityItem, ExpenseItem } from '@/lib/dashboard/rows'
 import { isDay } from '@/lib/dashboard/filters'
 import { formatDay, money } from '@/lib/dashboard/present'
 import { amountToString } from '@/lib/money/decimal'
-import { amountMinor } from '@/lib/expenses/draft'
+import { amountMinor, draftCurrency } from '@/lib/expenses/draft'
+import { formatRate } from '@/lib/fx/display'
+import type { KeptRate } from '@/lib/fx/quote'
+import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   splitInputFromSnapshot,
   type SplitType,
@@ -22,22 +25,17 @@ export const SPLIT_TYPE_BLOCK = 'Only equal splits can be edited for now.'
 const SPLIT_NOT_EDITABLE = SPLIT_NOT_EDITABLE_MESSAGE
 
 /**
- * Why this expense can't be edited (yet), or null when it can. Edits take
- * the group's currency only: a foreign-currency expense keeps its saved
- * rate, and editing it (and any currency change across a group-currency
- * rebase) waits for #20 rather than be silently repriced. And a split
+ * Why this expense can't be edited (yet), or null when it can: a split
  * type the server lists in capabilities.split_types (equal always). A
  * stored split the form can't show as typed is blocked too, rather than
- * opened with values it would silently change. Deleting is always
- * possible.
+ * opened with values it would silently change. Any currency can be edited
+ * (#165): update_expense keeps a foreign expense's saved rate while its
+ * currency stays (keptRate). Deleting is always possible.
  */
 export function editBlock(
   item: ExpenseItem,
   ctx: Pick<EntryContext, 'currency' | 'splitTypes'>,
 ): string | null {
-  if (item.currency !== ctx.currency) {
-    return `This expense is in ${item.currency}. Editing expenses in another currency isn't available yet; you can delete it and add it again.`
-  }
   if (
     item.splitType !== 'equal' &&
     !(ctx.splitTypes ?? ['equal']).includes(item.splitType)
@@ -87,7 +85,31 @@ export function editContext(
   }
 }
 
-/** The draft an expense opens as (its category found by name). */
+/**
+ * The saved rate update_expense keeps while the expense stays in its own
+ * foreign currency and no manual rate is sent (docs/fx.md §5 "Edits", §9),
+ * or undefined for an expense in the group's currency.
+ */
+export function keptRate(
+  item: ExpenseItem,
+  ctx: Pick<EntryContext, 'currency'>,
+): KeptRate | undefined {
+  if (item.currency === ctx.currency) return undefined
+  return {
+    currency: item.currency,
+    rate: item.fxRate,
+    quote: item.fxQuote ?? ctx.currency,
+    source: item.fx?.source ?? null,
+    providerTs: item.fx?.providerTs ?? null,
+    staleAtSave: item.fx?.staleAtSave ?? false,
+  }
+}
+
+/**
+ * The draft an expense opens as (its category found by name), in its own
+ * currency with no typed rate: the saved one is kept until the member
+ * types another or changes the currency.
+ */
 export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
   const category = ctx.categories.find((c) => c.name === item.category.name)
   return {
@@ -101,6 +123,10 @@ export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
     splitType: item.splitType,
     // editBlock refuses an unreadable split before the form opens.
     splitInputs: splitInputsOf(item) ?? {},
+    ...(item.currency !== ctx.currency && {
+      currency: item.currency,
+      manualRate: '',
+    }),
   }
 }
 
@@ -178,16 +204,46 @@ export function conflictChanges(
   const latestInputs = splitInputsOf(latest) ?? {}
   const shown = (raw: string | undefined) => {
     const typed = (raw ?? '').trim()
-    return splitInputFromSnapshot(draft.splitType, typed, ctx.currency) ?? typed
+    return (
+      splitInputFromSnapshot(
+        draft.splitType,
+        typed,
+        draftCurrency(draft, ctx),
+      ) ?? typed
+    )
   }
+  // The rate (#165): theirs as saved; mine is a typed one, else theirs
+  // kept (same currency), else whatever the market has at save time.
+  const rateText = (from: CurrencyCode, to: CurrencyCode, rate: string) => {
+    try {
+      return formatRate(from, to, rate, locale)
+    } catch {
+      return `1 ${from} = ${rate} ${to}`
+    }
+  }
+  const latestRate =
+    latest.currency === ctx.currency
+      ? ''
+      : rateText(latest.currency, latest.fxQuote ?? ctx.currency, latest.fxRate)
+  const mineCurrency = draftCurrency(draft, ctx)
+  const typed = draft.manualRate ?? ''
+  const mineRate =
+    mineCurrency === ctx.currency
+      ? ''
+      : typed !== ''
+        ? rateText(mineCurrency, ctx.currency, typed)
+        : mineCurrency === latest.currency
+          ? latestRate
+          : 'Market rate'
   const rows: [string, string, string][] = [
     [
       'Amount',
       money(latest.amount, latest.currency, locale),
       mineMinor === null
         ? draft.amount.trim()
-        : money(mineMinor, ctx.currency, locale),
+        : money(mineMinor, draftCurrency(draft, ctx), locale),
     ],
+    ['Rate', latestRate, mineRate],
     ['Description', latest.description, draft.description.trim()],
     ['Paid by', name(latest.payerId), name(draft.payerId)],
     [

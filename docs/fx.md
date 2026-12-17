@@ -292,6 +292,11 @@ The cap is in the group currency. Balances aggregate past the transaction limit 
   - "Edit rate" reveals `1 JPY = [____] USD`.
   - A manual rate shows a "Manual rate" flag. A rate outside 0.01×–100× of market gets a warning (not a block), linked by `aria-describedby`.
   - No rate: the rate input shows from the start, required, with the reason.
+- **Editing** (#165, stories 86/88): the same controls in the editor.
+  - While the expense stays in its own foreign currency and no rate is typed, the form shows the saved rate ("Saved rate kept · Manual rate", its source as in Details, "outdated when saved" from the stored flag) and sends no `p_manual_rate`: `update_expense` keeps it (§5), so a missing or failed market read never blocks the edit.
+  - "Edit rate" types a new one (sent as `p_manual_rate`); "Keep the saved rate" clears it again.
+  - Another currency clears a typed rate and is resolved afresh (market, or required when there is none); switching back to the expense's own currency shows the saved rate again. The group currency shows no rate.
+  - A row saved before a rebase (§9) shows its rate to the currency it was saved in and "converted to <current> after a currency change", with no ≈ preview.
 - **After save**: the preview is compared with the RPC response. A difference is announced: "Saved at the current rate: $16.10 (the preview said $16.08)".
 - **Rows**: the original amount and the converted amount (already there). After a rebase the converted amount is the read-time composition (§9); the stored row is unchanged.
 - **Details**:

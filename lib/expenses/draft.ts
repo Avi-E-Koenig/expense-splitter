@@ -172,6 +172,28 @@ function canonicalManualRate(text: string): string {
   return validateManualRate(text).text
 }
 
+/**
+ * The error messages a change to `field` makes stale, its own first: the
+ * amount and the participants are what a split is checked against; the
+ * amount, the currency and the rate are what a conversion is (#12). Shared
+ * by the add form and the editor (#165).
+ */
+export function staleErrorFields(field: keyof Draft): DraftField[] {
+  const key: DraftField =
+    field === 'splitType' || field === 'splitInputs'
+      ? 'split'
+      : field === 'manualRate'
+        ? 'rate'
+        : (field as DraftField)
+  return field === 'amount' || field === 'participantIds'
+    ? [key, 'split', 'rate']
+    : field === 'currency'
+      ? [key, 'amount', 'rate', 'split']
+      : field === 'manualRate'
+        ? [key, 'amount']
+        : [key]
+}
+
 /** The fields in the order the form shows them: first error gets focus. */
 export const FIELD_ORDER: DraftField[] = [
   'amount',

@@ -7,7 +7,8 @@
 import { allocate } from '@/lib/money/allocate'
 import { equalWeights } from '@/lib/money/weights'
 import { amountMinor } from './draft'
-import { splitState } from './split-draft'
+import { SplitError, splitWeights } from './split-contract'
+import { participantsInOrder, splitState } from './split-draft'
 import type { Draft, EntryContext, SavedExpense } from './types'
 
 export interface PreviewShare {
@@ -47,6 +48,39 @@ export function draftPreview(
   return draft.splitType === 'equal'
     ? equalPreview(draft, ctx)
     : splitState(draft, ctx).preview
+}
+
+/**
+ * What each participant owes of `converted` (the amount in the group
+ * currency, #165): allocated by the same weights as the shares, never
+ * derived from them (docs/fx.md §3 Allocation), as the write RPCs do. In
+ * member order; null while the draft can't be split.
+ */
+export function owedPreview(
+  draft: Draft,
+  ctx: EntryContext,
+  converted: bigint,
+): PreviewShare[] | null {
+  const total = amountMinor(draft, ctx)
+  if (total === null || draft.participantIds.length === 0) return null
+  const members = participantsInOrder(draft, ctx)
+  if (members.length !== new Set(draft.participantIds).size) return null
+  if (members.some((m) => !m.active)) return null
+  let parts
+  if (draft.splitType === 'equal') {
+    parts = equalWeights(members.map((m) => ({ id: m.id, order: m.order })))
+  } else {
+    const rows = splitState(draft, ctx).rows
+    if (rows === null) return null
+    try {
+      parts = splitWeights(draft.splitType, total, rows)
+    } catch (error) {
+      if (error instanceof SplitError) return null
+      throw error
+    }
+  }
+  const owed = allocate(converted, parts, draft.payerId)
+  return members.map((m) => ({ memberId: m.id, minor: owed.get(m.id)! }))
 }
 
 export interface ShareDifference {

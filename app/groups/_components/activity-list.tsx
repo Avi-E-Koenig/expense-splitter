@@ -21,7 +21,12 @@ import type {
   RowFx,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import { currencyName, formatRate, rateLabel } from '@/lib/fx/display'
+import {
+  currencyName,
+  formatRate,
+  rateLabel,
+  savedSourceText,
+} from '@/lib/fx/display'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
@@ -109,7 +114,7 @@ function RateLine({
     <span className="block font-mono text-xs text-text-secondary">
       <span aria-hidden="true">{shown}</span>
       <span className="sr-only">{spoken}</span>
-      {fx?.source && <> · {sourceText(fx, locale)}</>}
+      {fx?.source && <> · {savedSourceText(fx, locale)}</>}
       {fx?.staleAtSave && <> · outdated when saved</>}
     </span>
   )
@@ -139,19 +144,6 @@ function RebasedNote({
       after a currency change
     </span>
   )
-}
-
-/** Market rate of <date>; Manual rate; Sample data. */
-function sourceText(fx: RowFx, locale: string): string {
-  if (fx.source === 'manual') return 'Manual rate'
-  if (fx.source === 'seed') return 'Sample data'
-  if (!fx.providerTs) return 'Market rate'
-  // The provider's time, as a UTC date: the same on server and client.
-  const day = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeZone: 'UTC',
-  }).format(new Date(fx.providerTs))
-  return `Market rate of ${day}`
 }
 
 /** The row badge for a rate that was outdated when saved (§5, story 71). */

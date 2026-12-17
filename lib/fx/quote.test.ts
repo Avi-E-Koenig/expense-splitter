@@ -6,6 +6,7 @@ import {
   rateError,
   rateView,
   storedRate,
+  type KeptRate,
   type QuoteState,
 } from './quote'
 
@@ -223,5 +224,80 @@ describe('noPaymentFits (money.max_original’s question)', () => {
     expect(noPaymentFits(1n, '0.01', 'EUR', 'USD')).toBe(false)
     // KWD→JPY at the 1e9 max rate: one fils is ¥1,000,000, over ¥1.
     expect(noPaymentFits(1n, '1000000000', 'KWD', 'JPY')).toBe(true)
+  })
+})
+
+describe('rateView with an edit’s saved rate (#165)', () => {
+  const kept: KeptRate = {
+    currency: 'JPY',
+    rate: '0.007',
+    quote: 'USD',
+    source: 'manual',
+    providerTs: null,
+    staleAtSave: false,
+  }
+  const view = (over: Partial<Parameters<typeof rateView>[0]> = {}) =>
+    rateView({
+      from: 'JPY',
+      to: 'USD',
+      minor: 2400n,
+      manualText: '',
+      quote: FRESH,
+      kept,
+      ...over,
+    })
+
+  it('keeps it while the currency is its own and nothing is typed, whatever the market', () => {
+    for (const quote of [
+      FRESH,
+      STALE,
+      { kind: 'missing' } as const,
+      { kind: 'error' } as const,
+    ]) {
+      const v = view({ quote })
+      expect(v).toMatchObject({
+        kind: 'foreign',
+        status: 'kept',
+        kept,
+        manual: null,
+        rate: '0.007',
+        converted: 1680n,
+      })
+      expect(rateError(v)).toBeNull()
+    }
+  })
+
+  it('a typed rate wins; the saved one stays what clearing it goes back to', () => {
+    const v = view({ manualText: '0.008', quote: { kind: 'missing' } })
+    expect(v).toMatchObject({
+      status: 'missing',
+      kept,
+      rate: '0.008',
+      converted: 1920n,
+    })
+    expect(rateError(v)).toBeNull()
+    expect(rateError(view({ manualText: '.5' }))).toMatch(/Enter a rate/)
+  })
+
+  it('another currency is resolved afresh: no saved rate', () => {
+    const v = view({
+      from: 'EUR',
+      minor: 1000n,
+      quote: ready('2026-12-16T03:00:00Z', '1.25'),
+    })
+    expect(v).toMatchObject({ status: 'fresh', rate: '1.25' })
+    expect(v).not.toHaveProperty('kept')
+    expect(view({ from: 'USD' })).toEqual({ kind: 'identity' })
+    expect(
+      rateError(view({ from: 'EUR', quote: { kind: 'missing' } })),
+    ).toMatch(/no market rate/)
+  })
+
+  it('against a former group currency (#20): no rate to today’s, nothing converted', () => {
+    expect(view({ kept: { ...kept, quote: 'GBP' } })).toMatchObject({
+      status: 'kept',
+      rate: null,
+      converted: null,
+    })
   })
 })

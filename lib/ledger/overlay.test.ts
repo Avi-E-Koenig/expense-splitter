@@ -261,6 +261,8 @@ describe('editedExpense', () => {
     const got = editedExpense(foreign, {
       currency: 'USD',
       amount: 1200n,
+      groupAmount: 1200n,
+      fx: { rate: '1', quote: 'USD', keep: false },
       description: 'Dinner',
       payerId: B,
       occurredOn: '2024-03-12',
@@ -269,8 +271,8 @@ describe('editedExpense', () => {
       splitType: 'equal',
       inputs: {},
       shares: [
-        { memberId: A, minor: 600n },
-        { memberId: B, minor: 600n },
+        { memberId: A, minor: 600n, owed: 600n },
+        { memberId: B, minor: 600n, owed: 600n },
       ],
     })
     expect(got).toMatchObject({
@@ -306,6 +308,8 @@ describe('editedExpense', () => {
     const got = editedExpense(dinner, {
       currency: 'USD',
       amount: 1000n,
+      groupAmount: 1000n,
+      fx: { rate: '1', quote: 'USD', keep: false },
       description: 'Dinner',
       payerId: A,
       occurredOn: '2024-03-10',
@@ -314,8 +318,8 @@ describe('editedExpense', () => {
       splitType: 'exact',
       inputs: { [A]: '7.00', [B]: '3.00' },
       shares: [
-        { memberId: A, minor: 700n },
-        { memberId: B, minor: 300n },
+        { memberId: A, minor: 700n, owed: 700n },
+        { memberId: B, minor: 300n, owed: 300n },
       ],
     })
     expect(got.splitType).toBe('exact')
@@ -323,5 +327,49 @@ describe('editedExpense', () => {
       [A, '7.00'],
       [B, '3.00'],
     ])
+  })
+
+  it('a foreign edit (#165): the converted amount, owed shares and rate; provenance only when kept', () => {
+    const saved: ExpenseItem = {
+      ...dinner,
+      fx: { source: 'manual', providerTs: null, staleAtSave: false },
+    }
+    const edit = {
+      currency: 'EUR' as const,
+      amount: 1000n,
+      groupAmount: 1250n,
+      description: 'Dinner',
+      payerId: A,
+      occurredOn: '2024-03-10',
+      category: dinner.category,
+      notes: null,
+      splitType: 'equal' as const,
+      inputs: {},
+      shares: [
+        { memberId: A, minor: 500n, owed: 625n },
+        { memberId: B, minor: 500n, owed: 625n },
+      ],
+    }
+    const kept = editedExpense(saved, {
+      ...edit,
+      fx: { rate: '1.25', quote: 'USD', keep: true },
+    })
+    expect(kept).toMatchObject({
+      currency: 'EUR',
+      amount: 1000n,
+      groupAmount: 1250n,
+      fxRate: '1.25',
+      fxQuote: 'USD',
+      fx: saved.fx,
+    })
+    expect(kept.splits.map((s) => [s.share, s.owed])).toEqual([
+      [500n, 625n],
+      [500n, 625n],
+    ])
+    const fresh = editedExpense(saved, {
+      ...edit,
+      fx: { rate: '1.25', quote: 'USD', keep: false },
+    })
+    expect(fresh.fx).toBeUndefined()
   })
 })

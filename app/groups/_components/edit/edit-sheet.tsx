@@ -5,13 +5,18 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { updateExpenseAction } from '@/app/groups/[id]/edit-actions'
 import type { ExpenseItem } from '@/lib/dashboard/rows'
 import {
+  amountMinor,
+  draftCurrency,
+  draftFromRequest,
   firstErrorField,
+  staleErrorFields,
   toRequest,
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
-import { draftFromRequest } from '@/lib/expenses/draft'
-import { draftPreview } from '@/lib/expenses/preview'
+import { draftPreview, owedPreview } from '@/lib/expenses/preview'
+import { rateView, type QuoteState, type RateView } from '@/lib/fx/quote'
+import { formatMoney } from '@/lib/money/format'
 import {
   inputValueOfWire,
   SplitError,
@@ -23,6 +28,7 @@ import {
   DETAIL_FIELDS,
   type Draft,
   type DraftField,
+  type EntryContext,
 } from '@/lib/expenses/types'
 import {
   saveArgsOf,
@@ -34,13 +40,16 @@ import {
   draftFromExpense,
   editBlock,
   editContext,
+  keptRate,
   settledSince,
 } from '@/lib/ledger/edit-draft'
 import { editedExpense } from '@/lib/ledger/overlay'
 import { money } from '@/lib/dashboard/present'
 import { useNumberLocale } from '@/lib/money/number-locale'
+import { isCurrencyCode } from '@/lib/money/currencies'
 import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
+import { useFxQuote } from '../fx/use-fx-quote'
 import { BUSY, editButtonId, useLedgerEdit } from './ledger-edit'
 import { useSheetRoom } from '../sheet-room'
 
@@ -119,6 +128,28 @@ function MissingEdit({ known }: { known: boolean }) {
 interface Sent {
   args: UpdateExpenseArgs
   draft: Draft
+}
+
+/**
+ * The draft's rate against `item`, the version it is saved over (#165):
+ * the add form's view (market, manual, missing), plus the saved rate that
+ * update_expense keeps while the expense stays in its own currency and no
+ * rate is typed.
+ */
+function editRateView(
+  draft: Draft,
+  ctx: EntryContext,
+  item: ExpenseItem,
+  quote: QuoteState | null,
+): RateView {
+  return rateView({
+    from: draftCurrency(draft, ctx),
+    to: ctx.currency,
+    minor: amountMinor(draft, ctx),
+    manualText: draft.manualRate ?? '',
+    quote: quote ?? { kind: 'loading' },
+    kept: keptRate(item, ctx),
+  })
 }
 
 type ConflictState =
@@ -229,6 +260,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setFocusRequest((r) => ({ field, seq: (r?.seq ?? 0) + 1 }))
   }, [])
 
+  // The draft's rate (#12/#165): the market pair for a foreign currency,
+  // read while the editor is open, against the version being edited.
+  const currency = draftCurrency(draft, ctx)
+  const quote = useFxQuote(currency, ctx.currency, true)
+  const rate = editRateView(draft, ctx, base, quote)
+
   const build = (requestId: string, version: number): UpdateExpenseArgs =>
     updateArgs(toRequest(draft, ctx, requestId), item.id, version)
 
@@ -238,7 +275,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
    * member has since left): the request still goes out unchanged, but
    * nothing optimistic is shown rather than a payer with no debts.
    */
-  function optimisticRow(args: UpdateExpenseArgs) {
+  function optimisticRow(args: UpdateExpenseArgs, view: RateView) {
     const shares = draftPreview(draft, ctx)
     const ids = new Set(args.p_participant_ids)
     if (
@@ -246,6 +283,17 @@ function EditForm({ item }: { item: ExpenseItem }) {
       shares.length !== ids.size ||
       !shares.every((s) => ids.has(s.memberId))
     ) {
+      return null
+    }
+    // In the group currency (#165): the amount itself, or converted at the
+    // rate the form shows. Without one (the market pair not read yet, a
+    // saved rate against a former group currency) nothing is shown early.
+    const foreign = view.kind === 'foreign'
+    const amount = BigInt(args.p_amount_minor)
+    const groupAmount = foreign ? view.converted : amount
+    if (groupAmount === null || (foreign && view.rate === null)) return null
+    const owed = foreign ? owedPreview(draft, ctx, groupAmount) : shares
+    if (!owed || owed.some((o, i) => o.memberId !== shares[i]!.memberId)) {
       return null
     }
     const category = ctx.categories.find((c) => c.id === draft.categoryId)
@@ -265,8 +313,20 @@ function EditForm({ item }: { item: ExpenseItem }) {
       }
     }
     return editedExpense(base, {
-      currency: ctx.currency,
-      amount: BigInt(args.p_amount_minor),
+      currency: draftCurrency(draft, ctx),
+      amount,
+      groupAmount,
+      fx: foreign
+        ? {
+            rate: view.rate!,
+            quote: ctx.currency,
+            keep: view.status === 'kept',
+          }
+        : {
+            rate: '1',
+            quote: ctx.currency,
+            keep: base.currency === ctx.currency,
+          },
       description: args.p_description,
       payerId: args.p_payer_member_id,
       occurredOn: args.p_occurred_on,
@@ -277,11 +337,19 @@ function EditForm({ item }: { item: ExpenseItem }) {
       notes: args.p_notes,
       splitType: type,
       inputs,
-      shares,
+      shares: shares.map((s, i) => ({ ...s, owed: owed[i]!.minor })),
     })
   }
 
-  async function send(args: UpdateExpenseArgs, retry: boolean) {
+  /**
+   * `view`: the rate the form showed for this request (#165), for the
+   * optimistic row and to say when the saved conversion differs from it.
+   */
+  async function send(
+    args: UpdateExpenseArgs,
+    retry: boolean,
+    view: RateView = rate,
+  ) {
     if (inFlight.current) return
     // Another write to this expense (a delete from its row) is in flight:
     // this one waits for it, never races it.
@@ -295,7 +363,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setConflict(null)
     setSent({ args, draft })
     store.write({ userId: ctx.userId, args, sentAt: new Date().toISOString() })
-    api.applyEdit(args.p_request_id, item.id, optimisticRow(args))
+    api.applyEdit(args.p_request_id, item.id, optimisticRow(args, view))
+    // What the preview converted to, against the group's currency now (a
+    // saved rate against a former one has none, nor has the retry of a
+    // stored request: nothing to compare).
+    const previewed =
+      !retry && view.kind === 'foreign' && view.rate !== null
+        ? view.converted
+        : null
     api.announce('Saving changes…')
     let outcome: Awaited<ReturnType<typeof updateExpenseAction>>
     try {
@@ -321,7 +396,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     // answer is announced; nothing is closed or focused from here.
     if (!token.current || !api.isActiveEditor(token.current)) {
       if (outcome.status === 'saved') {
-        api.announce(`Saved changes to ${args.p_description}.`)
+        api.announce(savedText(args, outcome.result, previewed))
       } else if (outcome.status !== 'unknown') {
         api.announce(`Changes to ${args.p_description} weren't saved.`)
         api.refresh()
@@ -331,9 +406,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setSaving(false)
     if (settled) setSent(null)
     if (outcome.status === 'saved') {
-      api.announce(
-        `Saved changes to ${args.p_description}, ${money(BigInt(outcome.result.amount_minor), ctx.currency, locale)}.`,
-      )
+      api.announce(savedText(args, outcome.result, previewed))
       api.closeEdit(editButtonId(item.id))
       return
     }
@@ -371,6 +444,29 @@ function EditForm({ item }: { item: ExpenseItem }) {
     api.announce(`Not saved. ${outcome.message}`)
   }
 
+  /**
+   * "Saved changes to Dinner, €20.00 (≈ $25.00)." in the expense's own
+   * currency, and, as when adding (docs/fx.md §7, story 73), what the
+   * conversion came to when it differs from the preview.
+   */
+  function savedText(
+    args: UpdateExpenseArgs,
+    result: { amount_minor: string; group_amount_minor: string },
+    previewed: bigint | null,
+  ): string {
+    const own = isCurrencyCode(args.p_currency) ? args.p_currency : ctx.currency
+    const original = money(BigInt(result.amount_minor), own, locale)
+    if (own === ctx.currency || previewed === null) {
+      return `Saved changes to ${args.p_description}, ${original}.`
+    }
+    const saved = BigInt(result.group_amount_minor)
+    const converted = formatMoney(saved, ctx.currency, locale)
+    const text = `Saved changes to ${args.p_description}, ${original} (≈ ${converted}).`
+    return saved === previewed
+      ? text
+      : `${text} Saved at the current rate: ${converted} (the preview said ${formatMoney(previewed, ctx.currency, locale)}).`
+  }
+
   function submit() {
     if (inFlight.current) return
     // Pick a side of the conflict first: the panel says what each does.
@@ -384,7 +480,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       return
     }
     // Edited (or new): validate BEFORE building a request from it.
-    const found = validateDraft(draft, ctx)
+    const found = validateDraft(draft, ctx, rate)
     const first = firstErrorField(found)
     if (first) {
       setErrors(found)
@@ -403,7 +499,10 @@ function EditForm({ item }: { item: ExpenseItem }) {
     if (!refreshed || !latest || inFlight.current) return
     setBase(latest)
     setExpected(latest.version)
-    const found = validateDraft(draft, ctx)
+    // Saved over THEIR version: its rate is what an unchanged currency
+    // keeps now (#165), not the one this draft was opened with.
+    const view = editRateView(draft, ctx, latest, quote)
+    const found = validateDraft(draft, ctx, view)
     const first = firstErrorField(found)
     if (first) {
       setConflict(null)
@@ -411,7 +510,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       focusField(first)
       return
     }
-    void send(build(newId(), latest.version), false)
+    void send(build(newId(), latest.version), false, view)
   }
 
   function useTheirs() {
@@ -449,15 +548,14 @@ function EditForm({ item }: { item: ExpenseItem }) {
     // the amount and participants it was checked against.
     setField: (field, value) => {
       if (inFlight.current) return
-      setDraft((d) => ({ ...d, [field]: value }))
-      const key: DraftField =
-        field === 'splitType' || field === 'splitInputs'
-          ? 'split'
-          : (field as DraftField)
-      const stale: DraftField[] =
-        field === 'amount' || field === 'participantIds'
-          ? [key, 'split']
-          : [key]
+      // Another currency (#165): a rate typed for the old one means
+      // nothing, and the saved one is kept only for its own currency.
+      setDraft((d) => ({
+        ...d,
+        [field]: value,
+        ...(field === 'currency' && { manualRate: '' }),
+      }))
+      const stale = staleErrorFields(field)
       setErrors((e) =>
         stale.some((k) => e[k])
           ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
@@ -494,6 +592,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setDetailsOpen,
     focusRequest,
     preview: draftPreview(draft, ctx),
+    rate,
     pending: [],
     notice: null,
     dismissNotice: () => {},

@@ -50,6 +50,10 @@ vi.mock('@/app/groups/[id]/edit-actions', () => ({
 vi.mock('@/app/groups/[id]/expense-actions', () => ({
   saveExpenseAction: vi.fn(),
 }))
+const fx = vi.hoisted(() => vi.fn())
+vi.mock('@/app/groups/[id]/fx-actions', () => ({
+  readFxPairAction: (from: string, to: string) => fx(from, to),
+}))
 
 beforeAll(() => {
   // jsdom has no modal dialogs.
@@ -64,6 +68,8 @@ beforeAll(() => {
 beforeEach(() => {
   nav.search = ''
   vi.clearAllMocks()
+  // No market rate unless a test gives one (#165).
+  fx.mockResolvedValue({ status: 'ok', pair: null })
   localStorage.clear()
 })
 
@@ -507,7 +513,7 @@ describe('editing an expense', () => {
     expect(screen.getByRole('button', { name: 'Edit Dinner' })).toHaveFocus()
   })
 
-  it('is offered for an equal expense in the group currency only', async () => {
+  it('is offered for an expense in another currency too (#165)', async () => {
     const user = userEvent.setup()
     const yen = expense(12, 'Ramen', ALEX, 500n, {
       currency: 'JPY',
@@ -515,12 +521,8 @@ describe('editing an expense', () => {
     })
     render(<Page activity={[dinner, yen]} />)
     await openRow(user, 'Ramen')
-    expect(screen.getByRole('button', { name: 'Edit Ramen' })).toBeDisabled()
-    expect(screen.getByText(/This expense is in JPY/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Delete Ramen' })).toBeVisible()
-    await openRow(user, 'Dinner')
-    await user.click(screen.getByRole('button', { name: 'Edit Dinner' }))
-    expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${dinner.id}`, {
+    await user.click(screen.getByRole('button', { name: 'Edit Ramen' }))
+    expect(nav.push).toHaveBeenCalledWith(`/groups/g1?edit=${yen.id}`, {
       scroll: false,
     })
   })
@@ -751,7 +753,9 @@ describe('editing an expense', () => {
     expect(nav.push).not.toHaveBeenCalled()
     await waitFor(() =>
       expect(
-        document.querySelector('p[aria-live="polite"][aria-atomic="true"]'),
+        document.querySelector(
+          'p.sr-only[aria-live="polite"][aria-atomic="true"]',
+        ),
       ).toHaveTextContent(wait),
     )
     // Another expense's Edit: disabled, with the reason.
@@ -1548,5 +1552,340 @@ describe('review round 2', () => {
     unmount()
     expect(document.body.style.paddingBottom).toBe('')
     expect(document.documentElement.style.scrollPaddingBottom).toBe('')
+  })
+})
+
+describe('editing the currency (#165, stories 86/88)', () => {
+  const HOUR = 3_600_000
+  /** fx_pair's answer for a fresh pair. */
+  const pair = (rate: string) => {
+    const updated = Date.now() - HOUR
+    return {
+      status: 'ok',
+      pair: {
+        rate,
+        snapshot_id: '7',
+        provider_updated_at: new Date(updated).toISOString(),
+        next_update_at: new Date(updated + 24 * HOUR).toISOString(),
+      },
+    }
+  }
+  // €20.00 at a manual 1.25: $25.00, $12.50 each.
+  const museum = expense(14, 'Museum', ALEX, 0n, {
+    currency: 'EUR',
+    amount: 2000n,
+    groupAmount: 2500n,
+    fxRate: '1.25',
+    fxQuote: 'USD',
+    fx: { source: 'manual', providerTs: null, staleAtSave: false },
+    splits: [ALEX, BEN].map((memberId) => ({
+      expenseId: id(14),
+      memberId,
+      share: 1000n,
+      owed: 1250n,
+    })),
+  })
+  const sheet = () => screen.getByRole('region', { name: 'Edit expense' })
+  const currency = () =>
+    within(sheet()).getByRole('combobox', { name: /^Currency:/ })
+  const rateInput = () => within(sheet()).getByLabelText(/^Exchange rate/)
+  const lastArgs = () =>
+    actions.update.mock.calls.at(-1)![1] as Record<string, unknown>
+  const saved = (over: Record<string, unknown> = {}) => ({
+    status: 'saved',
+    result: {
+      expense_id: museum.id,
+      replayed: false,
+      ledger_revision: '6',
+      currency: 'EUR',
+      amount_minor: '4000',
+      group_amount_minor: '5000',
+      fx_rate: '1.25',
+      fx_source: 'manual',
+      fx_provider_ts: null,
+      fx_stale_at_save: false,
+      version: 3,
+      shares: [],
+      ...over,
+    },
+  })
+
+  it('opens in its own currency and keeps the saved rate, with no market rate at all', async () => {
+    const user = userEvent.setup()
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    nav.search = `edit=${museum.id}`
+    render(<Page activity={[museum]} />)
+    expect(currency()).toHaveValue('EUR')
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent('Saved rate kept · Manual rate'),
+    )
+    expect(sheet()).toHaveTextContent('≈ $25.00')
+    expect(sheet()).toHaveTextContent('1 EUR = 1.25 USD')
+    // Not required: the saved rate needs no market one.
+    expect(rateInput()).not.toBeVisible()
+    const amount = within(sheet()).getByLabelText('Amount')
+    await user.clear(amount)
+    await user.type(amount, '40')
+    expect(sheet()).toHaveTextContent('≈ $50.00')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_currency: 'EUR',
+      p_amount_minor: '4000',
+    })
+    expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+    // Optimistic, at the saved rate: Alex paid $50, owes $25.
+    expect(yourBalance()).toHaveTextContent('$25.00')
+    await act(async () => resolve(saved()))
+    await waitFor(() =>
+      expect(
+        document.querySelector('p.sr-only[aria-live="polite"][aria-atomic]'),
+      ).toHaveTextContent('Saved changes to Museum, €40.00 (≈ $50.00).'),
+    )
+  })
+
+  it('a typed rate replaces the saved one; Keep the saved rate goes back to it', async () => {
+    const user = userEvent.setup()
+    fx.mockResolvedValue(pair('1.1'))
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${museum.id}`
+    render(<Page activity={[museum]} />)
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.50')
+    expect(sheet()).toHaveTextContent('≈ $30.00')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Keep the saved rate' }),
+    )
+    expect(rateInput()).toHaveValue('')
+    expect(sheet()).toHaveTextContent('Saved rate kept')
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.50')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_currency: 'EUR',
+      p_manual_rate: '1.5',
+    })
+  })
+
+  it('switching currency drops a typed rate and the saved one; switching back keeps the saved one again', async () => {
+    const user = userEvent.setup()
+    fx.mockImplementation(async (from: string) =>
+      from === 'GBP' ? pair('1.3') : pair('1.1'),
+    )
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${museum.id}`
+    render(<Page activity={[museum]} />)
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.5')
+    await user.selectOptions(currency(), 'GBP')
+    // The GBP market rate, not the typed EUR one nor the saved one.
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent('Market rate, updated 1 hour ago'),
+    )
+    expect(sheet()).toHaveTextContent('1 GBP = 1.3 USD')
+    expect(sheet()).toHaveTextContent('≈ $26.00')
+    expect(rateInput()).toHaveValue('')
+    expect(sheet()).not.toHaveTextContent('Saved rate kept')
+    await user.selectOptions(currency(), 'EUR')
+    await waitFor(() => expect(sheet()).toHaveTextContent('Saved rate kept'))
+    expect(sheet()).toHaveTextContent('≈ $25.00')
+    await user.selectOptions(currency(), 'GBP')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({ p_currency: 'GBP' })
+    expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+  })
+
+  it('back to the group currency: no rate at all, the identity row at once', async () => {
+    const user = userEvent.setup()
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${museum.id}`
+    render(<Page activity={[museum]} />)
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.5')
+    await user.selectOptions(currency(), 'USD')
+    expect(within(sheet()).queryByLabelText(/^Exchange rate/)).toBeNull()
+    expect(sheet()).not.toHaveTextContent('≈')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_currency: 'USD',
+      p_amount_minor: '2000',
+    })
+    expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+    // $20.00 now: Alex paid 20, owes 10.
+    expect(yourBalance()).toHaveTextContent('$10.00')
+  })
+
+  it('into a currency with no market rate: the rate is required, then sent as typed', async () => {
+    const user = userEvent.setup()
+    actions.update.mockReturnValue(new Promise(() => {}))
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await user.selectOptions(currency(), 'EUR')
+    await waitFor(() => expect(rateInput()).toBeVisible())
+    expect(rateInput()).toBeRequired()
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(actions.update).not.toHaveBeenCalled()
+    expect(rateInput()).toHaveFocus()
+    expect(rateInput()).toHaveAccessibleDescription(
+      expect.stringContaining('There is no market rate for this currency.'),
+    )
+    await user.type(rateInput(), '1.10')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_currency: 'EUR',
+      p_amount_minor: '3000',
+      p_manual_rate: '1.1',
+    })
+  })
+
+  it('FX_RATE_REQUIRED from the server (the rate read failed): the rate field, focused', async () => {
+    const user = userEvent.setup()
+    fx.mockResolvedValue({ status: 'error' })
+    actions.update.mockResolvedValue({
+      status: 'rejected',
+      code: 'FX_RATE_REQUIRED',
+      field: 'rate',
+      message:
+        'There is no market rate for this currency. Enter the rate you used.',
+    })
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await user.selectOptions(currency(), 'EUR')
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent("Couldn't load the market rate."),
+    )
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() => expect(rateInput()).toHaveFocus())
+    expect(within(activityList()).getByText('$30.00')).toBeVisible()
+  })
+
+  it('says what the conversion came to when the rate moved since the preview', async () => {
+    const user = userEvent.setup()
+    fx.mockResolvedValue(pair('1.25'))
+    actions.update.mockResolvedValue(
+      saved({
+        amount_minor: '3000',
+        group_amount_minor: '3900',
+        currency: 'EUR',
+      }),
+    )
+    nav.search = `edit=${dinner.id}`
+    render(<Page activity={snapshot} />)
+    await user.selectOptions(currency(), 'EUR')
+    await waitFor(() => expect(sheet()).toHaveTextContent('≈ $37.50'))
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(
+        document.querySelector('p.sr-only[aria-live="polite"][aria-atomic]'),
+      ).toHaveTextContent(
+        'Saved changes to Dinner, €30.00 (≈ $39.00). Saved at the current rate: $39.00 (the preview said $37.50).',
+      ),
+    )
+  })
+
+  it('a stale version: the panel shows the currency and rate saving mine replaces, and Save mine goes over theirs', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    nav.search = `edit=${museum.id}`
+    const { rerender } = render(<Page activity={[museum]} />)
+    await user.click(within(sheet()).getByRole('button', { name: 'Edit rate' }))
+    await user.type(rateInput(), '1.5')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    const panel = await screen.findByRole('group', {
+      name: 'Conflicting change',
+    })
+    // They moved it to GBP at their own rate meanwhile.
+    const theirs: ExpenseItem = {
+      ...museum,
+      currency: 'GBP',
+      fxRate: '1.3',
+      groupAmount: 2600n,
+      version: 3,
+    }
+    rerender(<Page activity={[theirs]} revision="6" />)
+    const table = within(panel).getByRole('table', {
+      name: 'Saving yours replaces their values:',
+    })
+    expect(
+      within(table).getByRole('row', { name: /Amount/ }),
+    ).toHaveTextContent('Amount£20.00€20.00')
+    expect(within(table).getByRole('row', { name: /Rate/ })).toHaveTextContent(
+      'Rate1 GBP = 1.3 USD1 EUR = 1.5 USD',
+    )
+    actions.update.mockReturnValue(new Promise(() => {}))
+    await user.click(
+      within(panel).getByRole('button', { name: 'Save mine anyway' }),
+    )
+    expect(lastArgs()).toMatchObject({
+      p_expected_version: 3,
+      p_currency: 'EUR',
+      p_manual_rate: '1.5',
+    })
+  })
+
+  it('"Use theirs" in another currency keeps THEIR saved rate', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    nav.search = `edit=${museum.id}`
+    const { rerender } = render(<Page activity={[museum]} />)
+    await user.type(within(sheet()).getByLabelText('Description'), '!')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await screen.findByRole('group', { name: 'Conflicting change' })
+    const theirs: ExpenseItem = {
+      ...museum,
+      currency: 'GBP',
+      fxRate: '1.3',
+      groupAmount: 2600n,
+      fx: { source: 'market', providerTs: null, staleAtSave: true },
+      version: 3,
+    }
+    rerender(<Page activity={[theirs]} revision="6" />)
+    await user.click(screen.getByRole('button', { name: 'Use theirs' }))
+    expect(currency()).toHaveValue('GBP')
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent(
+        'Saved rate kept · Market rate · outdated when saved',
+      ),
+    )
+    expect(sheet()).toHaveTextContent('≈ $26.00')
+  })
+
+  it('a row saved before a rebase keeps its rate to the old currency, composed on read', async () => {
+    const old: ExpenseItem = { ...museum, fxQuote: 'GBP' }
+    nav.search = `edit=${old.id}`
+    render(<Page activity={[old]} />)
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent(
+        'Saved rate kept · Manual rate · converted to USD after a currency change',
+      ),
+    )
+    expect(sheet()).toHaveTextContent('1 EUR = 1.25 GBP')
+    expect(sheet()).not.toHaveTextContent('≈')
   })
 })

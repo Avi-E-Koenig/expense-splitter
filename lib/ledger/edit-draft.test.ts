@@ -6,6 +6,7 @@ import {
   draftFromExpense,
   editBlock,
   editContext,
+  keptRate,
   settledSince,
 } from './edit-draft'
 
@@ -65,8 +66,8 @@ describe('editBlock', () => {
     expect(editBlock(item, ctx)).toBeNull()
     expect(editBlock(item, { ...ctx, splitTypes: ['equal'] })).toBeNull()
   })
-  it('blocks another currency', () => {
-    expect(editBlock({ ...item, currency: 'JPY' }, ctx)).toMatch(/in JPY/)
+  it('allows another currency (#165): its saved rate is kept', () => {
+    expect(editBlock({ ...item, currency: 'JPY' }, ctx)).toBeNull()
   })
   it.each([
     ['exact', '10.00', '2.5'],
@@ -259,6 +260,85 @@ describe('conflictChanges', () => {
         latest: 'Equally',
         mine: 'Exact amounts: Alex 10.00, Casey 2.50',
       },
+    ])
+  })
+})
+
+describe('an expense in another currency (#165)', () => {
+  const eur: ExpenseItem = {
+    ...item,
+    currency: 'EUR',
+    amount: 1000n,
+    groupAmount: 1250n,
+    fxRate: '1.25',
+    fxQuote: 'USD',
+    fx: {
+      source: 'market',
+      providerTs: '2024-03-10T00:00:00Z',
+      staleAtSave: true,
+    },
+  }
+
+  it('keptRate: the saved rate and its provenance; none in the group currency', () => {
+    expect(keptRate(item, ctx)).toBeUndefined()
+    expect(keptRate(eur, ctx)).toEqual({
+      currency: 'EUR',
+      rate: '1.25',
+      quote: 'USD',
+      source: 'market',
+      providerTs: '2024-03-10T00:00:00Z',
+      staleAtSave: true,
+    })
+    // An older read without a quote currency: the group's.
+    const { fxQuote: _q, fx: _f, ...bare } = eur
+    void _q
+    void _f
+    expect(keptRate(bare, ctx)).toMatchObject({
+      quote: 'USD',
+      source: null,
+      staleAtSave: false,
+    })
+  })
+
+  it('opens in its own currency with no typed rate', () => {
+    expect(draftFromExpense(eur, ctx)).toMatchObject({
+      amount: '10.00',
+      currency: 'EUR',
+      manualRate: '',
+    })
+    expect(draftFromExpense(item, ctx)).not.toHaveProperty('currency')
+  })
+
+  it('conflictChanges: amounts in each one’s currency, and the rate mine would save', () => {
+    const latest: ExpenseItem = {
+      ...eur,
+      currency: 'GBP',
+      fxRate: '1.3',
+      version: 3,
+    }
+    const kept = draftFromExpense(eur, ctx)
+    expect(conflictChanges(latest, kept, ctx)).toEqual([
+      { label: 'Amount', latest: '£10.00', mine: '€10.00' },
+      { label: 'Rate', latest: '1 GBP = 1.3 USD', mine: 'Market rate' },
+    ])
+    expect(
+      conflictChanges(latest, { ...kept, manualRate: '1.5' }, ctx),
+    ).toContainEqual({
+      label: 'Rate',
+      latest: '1 GBP = 1.3 USD',
+      mine: '1 EUR = 1.5 USD',
+    })
+    // Same currency, nothing typed: theirs is kept, so no rate change.
+    expect(
+      conflictChanges(eur, { ...kept, description: 'x' }, ctx).map(
+        (c) => c.label,
+      ),
+    ).toEqual(['Description'])
+    // Back to the group currency.
+    const usd = { ...kept, currency: undefined, manualRate: '' }
+    expect(conflictChanges(eur, usd, ctx)).toEqual([
+      { label: 'Amount', latest: '€10.00', mine: '$10.00' },
+      { label: 'Rate', latest: '1 EUR = 1.25 USD', mine: '(none)' },
     ])
   })
 })

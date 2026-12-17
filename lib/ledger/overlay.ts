@@ -165,17 +165,27 @@ export function caughtUp(m: Mutation, snapshotRevision: bigint | null) {
 }
 
 /**
- * The expense as an edit will leave it, for the optimistic row: the
- * group's currency (the only one an edit takes until #12), its split type
- * and each member's input as the snapshot will hold them (`inputs`, by
- * member; none for equal), and the allocated shares.
+ * The expense as an edit will leave it, for the optimistic row: its
+ * currency and amount, the amount in the group currency with its rate
+ * (#165: the rate it will be saved at; identity for the group's own
+ * currency), its split type and each member's input as the snapshot will
+ * hold them (`inputs`, by member; none for equal), and the allocated
+ * shares with what each owes in the group currency.
  */
 export function editedExpense(
   original: ExpenseItem,
   edit: {
-    /** The group's currency: what the edit was entered in. */
+    /** What the edit was entered in. */
     currency: ExpenseItem['currency']
     amount: bigint
+    /** The amount in the group currency, at `fx.rate`. */
+    groupAmount: bigint
+    /**
+     * The rate (1 currency = rate quote) and where it comes from. `keep`:
+     * the saved rate stays (its provenance with it); otherwise its source
+     * is unknown until the server answers (no badge meanwhile).
+     */
+    fx: { rate: string; quote: ExpenseItem['currency']; keep: boolean }
     description: string
     payerId: string
     occurredOn: string
@@ -183,18 +193,22 @@ export function editedExpense(
     notes: string | null
     splitType: ExpenseItem['splitType']
     inputs: Readonly<Record<string, string>>
-    shares: readonly { memberId: string; minor: bigint }[]
+    shares: readonly { memberId: string; minor: bigint; owed: bigint }[]
   },
 ): ExpenseItem {
+  const { fx: _fx, ...rest } = original
+  void _fx
   return {
-    ...original,
+    ...rest,
+    ...(edit.fx.keep && original.fx && { fx: original.fx }),
     description: edit.description,
     payerId: edit.payerId,
     occurredOn: edit.occurredOn,
     amount: edit.amount,
     currency: edit.currency,
-    groupAmount: edit.amount,
-    fxRate: '1',
+    groupAmount: edit.groupAmount,
+    fxRate: edit.fx.rate,
+    fxQuote: edit.fx.quote,
     splitType: edit.splitType,
     notes: edit.notes,
     category: edit.category,
@@ -202,7 +216,7 @@ export function editedExpense(
       expenseId: original.id,
       memberId: s.memberId,
       share: s.minor,
-      owed: s.minor,
+      owed: s.owed,
       inputValue:
         edit.splitType === 'equal' ? null : (edit.inputs[s.memberId] ?? null),
     })),

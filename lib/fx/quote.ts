@@ -21,7 +21,7 @@ import { MoneyInputError } from '../money/errors'
 import type { CurrencyCode } from '../money/currencies'
 import { isFarFrom, validateManualRate } from './manual'
 import { rateStatus } from './policy'
-import { isStoredRate } from './write-contract'
+import { isStoredRate, type FxSource } from './write-contract'
 
 /** fx_pair's answer for a foreign pair, parsed. */
 export interface FxQuote {
@@ -131,6 +131,24 @@ export function manualRateMessage(code: string | null | undefined): string {
   }
 }
 
+/**
+ * An edited expense's saved rate (#165, docs/fx.md §5 "Edits"): kept by
+ * update_expense while the expense stays in `currency` and no manual rate
+ * is sent, whatever the cache holds now. `quote` is the group currency it
+ * was saved against: after a rebase (#20) it is a former one, and the
+ * amount is converted on from there at read time (§9).
+ */
+export interface KeptRate {
+  currency: CurrencyCode
+  /** Stored domain: 1 currency = rate quote. */
+  rate: string
+  quote: CurrencyCode
+  source: FxSource | null
+  /** The market snapshot's provider time, for a market rate. */
+  providerTs: string | null
+  staleAtSave: boolean
+}
+
 /** The rate a foreign entry would use, and how the form should show it. */
 export type RateView =
   /** The group's own currency: no rate at all. */
@@ -138,8 +156,17 @@ export type RateView =
   | {
       kind: 'foreign'
       quote: QuoteState
-      /** fresh or stale market pair; missing when there is none. */
-      status: 'fresh' | 'stale' | 'missing' | 'unknown'
+      /**
+       * fresh or stale market pair; missing when there is none; kept: an
+       * edit keeps its saved rate (`kept`), the market pair is only shown
+       * against a typed one.
+       */
+      status: 'fresh' | 'stale' | 'missing' | 'unknown' | 'kept'
+      /**
+       * An edit's saved rate for this currency: in use when status is
+       * kept, else what clearing the typed rate goes back to.
+       */
+      kept?: KeptRate
       /** The typed rate, if any, and its problem. */
       manual: {
         text: string
@@ -149,7 +176,11 @@ export type RateView =
         /** Beyond 0.01×–100× of the market rate (a warning, not a block). */
         farFromMarket: boolean
       } | null
-      /** The rate a save would use now: manual if typed and valid, else market. */
+      /**
+       * The rate a save would use now, against the group currency: manual
+       * if typed and valid, else the kept one (null when it is against a
+       * former group currency), else market.
+       */
       rate: string | null
       /** The amount in the group currency at that rate, when both are known. */
       converted: bigint | null
@@ -157,7 +188,8 @@ export type RateView =
 
 /**
  * The form's rate view for `minor` (null while the amount isn't valid) in
- * `from`, for a group in `to`.
+ * `from`, for a group in `to`. `kept`: an edited expense's saved rate,
+ * used while `from` is still its currency and nothing is typed.
  */
 export function rateView(input: {
   from: CurrencyCode
@@ -165,10 +197,32 @@ export function rateView(input: {
   minor: bigint | null
   manualText: string
   quote: QuoteState
+  kept?: KeptRate
 }): RateView {
   const { from, to, minor, quote } = input
   if (from === to) return { kind: 'identity' }
   const market = quote.kind === 'ready' ? quote.quote.rate : null
+  // The saved rate applies to its own currency only: another currency
+  // (or back to the group's) is resolved afresh by the server.
+  const saved = input.kept?.currency === from ? input.kept : undefined
+  const kept = input.manualText === '' ? saved : undefined
+  if (kept) {
+    // Against a former group currency (#20) there is no rate to the
+    // current one: the server composes it on read.
+    const rate = kept.quote === to ? kept.rate : null
+    return {
+      kind: 'foreign',
+      quote,
+      status: 'kept',
+      kept,
+      manual: null,
+      rate,
+      converted:
+        rate !== null && minor !== null
+          ? convertAt(minor, rate, from, to)
+          : null,
+    }
+  }
   const status =
     quote.kind === 'ready'
       ? rateStatus(quote.quote, quote.checkedAt) === 'fresh'
@@ -206,6 +260,7 @@ export function rateView(input: {
     kind: 'foreign',
     quote,
     status,
+    ...(saved && { kept: saved }),
     manual,
     rate,
     converted:

@@ -66,10 +66,7 @@ export interface Draft {
   splitType: SplitType
   /** Per member, as typed: an amount, a percentage or a share count. */
   splitInputs: Record<string, string>
-  /**
-   * The expense's currency (#12). Absent: the group's. An edit (#11)
-   * never sets it: its currency is fixed.
-   */
+  /** The expense's currency (#12, edits too since #165). Absent: the group's. */
   currency?: CurrencyCode
   /** A typed rate, "1 currency = rate group currency" (#12); '' = market. */
   manualRate?: string
