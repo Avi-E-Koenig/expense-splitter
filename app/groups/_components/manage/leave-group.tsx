@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { leaveGroupAction } from '../../manage-actions'
-import { card, secondary, useWrite, WriteStatus } from './ui'
+import { card, secondary, UNCONFIRMED, useWrite, WriteStatus } from './ui'
 
 const danger =
   'min-h-11 rounded-md bg-error px-5 font-semibold text-white disabled:opacity-60 dark:text-bg-primary'
@@ -38,6 +38,7 @@ export function LeaveGroup({
   const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
   const notice = useRef<HTMLParagraphElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
   const write = useWrite(leaveGroupAction, userId)
   // The revision the open confirm was shown against: its balance holds
   // for that revision only.
@@ -56,14 +57,32 @@ export function LeaveGroup({
     setChanged(true)
   }
 
-  // The native dialog follows: closed whenever no confirm is open, and
-  // focus goes to the notice when it closed because the group changed.
+  // The page as it is now, for an answer that arrives after it changed.
+  const current = useRef({ ledgerRevision, balance })
   useEffect(() => {
+    current.current = { ledgerRevision, balance }
+  })
+
+  // The native dialog follows: closed whenever no confirm is open (the
+  // browser may have closed it already), and focus goes to the notice
+  // when it closed because the group changed.
+  useEffect(() => {
+    if (confirming !== null) return
     const d = dialog.current
-    if (confirming !== null || !d?.open) return
-    d.close()
+    if (d?.open) d.close()
     if (changed) notice.current?.focus()
   }, [confirming, changed])
+
+  // An answer that leaves the confirm open (unconfirmed, or refused) is
+  // said in it, and focus belongs in it: on Cancel, once the render with
+  // the leave no longer pending has enabled it. Unless it's there already.
+  const [answered, setAnswered] = useState(0)
+  useEffect(() => {
+    if (answered === 0 || confirming === null) return
+    if (dialog.current?.contains(document.activeElement)) return
+    cancel.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per answer
+  }, [answered])
 
   function open() {
     if (write.pending) return
@@ -96,8 +115,28 @@ export function LeaveGroup({
       setConfirming(null)
       setChanged(true)
       router.refresh()
+    } else {
+      const now = current.current
+      const stillShown =
+        confirming === now.ledgerRevision && now.balance !== null
+      // The browser closed it mid-leave and its close event hasn't run
+      // yet: reopen it, so this answer is seen and can be retried. (A
+      // confirm the group changed under closes instead, and the notice
+      // says the answer.)
+      if (stillShown && !dialog.current?.open) dialog.current?.showModal()
+      setAnswered((n) => n + 1)
     }
   }
+
+  // What the leave's answer said, for the notice when the confirm that
+  // would have shown it is closed (the group changed meanwhile).
+  const unsaid = write.unconfirmed
+    ? ` ${UNCONFIRMED}`
+    : write.rejection &&
+        !write.rejection.field &&
+        write.rejection.code !== 'STALE_REVISION'
+      ? ` ${write.rejection.message}`
+      : ''
 
   return (
     <section aria-labelledby={`${id}-title`} className={card}>
@@ -112,7 +151,7 @@ export function LeaveGroup({
         className="text-sm empty:sr-only"
       >
         {changed
-          ? 'The group changed since you opened the confirmation. Check the latest, then leave again if it’s still what you want.'
+          ? `The group changed since you opened the confirmation.${unsaid} Check the latest, then leave again if it’s still what you want.`
           : ''}
       </p>
       {balance === null ? (
@@ -143,7 +182,12 @@ export function LeaveGroup({
           if (write.pending) e.preventDefault()
         }}
         onClose={() => {
-          if (!write.pending) setConfirming(null)
+          // Reopened since (an answer came first): this close is stale.
+          if (dialog.current?.open) return
+          // The browser can close it despite the prevented cancel (Chrome
+          // lets a repeated Escape through): reopen it for the answer.
+          if (write.pending) dialog.current?.showModal()
+          else setConfirming(null)
         }}
         className="m-auto max-w-md rounded-xl border border-border bg-surface p-6 text-text-primary backdrop:bg-black/50"
       >
@@ -184,6 +228,7 @@ export function LeaveGroup({
           <button
             type="button"
             autoFocus
+            ref={cancel}
             disabled={write.pending}
             onClick={() => setConfirming(null)}
             className={secondary}
