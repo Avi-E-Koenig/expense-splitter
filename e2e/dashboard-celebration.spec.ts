@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { seededGuest, signInAs } from './support/guest'
 import { motionSources } from './support/motion'
+import { expectNoAxeViolations } from './support/axe'
 
 // #22 (docs/acceptance.md, story 108): the "All settled up!" celebration
 // with and without reduced motion. Sarah's Birthday is one payment from
@@ -82,4 +83,6 @@ test('with reduced motion it appears without any motion, and is still announced'
   // The box itself, and then nothing anywhere on the page.
   expect(await celebrationTransition(page)).toEqual([])
   expect(await motionSources(page)).toEqual([])
+  // The settled state (#22: axe on every state).
+  await expectNoAxeViolations(page)
 })
