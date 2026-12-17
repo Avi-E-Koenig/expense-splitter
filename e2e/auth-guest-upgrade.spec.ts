@@ -15,6 +15,7 @@ import {
   uniqueEmail,
 } from './support/auth'
 import { identityOf, seededGuest, signInAs } from './support/guest'
+import { expectNoAxeViolations } from './support/axe'
 
 // A guest saving their demo as an account (#18, docs/guest-upgrade.md).
 // Against the local stack: Chromium only, and each run creates users.
@@ -120,6 +121,7 @@ test('a guest saves the demo: email link, a required password, the same user and
 
   await askToSave(page, email)
   await expect(page.getByText(/Check your inbox at/)).toBeVisible()
+  await expectNoAxeViolations(page)
   // Nothing changes until the link is opened.
   expect(await identityOf(context)).toMatchObject({
     id: guest.userId,
@@ -128,11 +130,13 @@ test('a guest saves the demo: email link, a required password, the same user and
 
   await page.goto(await appEmailLink(email, 'email_change'))
   await expect(page.getByText(/saves your guest demo/)).toBeVisible()
+  await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page).toHaveURL(`${baseURL}/update-password?welcome=1`)
   await expect(
     page.getByRole('heading', { name: 'Set a password to finish' }),
   ).toBeVisible()
+  await expectNoAxeViolations(page)
   expect(await identityOf(context)).toMatchObject({
     id: guest.userId,
     anonymous: false,
@@ -227,6 +231,7 @@ test('an email that already has an account is refused; the guest is unchanged', 
 
   await askToSave(page, taken.email)
   await expect(page.getByText(/already has an account/)).toBeVisible()
+  await expectNoAxeViolations(page)
   expect(await identityOf(context)).toMatchObject({
     id: guest.userId,
     anonymous: true,
