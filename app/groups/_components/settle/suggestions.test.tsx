@@ -154,9 +154,11 @@ const chain: ActivityItem[] = [
 function Page({
   activity,
   people = members,
+  smallBalanceMinor = 100n,
 }: {
   activity: ActivityItem[]
   people?: Member[]
+  smallBalanceMinor?: bigint | null
 }) {
   const balances = balancesOf(activity)
   const ctx: SettleContext = {
@@ -181,6 +183,7 @@ function Page({
         members={people}
         balances={balances}
         activity={activity}
+        smallBalanceMinor={smallBalanceMinor}
       />
       <SettleSheet />
     </SettleProvider>
@@ -234,6 +237,23 @@ describe('settle-up suggestions', () => {
   it('keeps a balance under $1 apart, still recordable', () => {
     render(<Page activity={chain} />)
     expect(within(section()).getByText('Small balances left')).toBeVisible()
+    expect(
+      within(section()).getByRole('button', {
+        name: 'Record: Ben pays Olivia (you) $0.50',
+      }),
+    ).toBeVisible()
+  })
+
+  it('says the threshold it was given, in the group currency (#123)', () => {
+    render(<Page activity={chain} smallBalanceMinor={86n} />)
+    expect(within(section()).getByText(/Under \$0\.86 each/)).toBeVisible()
+  })
+
+  it('shows every balance as a suggestion when there is no threshold (no fresh rate, #123)', () => {
+    render(<Page activity={chain} smallBalanceMinor={null} />)
+    expect(
+      within(section()).queryByText('Small balances left'),
+    ).not.toBeInTheDocument()
     expect(
       within(section()).getByRole('button', {
         name: 'Record: Ben pays Olivia (you) $0.50',
@@ -383,6 +403,7 @@ describe('the pictures at a full group', () => {
         members={many}
         balances={balances}
         activity={activity}
+        smallBalanceMinor={100n}
       />,
     )
     const svg = container.querySelector('svg[role="img"]')!

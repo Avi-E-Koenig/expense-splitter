@@ -11,9 +11,10 @@ import {
   comparison,
   ledgerEdges,
   settlePlan,
-  SMALL_BALANCE_MINOR,
+  smallBalanceThreshold,
   type PlanMember,
 } from './suggest'
+import type { FxQuote } from '@/lib/fx/quote'
 import type { SettleContext } from './types'
 
 const U = (n: number) =>
@@ -80,13 +81,80 @@ function netsOf(ids: string[], activity: ActivityItem[]): PlanMember[] {
 
 const [A, B, C, D] = [U(1), U(2), U(3), U(4)]
 
+const NOW = new Date('2026-12-17T12:00:00Z')
+const USD_THRESHOLD = smallBalanceThreshold('USD', null, NOW)
+
+/** fx_pair('USD', X) as parsed: updated 2 h ago, next update in 22 h. */
+const freshPair = (rate: string): FxQuote => ({
+  rate,
+  providerUpdatedAt: new Date('2026-12-17T10:00:00Z'),
+  nextUpdateAt: new Date('2026-12-18T10:00:00Z'),
+})
+/** The same answer two days later: past next update + the 3 h grace. */
+const STALE_NOW = new Date('2026-12-19T12:00:00Z')
+
+describe('smallBalanceThreshold (#123)', () => {
+  it('is 1 USD (100 cents) in a USD group, with or without a pair', () => {
+    expect(USD_THRESHOLD).toBe(100n)
+    expect(smallBalanceThreshold('USD', freshPair('1'), STALE_NOW)).toBe(100n)
+  })
+
+  it('is 1 USD in the group currency’s minor units, rounded up, from a fresh pair', () => {
+    // A whole amount is under the exact USD-1 equivalent exactly when it is
+    // under its ceiling: €0.85 < €0.8543, €0.86 isn't.
+    expect(smallBalanceThreshold('EUR', freshPair('0.8543'), NOW)).toBe(86n)
+    expect(smallBalanceThreshold('EUR', freshPair('0.85'), NOW)).toBe(85n)
+    expect(smallBalanceThreshold('JPY', freshPair('149.123'), NOW)).toBe(150n)
+    expect(smallBalanceThreshold('KWD', freshPair('0.3071'), NOW)).toBe(308n)
+    expect(smallBalanceThreshold('EUR', freshPair('0.000000000001'), NOW)).toBe(
+      1n,
+    )
+    expect(smallBalanceThreshold('KWD', freshPair('1000000000'), NOW)).toBe(
+      1_000_000_000_000n,
+    )
+  })
+
+  it('is null (every balance shows) when the pair is stale or missing', () => {
+    expect(
+      smallBalanceThreshold('EUR', freshPair('0.85'), STALE_NOW),
+    ).toBeNull()
+    expect(smallBalanceThreshold('EUR', null, NOW)).toBeNull()
+    // A provider time ahead of our clock is never fresh (lib/fx/policy.ts).
+    expect(
+      smallBalanceThreshold(
+        'EUR',
+        {
+          rate: '0.85',
+          providerUpdatedAt: new Date('2026-12-17T13:00:00Z'),
+          nextUpdateAt: new Date('2026-12-18T13:00:00Z'),
+        },
+        NOW,
+      ),
+    ).toBeNull()
+  })
+
+  it('splits a EUR group’s balances at its threshold', () => {
+    const activity = [expense(1, A, { [B]: 85n }), expense(2, A, { [C]: 86n })]
+    const threshold = smallBalanceThreshold('EUR', freshPair('0.8543'), NOW)
+    const plan = settlePlan(netsOf([A, B, C], activity), activity, threshold)!
+    expect(plan.suggestions).toEqual([
+      { from: C, to: A, amount: 86n, payments: 1 },
+    ])
+    expect(plan.small).toEqual([{ from: B, to: A, amount: 85n, payments: 1 }])
+  })
+})
+
 describe('settlePlan', () => {
   it('suggests the payments that square everyone, biggest first', () => {
     const activity = [
       expense(1, A, { [A]: 3000n, [B]: 3000n, [C]: 3000n }),
       expense(2, B, { [B]: 1000n, [C]: 1000n }),
     ]
-    const plan = settlePlan(netsOf([A, B, C], activity), activity, 'USD')!
+    const plan = settlePlan(
+      netsOf([A, B, C], activity),
+      activity,
+      USD_THRESHOLD,
+    )!
     // A +6000, B −2000+... = B: paid 2000, owes 4000 → −2000; C −4000.
     expect(plan.suggestions).toEqual([
       { from: C, to: A, amount: 4000n, payments: 1 },
@@ -101,7 +169,11 @@ describe('settlePlan', () => {
       expense(1, A, { [A]: 50n, [B]: 50n }),
       expense(2, A, { [C]: 500n }),
     ]
-    const plan = settlePlan(netsOf([A, B, C], activity), activity, 'USD')!
+    const plan = settlePlan(
+      netsOf([A, B, C], activity),
+      activity,
+      USD_THRESHOLD,
+    )!
     expect(plan.suggestions).toEqual([
       { from: C, to: A, amount: 500n, payments: 1 },
     ])
@@ -109,9 +181,8 @@ describe('settlePlan', () => {
   })
 
   it('shows every balance where there is no fresh rate for a threshold', () => {
-    expect(SMALL_BALANCE_MINOR.EUR).toBeNull()
     const activity = [expense(1, A, { [A]: 50n, [B]: 50n })]
-    const plan = settlePlan(netsOf([A, B], activity), activity, 'EUR')!
+    const plan = settlePlan(netsOf([A, B], activity), activity, null)!
     expect(plan.suggestions).toHaveLength(1)
     expect(plan.small).toEqual([])
   })
@@ -122,17 +193,19 @@ describe('settlePlan', () => {
       { id: A, order: 0, net: big },
       { id: B, order: 1, net: -big },
     ]
-    expect(settlePlan(members, [], 'USD')!.suggestions).toEqual([
+    expect(settlePlan(members, [], USD_THRESHOLD)!.suggestions).toEqual([
       { from: B, to: A, amount: big, payments: 3 },
     ])
   })
 
   it('settled only with activity and every net 0', () => {
     const square = [expense(1, A, { [A]: 100n }), payment(1, B, A, 0n)]
-    expect(settlePlan(netsOf([A, B], square), square, 'USD')!.settled).toBe(
-      true,
+    expect(
+      settlePlan(netsOf([A, B], square), square, USD_THRESHOLD)!.settled,
+    ).toBe(true)
+    expect(settlePlan(netsOf([A, B], []), [], USD_THRESHOLD)!.settled).toBe(
+      false,
     )
-    expect(settlePlan(netsOf([A, B], []), [], 'USD')!.settled).toBe(false)
   })
 
   it("is null when the numbers don't reconcile", () => {
@@ -140,7 +213,7 @@ describe('settlePlan', () => {
       { id: A, order: 0, net: 10n },
       { id: B, order: 1, net: -9n },
     ]
-    expect(settlePlan(members, [], 'USD')).toBeNull()
+    expect(settlePlan(members, [], USD_THRESHOLD)).toBeNull()
   })
 })
 
@@ -148,11 +221,11 @@ describe('comparison', () => {
   it('claims fewer payments only when there are', () => {
     // A cycle-free chain: C owes B, B owes A → 2 direct; greedy: C pays A.
     const chain = [expense(1, A, { [B]: 1000n }), expense(2, B, { [C]: 1000n })]
-    const p1 = settlePlan(netsOf([A, B, C], chain), chain, 'USD')!
+    const p1 = settlePlan(netsOf([A, B, C], chain), chain, USD_THRESHOLD)!
     expect(comparison(p1)).toEqual({ direct: 2, planned: 1, fewer: true })
     // One debt each way already: nothing to gain.
     const one = [expense(1, A, { [B]: 1000n })]
-    const p2 = settlePlan(netsOf([A, B], one), one, 'USD')!
+    const p2 = settlePlan(netsOf([A, B], one), one, USD_THRESHOLD)!
     expect(comparison(p2)).toEqual({ direct: 1, planned: 1, fewer: false })
   })
 })
@@ -167,7 +240,11 @@ describe('comparison counts payments, not debts', () => {
       expense(3, D, { [A]: big }),
       expense(4, D, { [B]: big }),
     ]
-    const plan = settlePlan(netsOf([A, B, C, D], activity), activity, 'USD')!
+    const plan = settlePlan(
+      netsOf([A, B, C, D], activity),
+      activity,
+      USD_THRESHOLD,
+    )!
     expect(plan.direct).toHaveLength(4)
     // Simplified: 2 debts of 1.2× the limit, each 2 payments.
     expect([...plan.suggestions, ...plan.small]).toHaveLength(2)
@@ -205,7 +282,7 @@ describe('properties', () => {
     fc.assert(
       fc.property(fc.array(item, { maxLength: 12 }), (activity) => {
         const members = netsOf(ids, activity)
-        const plan = settlePlan(members, activity, 'USD')!
+        const plan = settlePlan(members, activity, USD_THRESHOLD)!
         const ctx = {
           members: members.map((m) => ({ ...m, name: m.id, removed: false })),
         } as unknown as SettleContext
