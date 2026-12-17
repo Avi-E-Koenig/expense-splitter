@@ -7,7 +7,8 @@ import { manageOutcomeOfError, type ManageOutcome } from '@/lib/groups/manage'
 import { createActionClient } from '@/lib/supabase/server'
 
 /**
- * Group, member and category management (#16, #14, #19): one server action per RPC, each one
+ * Group, member and category management (#16, #14, #19), and leaving a
+ * group (#117): one server action per RPC, each one
  * call as the signed-in user. Ownership, limits and names are the
  * database's to check (docs/ledger-writes.md, "Groups and members");
  * `expectedUserId` only guards against a stale page signed in as someone
@@ -51,6 +52,12 @@ export interface UpdateGroupArgs {
   p_currency: string
 }
 export interface DeleteGroupArgs {
+  p_group_id: string
+  p_request_id: string
+  p_expected_revision: string
+}
+/** #117: the revision the leave confirm showed (it names the balance). */
+export interface LeaveGroupArgs {
   p_group_id: string
   p_request_id: string
   p_expected_revision: string
@@ -108,6 +115,11 @@ const SHAPES = {
     p_currency: 'text',
   },
   delete_group: {
+    p_group_id: 'uuid',
+    p_request_id: 'uuid',
+    p_expected_revision: 'revision',
+  },
+  leave_group: {
     p_group_id: 'uuid',
     p_request_id: 'uuid',
     p_expected_revision: 'revision',
@@ -180,7 +192,8 @@ function isResult(rpc: Rpc, v: unknown): v is ManageResult {
   const memberOp =
     rpc.endsWith('_member') ||
     rpc === 'create_group' ||
-    rpc === 'set_member_email'
+    rpc === 'set_member_email' ||
+    rpc === 'leave_group'
   const categoryOp = rpc.endsWith('_category')
   return (
     typeof r.group_id === 'string' &&
@@ -266,6 +279,13 @@ export async function deleteGroupAction(
   args: DeleteGroupArgs,
 ) {
   return run('delete_group', expectedUserId, args)
+}
+
+export async function leaveGroupAction(
+  expectedUserId: string,
+  args: LeaveGroupArgs,
+) {
+  return run('leave_group', expectedUserId, args)
 }
 
 export async function addMemberAction(
