@@ -581,21 +581,45 @@ describe('DeleteGroup', () => {
     expect(replace).toHaveBeenCalledWith('/groups/other')
   })
 
-  it('a close event mid-delete keeps the confirm for its answer', async () => {
+  it('a native close mid-delete reopens the confirm for its answer', async () => {
     let answer!: (v: unknown) => void
     action.deleteGroupAction.mockReturnValue(new Promise((r) => (answer = r)))
     render(<DeleteGroup {...props} settled />)
     await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
     await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+    // The browser closes it anyway (Chrome lets a repeated Escape through
+    // a prevented cancel), then fires close.
     act(() => {
+      dialog.close()
       dialog.dispatchEvent(new Event('close'))
     })
+    expect(dialog.open).toBe(true)
     await act(async () => answer({ status: 'unknown' }))
-    // Still the open confirm: the unconfirmed delete can be retried.
+    // The unconfirmed answer is shown, and the delete can be retried.
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(
+      within(dialog).getByText(/couldn.t confirm that change/),
+    ).toBeVisible()
     expect(
       within(dialog).getByRole('button', { name: 'Delete group' }),
     ).toBeEnabled()
+  })
+
+  it('a change mid-delete, then no answer: the notice says it is unconfirmed', async () => {
+    let fail!: (e: unknown) => void
+    action.deleteGroupAction.mockReturnValue(
+      new Promise((_, reject) => (fail = reject)),
+    )
+    const { rerender } = render(<DeleteGroup {...props} settled />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete group' }))
+    rerender(<DeleteGroup {...props} settled ledgerRevision="18" />)
+    await act(async () => fail(new TypeError('Failed to fetch')))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const notice = screen.getByText(/^The group changed since you opened/)
+    expect(notice).toHaveTextContent(/couldn.t confirm that change/)
+    expect(notice).toHaveFocus()
   })
 
   it('once the delete is answered, Escape and Cancel work again', async () => {

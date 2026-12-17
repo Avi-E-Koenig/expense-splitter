@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { deleteGroupAction } from '../../manage-actions'
-import { card, secondary, useWrite, WriteStatus } from './ui'
+import { card, secondary, UNCONFIRMED, useWrite, WriteStatus } from './ui'
 
 const danger =
   'min-h-11 rounded-md bg-error px-5 font-semibold text-white disabled:opacity-60 dark:text-bg-primary'
@@ -115,7 +115,11 @@ export function DeleteGroup({
         className="text-sm empty:hidden"
       >
         {changed
-          ? 'The group changed since you opened the confirmation. Check the latest, then delete again if it’s still what you want.'
+          ? `The group changed since you opened the confirmation.${
+              // A delete in flight then went unanswered: the confirm that
+              // would have said so is closed, so this says it instead.
+              write.unconfirmed ? ` ${UNCONFIRMED}` : ''
+            } Check the latest, then delete again if it’s still what you want.`
           : ''}
       </p>
       {settled ? (
@@ -144,7 +148,10 @@ export function DeleteGroup({
           if (write.pending) e.preventDefault()
         }}
         onClose={() => {
-          if (!write.pending) setConfirming(null)
+          // The browser can close it despite the prevented cancel (Chrome
+          // lets a repeated Escape through): reopen it for the answer.
+          if (write.pending) dialog.current?.showModal()
+          else setConfirming(null)
         }}
         className="m-auto max-w-md rounded-xl border border-border bg-surface p-6 text-text-primary backdrop:bg-black/50"
       >
