@@ -74,8 +74,14 @@ export interface ExpenseItem {
   amount: bigint
   currency: CurrencyCode
   groupAmount: bigint
-  /** Exact decimal text: 1 currency = fxRate group currency. */
+  /**
+   * Exact decimal text: 1 currency = fxRate fxQuote. groupAmount is in the
+   * CURRENT group currency (#20: composed after a rebase); fxQuote is the
+   * group currency the row was saved against, which differs after one.
+   */
   fxRate: string
+  /** #20: the group currency at save time; absent from older reads. */
+  fxQuote?: CurrencyCode
   /**
    * Where the rate came from and how fresh it was when saved (#12).
    * Absent on an optimistic row (#11's overlay): no badge.
@@ -100,8 +106,10 @@ export interface SettlementItem {
   amount: bigint
   currency: CurrencyCode
   groupAmount: bigint
-  /** 1 currency = fxRate group currency (#12); absent from older reads. */
+  /** 1 currency = fxRate fxQuote (#12); absent from older reads. */
   fxRate?: string | null
+  /** #20: the group currency at save time; absent from older reads. */
+  fxQuote?: CurrencyCode
   fx?: RowFx
   note: string | null
 }
@@ -255,6 +263,7 @@ export function parseExpenseRow(value: unknown): ExpenseItem {
     currency: currency(row, 'currency'),
     groupAmount: amount(row, 'group_amount_minor'),
     fxRate: text(row, 'fx_rate'),
+    ...('fx_quote_ccy' in row && { fxQuote: currency(row, 'fx_quote_ccy') }),
     fx: rowFx(row),
     splitType: splitType as ExpenseItem['splitType'],
     recurring: optionalText(row, 'recurring_badge'),
@@ -278,6 +287,7 @@ export function parseSettlementRow(value: unknown): SettlementItem {
     currency: currency(row, 'currency'),
     groupAmount: amount(row, 'group_amount_minor'),
     fxRate: 'fx_rate' in row ? optionalText(row, 'fx_rate') : null,
+    ...('fx_quote_ccy' in row && { fxQuote: currency(row, 'fx_quote_ccy') }),
     fx: rowFx(row),
     note: optionalText(row, 'note'),
   }

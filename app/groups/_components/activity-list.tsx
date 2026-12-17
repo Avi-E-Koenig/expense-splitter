@@ -281,11 +281,13 @@ function ExpenseRow({
             {excluded.map((m) => name(members, m.id)).join(', ')}
           </p>
         )}
-        {foreign && (
+        {/* #20: the rate is against the currency it was saved in; a row in
+            a former group currency (rate 1) has none to show. */}
+        {foreign && item.currency !== (item.fxQuote ?? group.currency) && (
           <RateLine
             locale={locale}
             from={item.currency}
-            to={group.currency}
+            to={item.fxQuote ?? group.currency}
             rate={item.fxRate}
             fx={item.fx}
           />
@@ -328,15 +330,17 @@ function SettlementRow({
           <Day day={item.occurredOn} />
           {foreignSettlement && item.fx?.staleAtSave && <OutdatedBadge />}
         </span>
-        {foreignSettlement && item.fxRate && (
-          <RateLine
-            locale={locale}
-            from={item.currency}
-            to={group.currency}
-            rate={item.fxRate}
-            fx={item.fx}
-          />
-        )}
+        {foreignSettlement &&
+          item.fxRate &&
+          item.currency !== (item.fxQuote ?? group.currency) && (
+            <RateLine
+              locale={locale}
+              from={item.currency}
+              to={item.fxQuote ?? group.currency}
+              rate={item.fxRate}
+              fx={item.fx}
+            />
+          )}
         {item.note && (
           <span className="mt-1 block text-sm text-text-secondary">
             {item.note}

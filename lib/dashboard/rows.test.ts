@@ -112,6 +112,24 @@ describe('amounts arrive as text', () => {
     })
   })
 
+  it('keeps the currency a row’s rate is quoted in (#20), tolerating an older read', () => {
+    expect(
+      parseExpenseRow({ ...expenseRow, fx_quote_ccy: 'USD' }),
+    ).toMatchObject({ fxRate: '0.0067', fxQuote: 'USD' })
+    expect(
+      parseSettlementRow({
+        ...settlementRow,
+        fx_rate: '1',
+        fx_quote_ccy: 'USD',
+      }),
+    ).toMatchObject({ fxRate: '1', fxQuote: 'USD' })
+    expect(parseExpenseRow(expenseRow).fxQuote).toBeUndefined()
+    expect(parseSettlementRow(settlementRow).fxQuote).toBeUndefined()
+    expect(() =>
+      parseExpenseRow({ ...expenseRow, fx_quote_ccy: 'XXX' }),
+    ).toThrow()
+  })
+
   it('parses a row’s rate provenance, tolerating an older read (#12)', () => {
     const fx = {
       fx_source: 'market',
