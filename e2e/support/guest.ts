@@ -29,8 +29,6 @@ export interface DashboardGuests {
   /** The multi-currency spec (#12): one per test. */
   fxers: Guest[]
   rebasers: Guest[]
-  /** The cross-engine keyboard spec (#22): Chromium, Firefox, WebKit. */
-  keyboard: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */

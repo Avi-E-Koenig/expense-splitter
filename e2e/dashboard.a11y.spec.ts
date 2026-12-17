@@ -150,6 +150,14 @@ test('375px: every control is a 44px touch target (spec 123)', async ({
     page.getByRole('region', { name: 'Member balances' }),
   ).toBeVisible()
   expect(await smallTargets(page), 'the group page').toEqual([])
+  // The skip link is left out above while hidden: focused, it's a target.
+  const skip = page.getByRole('link', { name: 'Skip to content' })
+  await skip.focus()
+  await expect(skip).toBeFocused()
+  const box = (await skip.boundingBox())!
+  expect(box.width, 'skip link width').toBeGreaterThanOrEqual(44)
+  expect(box.height, 'skip link height').toBeGreaterThanOrEqual(44)
+  await skip.blur()
   await expandEverything(page)
   expect(await smallTargets(page), 'rows and the group list open').toEqual([])
   await page.locator('#add-expense-button-mobile').click()

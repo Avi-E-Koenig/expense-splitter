@@ -40,8 +40,6 @@ setup('seed the dashboard guests', async () => {
   for (let i = 0; i < FXERS; i++) fxers.push(await seededGuest())
   const rebasers = []
   for (let i = 0; i < REBASERS; i++) rebasers.push(await seededGuest())
-  const keyboard = []
-  for (let i = 0; i < KEYBOARD; i++) keyboard.push(await seededGuest())
   await seedFxSnapshots()
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
@@ -52,7 +50,6 @@ setup('seed the dashboard guests', async () => {
     splitters,
     fxers,
     rebasers,
-    keyboard,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -64,11 +61,8 @@ setup('seed the dashboard guests', async () => {
   renameSync(temp, DASHBOARD_GUESTS)
 })
 
-/**
- * One per test in dashboard-add-expense.spec.ts; the last (index 7) is
- * dashboard-perf.spec.ts's entry timing (#22).
- */
-const WRITERS = 8
+/** One per test in dashboard-add-expense.spec.ts. */
+const WRITERS = 7
 /** One per test in dashboard-edit.spec.ts (#11). */
 const EDITORS = 8
 /** One per test in dashboard-settle.spec.ts and dashboard-suggestions.spec.ts (the last). */
@@ -79,8 +73,6 @@ const SPLITTERS = 3
 const FXERS = 8
 /** #20's currency-change spec: each test rebases its own guest's group. */
 const REBASERS = 3
-/** dashboard-keyboard.spec.ts (#22): one per engine, since it writes. */
-const KEYBOARD = 3
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)
