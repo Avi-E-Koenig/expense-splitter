@@ -8,6 +8,12 @@
 -- still sum to zero, and the owner can still add expenses for it and
 -- settle it. With the email cleared, claim_member_links can't link it
 -- again; only the owner setting an email (set_member_email) can.
+-- Leaving also cancels any pending invite to the caller's own address in
+-- that group (another unlinked row with it): the claim skips such a row
+-- only while the caller is a member, so it would relink them at once. The
+-- caller's auth row is read FOR SHARE before the group lock, the claim's
+-- order. Any address counts, verified or not: an unverified one would
+-- link as soon as it was confirmed.
 --
 -- The owner can't leave (OWNER_CANNOT_LEAVE): ownership passes only when
 -- the owner's account is deleted (#28), or the group is deleted.
@@ -43,6 +49,7 @@ declare
   hash text;
   replay jsonb;
   v_member uuid;
+  addr text;
   revision bigint;
   result jsonb;
 begin
@@ -56,6 +63,13 @@ begin
   if p_expected_revision collate "C" !~ '^(0|[1-9][0-9]{0,17})$' then
     raise exception 'INVALID_REVISION' using errcode = '22023';
   end if;
+
+  -- The caller's address, normalized, held to commit: the claim's lock
+  -- order (the auth row before the group lock), and the address can't
+  -- change between this read and the commit.
+  select public.normalize_member_email(u.email) into addr
+    from auth.users u where u.id = uid
+     for share;
 
   perform public.lock_group_ledger(p_group_id);
 
@@ -97,6 +111,14 @@ begin
    where m.group_id = p_group_id and m.user_id = uid
      and m.removed_at is null
   returning m.id into v_member;
+  -- Cancel any pending invite to the caller's address in this group: the
+  -- claim skips it only while the caller is a member, so it would link
+  -- them straight back on their next claim (or a claim already waiting
+  -- on the lock). Leaving means no relink until the owner invites again.
+  if addr is not null then
+    update public.members m set email = null
+     where m.group_id = p_group_id and m.email = addr and m.user_id is null;
+  end if;
   revision := public.bump_revision(p_group_id);
 
   result := jsonb_build_object(

@@ -383,3 +383,96 @@ describe('leave_group', () => {
     expect((await row(memberId)).user_id).toBe(who.id)
   })
 })
+
+// GPT on #155: a pending invite to the leaver's address elsewhere in the
+// group would link them straight back on their next claim (the redirect
+// to /groups runs one). Leaving cancels it.
+describe('leave_group cancels a pending invite to the leaver', () => {
+  /** Kai linked to one row, and a second row invited at Kai's address. */
+  async function invitedTwice() {
+    const linked = await linkedGroup()
+    const added = await rpc(linked.owner, 'add_member', {
+      p_group_id: linked.g.group_id,
+      p_request_id: randomUUID(),
+      p_name: 'Kai again',
+      p_avatar_color: '#14B8A6',
+      p_email: linked.who.email,
+    })
+    expect(added.status).toBe(200)
+    const second = (added.body as { member_id: string }).member_id
+    // The claim skips it while Kai is in the group: the invite stays.
+    expect((await rpc(linked.who, 'claim_member_links', {})).body).toEqual([])
+    expect((await row(second)).email).toBe(linked.who.email)
+    return { ...linked, second }
+  }
+
+  it('the claim after leaving (the /groups redirect) links nothing', async () => {
+    const { who, g, second } = await invitedTwice()
+    const before = BigInt(await revision(g.group_id))
+    const res = await leave(who, g.group_id, before.toString())
+    expect(res.status).toBe(200)
+    // One bump for the leave and the cancelled invite together.
+    expect(BigInt(await revision(g.group_id))).toBe(before + 1n)
+    expect(await row(second)).toMatchObject({ user_id: null, email: null })
+    expect((await rpc(who, 'claim_member_links', {})).body).toEqual([])
+    expect(await groupIds(who)).not.toContain(g.group_id)
+  })
+
+  it('a claim waiting on the group lock links nothing once the leave commits', async () => {
+    const { who, g, second } = await invitedTwice()
+    const tx = await userTransaction(who)
+    let claiming: ReturnType<typeof rpc> | undefined
+    try {
+      await tx.query('select public.leave_group($1, $2, $3)', [
+        g.group_id,
+        randomUUID(),
+        await revision(g.group_id),
+      ])
+      claiming = rpc(who, 'claim_member_links', {})
+      expect(await blockedOnAdvisoryLock('claim_member_links')).toBe(true)
+      await tx.done('commit')
+    } catch (e) {
+      await tx.done('rollback').catch(() => {})
+      throw e
+    }
+    expect((await claiming!).body).toEqual([])
+    expect(await row(second)).toMatchObject({ user_id: null, email: null })
+    expect(await groupIds(who)).not.toContain(g.group_id)
+  })
+
+  it('leaves invites to other addresses and other groups alone', async () => {
+    const { owner, who, g } = await invitedTwice()
+    const otherAddress = `other-${randomUUID()}@example.test`
+    const kept = await rpc(owner, 'add_member', {
+      p_group_id: g.group_id,
+      p_request_id: randomUUID(),
+      p_name: 'Someone else',
+      p_avatar_color: '#14B8A6',
+      p_email: otherAddress,
+    })
+    expect(kept.status).toBe(200)
+    const elsewhere = await newGroup(owner, { p_name: 'Elsewhere' })
+    const there = await rpc(owner, 'add_member', {
+      p_group_id: elsewhere.group_id,
+      p_request_id: randomUUID(),
+      p_name: 'Kai',
+      p_avatar_color: '#14B8A6',
+      p_email: who.email,
+    })
+    expect(there.status).toBe(200)
+    expect(
+      (await leave(who, g.group_id, await revision(g.group_id))).status,
+    ).toBe(200)
+    expect(
+      (await row((kept.body as { member_id: string }).member_id)).email,
+    ).toBe(otherAddress)
+    // The invite in another group still links, as an owner intended.
+    expect((await rpc(who, 'claim_member_links', {})).body).toEqual([
+      {
+        group_id: elsewhere.group_id,
+        group_name: 'Elsewhere',
+        member_id: (there.body as { member_id: string }).member_id,
+      },
+    ])
+  })
+})

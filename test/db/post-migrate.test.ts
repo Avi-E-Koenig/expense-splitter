@@ -1229,6 +1229,19 @@ describe('post-migrate checks', () => {
       /leave_group lost .* or keeps the email/,
     ],
     [
+      'leave_group keeping a pending invite to the leaver',
+      LEAVE.replace(
+        'set email = null\n     where m.group_id = p_group_id and m.email = addr',
+        'set email = m.email\n     where m.group_id = p_group_id and m.email = addr',
+      ),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
+      'leave_group reading the auth row without holding it',
+      LEAVE.replace('     for share;\n', '     ;\n'),
+      /leave_group lost .* or keeps the email/,
+    ],
+    [
       'leave_group letting the owner leave',
       LEAVE.replace("raise exception 'OWNER_CANNOT_LEAVE'", "raise notice 'X'"),
       /leave_group lost .* or keeps the email/,

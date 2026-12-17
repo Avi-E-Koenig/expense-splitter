@@ -2,7 +2,7 @@
 
 A group owner can attach an email to a member. When someone signs in with that email, **verified**, the member is linked to their account, and the group appears in their sidebar. Avi's decisions (2026-12-16, [#19](https://github.com/Avi-E-Koenig/expense-splitter/issues/19#issuecomment-7771666262)):
 
-- **D1, auto-link:** there is no accept step. Linking happens on the invitee's next request to a `/groups` page. An invitee can leave: #117, `leave_group` ([ledger-writes.md](ledger-writes.md#leaving-a-group-117)).
+- **D1, auto-link:** there is no accept step. Linking happens on the invitee's next request to a `/groups` page. An invitee can leave: #117, `leave_group` ([ledger-writes.md](ledger-writes.md#leaving-a-group-117)). Leaving also cancels any pending invite to your email in that group; the owner can re-invite.
 - **D2, no email is sent:** everything happens in the app. None of Auth's email budget is used, and nothing reveals which addresses have accounts.
 - **D3, the owner never sees the raw email again:** the UI shows "Invite pending" and a "Change email" action.
 
