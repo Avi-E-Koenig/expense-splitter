@@ -110,7 +110,11 @@ Spec 130 asks for the group page in under 3 s. `e2e/dashboard-perf.spec.ts › "
 
 **Under 3 s in every run, with at least 0.8 s to spare.** This is a CI runner with simulated throttling, not a phone, so it's indicative. TTFB is one throttled round trip on a local server: a hosted deployment adds its own server time.
 
-**The throttled CLS isn't asserted**, and it depends on the machine's fonts. The unthrottled test above is the layout-shift guard. Throttled, the web font arrives about when the dashboard paints. Next's fallback for Manrope is metric-adjusted Arial (`local(Arial)`), and a Linux machine without Arial falls back to the wider DejaVu Sans instead. In that font, a guest's header ("Expense Splitter", "Save your demo" and the theme toggle) doesn't fit 375px and wraps to two lines. When Manrope arrives it fits on one again, and the page below moves up about 33px: CLS 0.06 to 0.18 across the three CI runs on Ubuntu, and 0.18 locally, depending on how far apart the font and the dashboard paint. A device with Arial (Windows, macOS, iOS) gets the adjusted fallback and no wrap. Android has no Arial either, and its fallback is Roboto, which is narrower than DejaVu Sans; whether its header wraps at 375px wasn't measured. Until #22, a second shift added to this one: the header's account placeholder sat about 8px taller than the link that replaced it (fixed in #22).
+| run (#168, CI) | LCP     | dashboard | FCP     | TTFB   | CLS    |
+| -------------- | ------- | --------- | ------- | ------ | ------ |
+| 1              | 1684 ms | 1744 ms   | 1684 ms | 565 ms | 0.0005 |
+
+**The throttled CLS is asserted below 0.1** (#168). Throttled, the web font arrives about when the dashboard paints, so the fallback has to take the same space. Next's `local(Arial)` fallback for Manrope only applies where Arial is installed: on CI's Linux (and likely Android) the wider system font wrapped a guest's header at 375px, which gave CLS 0.06–0.18 in the #22 runs above. `app/globals.css` now declares its own metric-matched fallback faces (regular and bold, `size-adjust` and ascent/descent overrides from next/font's formula) over Arial, Liberation Sans, Arimo, Helvetica and Roboto, and `app/fonts.ts` turns off next/font's own.
 
 ### Entry to confirmation
 
