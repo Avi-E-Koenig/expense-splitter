@@ -91,6 +91,20 @@ describe('body', () => {
     }
   })
 
+  it('an unexpected status shows code and message only as a pair', () => {
+    const secret = 'eyJ-secret-token'
+    for (const b of [
+      { message: secret },
+      { code: 'P0001' },
+      { code: 7, message: secret },
+      { code: 'P0001', message: 7 },
+    ]) {
+      expect(() => body('ok', { status: 500, body: b }, preview)).toThrow(
+        new Error('ok: HTTP 500, expected 200'),
+      )
+    }
+  })
+
   it('authSession needs a non-empty token and user id', () => {
     const ok = { access_token: 't', user: { id: 'u' } }
     expect(authSession(ok)).toBe(true)

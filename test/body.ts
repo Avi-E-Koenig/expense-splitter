@@ -154,15 +154,18 @@ export function body<T>(
   return valid(helper, res.body, shape)
 }
 
-/** A Postgres error's string `code` and `message`; nothing else. */
+/**
+ * A Postgres error's `code` and `message`, only when both are strings: a
+ * lone `message` could be any text the body carried, so it is not shown.
+ */
 function errorText(value: unknown): string {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return ''
   }
-  return ['code', 'message']
-    .map((k) => (value as Record<string, unknown>)[k])
-    .filter((v): v is string => typeof v === 'string')
-    .join(' ')
+  const { code, message } = value as Record<string, unknown>
+  return typeof code === 'string' && typeof message === 'string'
+    ? `${code} ${message}`
+    : ''
 }
 
 /** `value` checked against `shape`, or an error naming `helper`. */
