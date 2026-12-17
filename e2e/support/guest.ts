@@ -28,6 +28,7 @@ export interface DashboardGuests {
   splitters: Guest[]
   /** The multi-currency spec (#12): one per test. */
   fxers: Guest[]
+  rebasers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */
