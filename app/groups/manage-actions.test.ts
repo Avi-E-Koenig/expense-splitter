@@ -60,6 +60,12 @@ const cases = [
     { ...groupResult, deleted: true },
   ],
   [
+    'leaveGroupAction',
+    'leave_group',
+    { p_group_id: GROUP, p_request_id: REQ, p_expected_revision: '3' },
+    memberResult,
+  ],
+  [
     'addMemberAction',
     'add_member',
     {

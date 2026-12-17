@@ -72,6 +72,18 @@ That change kept the hash at `v: 1` on purpose. For input whose edge whitespace 
 - **Removal** needs a zero net, read after the lock (`BALANCE_NOT_ZERO`, with detail = the net). It is never the owner's own member (`OWNER_MEMBER`; ownership transfer is #28). A removed member keeps their name in history and their row in `group_balances`. A removed linked user loses access. Removed members are refused only as the payer or participants of new expenses: a settlement can still involve them (#9).
 - **Currency** changes through `update_group` only while the group has no expenses or settlements (`CURRENCY_LOCKED`). After that it is a rebase (#20: `rebase_group_currency`, contract in [fx.md](fx.md) §9, operation `rebase_group_currency`).
 
+## Leaving a group: #117
+
+`…20261217120000_leave_group.sql` adds `leave_group(p_group_id, p_request_id, p_expected_revision)`, the way out of a group an owner linked you to by email (#19's auto-link has no accept step). Avi's decisions (2026-12-17, [#117](https://github.com/Avi-E-Koenig/expense-splitter/issues/117)):
+
+- **Any balance.** Leaving only unlinks: the caller's member row gets `user_id = null` and `email = null`. It keeps its id, name, colour and history, and stays **active** (`removed_at` untouched), so it is an ordinary name-only member: the debts stay on it, the nets still sum to zero, and the owner can still add expenses for it or settle it.
+- **No relink.** The email is cleared, so `claim_member_links` can't link the row again. (The claim already clears it when it links, and `set_member_email` refuses a linked row, so this guards against a row that got an email some other way.) Only the owner setting an email again (`set_member_email`) lets the same person link back. Leaving also cancels any **pending invite** to the caller's own address in that group (another unlinked row with it, verified or not): the claim skips such a row only while the caller is a member, so it would otherwise link them straight back on their next claim, which the redirect to `/groups` runs. The caller's auth row is read `FOR SHARE` before the group lock, the claim's order, so the address can't change mid-leave.
+- **The owner can't leave** (`OWNER_CANNOT_LEAVE`): ownership passes only on account deletion (#28), or the owner deletes the group.
+- **Order.** Arguments (`NULL_INPUT`, `INVALID_REVISION`); the group lock; the caller's **own** leave is replayed **before** the membership check, but only on an exact match (operation `leave_group`, `created_by = uid`, the same request id and hash), as for `delete_group`, because a leave ends the membership that check looks for; then `NOT_A_MEMBER` (a removed member has already lost access); then the usual receipt lookup (someone else's key: `IDEMPOTENCY_CONFLICT`); then `OWNER_CANNOT_LEAVE`; then the revision.
+- **The confirmed revision.** The confirm shows the caller's balance, so the call names the revision it was shown at: a different one is `STALE_REVISION` (detail = the current one), as for `delete_group` and `delete_category`.
+- **Receipt** `leave_group` in `ledger_receipts`; hash `{op: 'leave_group', v: 1, actor, group, revision}`. One revision bump. Result: `{group_id, member_id, replayed, ledger_revision}`.
+- Only the one group lock, so it composes with #28's lock order (docs/members-email.md rule 7).
+
 ## Custom categories: #72
 
 `…200007_category_writes.sql` adds `create_category` and `delete_category`, the DB half of #14. Each follows the rules above. Any active member manages categories, guests included: they are not owner-managed.

@@ -314,6 +314,7 @@ begin
             'public.restore_member(uuid, uuid, uuid)'::regprocedure,
             'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
             'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+            'public.leave_group(uuid, uuid, text)'::regprocedure,
             'public.create_category(uuid, uuid, text, text)'::regprocedure,
             'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
             'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
@@ -344,6 +345,7 @@ begin
                'public.restore_member(uuid, uuid, uuid)'::regprocedure,
                'public.rename_member(uuid, uuid, uuid, text)'::regprocedure,
                'public.remove_member(uuid, uuid, uuid)'::regprocedure,
+               'public.leave_group(uuid, uuid, text)'::regprocedure,
                'public.create_category(uuid, uuid, text, text)'::regprocedure,
                'public.delete_category(uuid, uuid, uuid, text)'::regprocedure,
                'public.update_expense(uuid, uuid, integer, uuid, text, text, uuid, uuid[], date, uuid, text, text, text, text[], text)'::regprocedure,
@@ -1305,6 +1307,33 @@ begin
     raise exception 'rebase: composition smoke failed';
   end if;
   raise notice 'rebase: audit table, 7 functions, composed balances, smoke OK';
+end
+$$;
+
+-- #117: leave a group. One overload, a volatile definer. In order: the
+-- lock, the caller's own receipt (a leave ends the membership the check
+-- looks for), the membership check, the owner refusal, the confirmed
+-- revision, then the unlink, which clears the email too so the next claim
+-- can't relink the row, and cancels any pending invite to the caller's
+-- address in the group. The caller's auth row is read before the group
+-- lock (the claim's order).
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = 'leave_group';
+  if n <> 1 then
+    raise exception 'leave group: % overloads, expected 1', n;
+  end if;
+  if (select p.provolatile from pg_catalog.pg_proc p
+       where p.oid = 'public.leave_group(uuid, uuid, text)'::regprocedure) <> 'v'
+     or (select p.prosrc from pg_catalog.pg_proc p
+          where p.oid = 'public.leave_group(uuid, uuid, text)'::regprocedure)
+        not like '%from auth.users u where u.id = uid%for share;%perform public.lock_group_ledger(p_group_id);%x.operation = ''leave_group'' and x.created_by = uid%x.request_hash = hash;%perform public.authorize_group(p_group_id, uid, false);%group_receipt(%OWNER_CANNOT_LEAVE%STALE_REVISION%set user_id = null, email = null%m.removed_at is null%set email = null%m.email = addr and m.user_id is null%bump_revision(p_group_id)%' then
+    raise exception 'leave group: leave_group lost its lock/receipt/owner/revision order or keeps the email';
+  end if;
+  raise notice 'leave group: one definer, lock-receipt-authorize order, email cleared OK';
 end
 $$;
 

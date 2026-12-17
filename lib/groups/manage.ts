@@ -136,6 +136,8 @@ const MESSAGES: Record<string, { message: string; field?: ManageField }> = {
   ANONYMOUS_USER: {
     message: 'Sign up to add members by email.',
   },
+  // #117, leave a group.
+  OWNER_CANNOT_LEAVE: { message: 'The group’s owner can’t leave it.' },
 }
 
 /**
@@ -176,6 +178,8 @@ export const RPC_REFUSALS = new Set([
   'MEMBER_ACCOUNT_DELETED',
   'MEMBER_REMOVED',
   'ANONYMOUS_USER',
+  // #117 (20261217120000_leave_group.sql).
+  'OWNER_CANNOT_LEAVE',
 ])
 
 /**

@@ -19,6 +19,10 @@ import { CategoriesManager } from '../../_components/manage/categories-manager'
 import { CurrencyHistory } from '../../_components/manage/currency-history'
 import { CurrencyRebase } from '../../_components/manage/currency-rebase'
 import { DeleteGroup } from '../../_components/manage/delete-group'
+import {
+  LeaveGroup,
+  type LeaveBalance,
+} from '../../_components/manage/leave-group'
 import { GroupDetailsForm } from '../../_components/manage/group-details-form'
 import { ReadOnlySettings } from '../../_components/manage/read-only-settings'
 import {
@@ -104,6 +108,18 @@ async function Settings({
   const settled =
     balances !== null && members.every((m) => balances.get(m.id)?.net === 0n)
   const next = groups.find((g) => g.id !== id)
+  // Leaving (#117): the confirm states the viewer's own balance.
+  const you = members.find((m) => m.isYou)
+  const yourNet = you ? balances?.get(you.id)?.net : undefined
+  const leaveBalance: LeaveBalance =
+    yourNet === undefined
+      ? null
+      : yourNet === 0n
+        ? { tone: 'settled' }
+        : {
+            tone: yourNet < 0n ? 'owe' : 'owed',
+            amount: money(yourNet, group.currency, locale),
+          }
   // The delete confirm's counts: from the snapshot's full activity, at
   // the revision the delete will name (expensesByCategory).
   const byName = expensesByCategory(activity)
@@ -177,6 +193,12 @@ async function Settings({
           <ReadOnlySettings group={group} members={managed} />
           {history}
           {categoriesManager}
+          <LeaveGroup
+            userId={userId}
+            group={group}
+            ledgerRevision={dashboard.ledgerRevision}
+            balance={leaveBalance}
+          />
         </>
       )}
     </div>
