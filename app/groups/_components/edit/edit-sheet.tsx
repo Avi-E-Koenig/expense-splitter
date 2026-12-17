@@ -462,8 +462,9 @@ function EditForm({ item }: { item: ExpenseItem }) {
       outcome.status === 'saved' ? outcome.result.version : undefined,
       ...(outcome.status === 'saved'
         ? [
-            // Saved at an epoch this page hasn't seen (a rebase in another
-            // tab): its amounts are in a currency the page can't name yet.
+            // Answered at another epoch than this page's (a rebase in
+            // another tab, or a committed edit replayed after one): its
+            // amounts are in a currency the page can't read them in.
             unseenEpoch(outcome.result)
               ? null
               : confirmedExpense(next, outcome.result, group),
@@ -537,13 +538,20 @@ function EditForm({ item }: { item: ExpenseItem }) {
    * currency, and, as when adding (docs/fx.md §7, story 73), what the
    * conversion came to when it differs from the preview.
    */
-  /** The answer is at a later epoch than this page's snapshot (#173). */
+  /** The answer is at another epoch than this page's snapshot, or unknown (#173). */
   function unseenEpoch(result: {
     fx_epoch?: number
     group_epoch?: number
+    replayed?: boolean
   }): boolean {
-    const epoch = result.group_epoch ?? result.fx_epoch
-    return epoch !== undefined && epoch > (ctx.currencyEpoch ?? 0)
+    const now = ctx.currencyEpoch ?? 0
+    // Any other epoch (#173): a committed edit replayed after a rebase
+    // answers in the currency of its own day, not the page's.
+    if (result.group_epoch !== undefined) return result.group_epoch !== now
+    // A replayed receipt from before group_epoch was returned: its day is
+    // unknown, so nothing is converted from it.
+    if (result.replayed) return true
+    return result.fx_epoch !== undefined && result.fx_epoch > now
   }
 
   function savedText(
@@ -555,6 +563,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
       fx_quote_ccy?: string
       fx_epoch?: number
       group_epoch?: number
+      replayed?: boolean
     },
     previewed: bigint | null,
   ): string {
@@ -616,17 +625,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
       conflictRef.current?.focus()
       return
     }
-    // Untouched since the unconfirmed send: the same request again.
-    // Reviewed since (#173): against the epoch reviewed now. The epoch
-    // isn't in the request hash, so a committed first send still replays.
+    // Untouched since the unconfirmed send: the same request again, always
+    // against the epoch reviewed now (#173), a request stored before the
+    // epoch was sent included, so the server's guard covers every retry.
+    // The epoch isn't in the request hash: a committed send still replays.
     if (sent && draft === sent.draft) {
-      const stale =
-        sent.args.p_expected_epoch !== undefined &&
-        sent.args.p_expected_epoch !== reviewed.epoch
-      void send(
-        stale ? { ...sent.args, p_expected_epoch: reviewed.epoch } : sent.args,
-        true,
-      )
+      void send({ ...sent.args, p_expected_epoch: reviewed.epoch }, true)
       return
     }
     // Edited (or new): validate BEFORE building a request from it.

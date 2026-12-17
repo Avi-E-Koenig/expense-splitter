@@ -1061,7 +1061,11 @@ describe('editing an expense', () => {
       name: /Suggested settlements/,
     }).textContent
     await user.click(await screen.findByRole('button', { name: 'Try again' }))
-    expect(actions.update).toHaveBeenCalledWith(ctx.userId, stored)
+    // Stored without an epoch; retried against the reviewed one (#173).
+    expect(actions.update).toHaveBeenCalledWith(ctx.userId, {
+      ...stored,
+      p_expected_epoch: 0,
+    })
     expect(yourBalance().textContent).toBe(before)
     expect(screen.getByTestId('settle-nets').textContent).toBe(nets)
     expect(
@@ -1541,7 +1545,10 @@ describe('review round 2', () => {
         expect(screen.getByLabelText('Amount')).toHaveValue('40.00'),
       )
       await user.click(screen.getByRole('button', { name: 'Try again' }))
-      expect(actions.update).toHaveBeenLastCalledWith(ctx.userId, v1Request)
+      expect(actions.update).toHaveBeenLastCalledWith(ctx.userId, {
+        ...v1Request,
+        p_expected_epoch: 0,
+      })
       const panel = await screen.findByRole('group', {
         name: 'Conflicting change',
       })
@@ -2401,6 +2408,186 @@ describe('editing the currency (#165, stories 86/88)', () => {
     expect(actions.update).toHaveBeenCalledWith(ctx.userId, {
       ...stored,
       p_expected_epoch: 1,
+    })
+  })
+
+  /*
+   * #173 round 3: retries across a currency change. A fake update_expense
+   * either replays a committed first send's receipt (its own day's epoch,
+   * or none on a legacy receipt) or writes now at the page's epoch. Each
+   * case asserts the epoch on the wire, the announcement, and whether the
+   * row is rebuilt from the answer or stays busy until the snapshot.
+   */
+  describe('retries across a currency change (#173 round 3)', () => {
+    const GBP = {
+      currency: 'GBP' as const,
+      epoch: 1,
+      rebases: [
+        { epoch: 1, from: 'USD' as const, to: 'GBP' as const, rate: '0.5' },
+      ],
+    }
+    const request = (epoch?: number) => ({
+      p_group_id: group.id,
+      p_request_id: id(81),
+      p_amount_minor: '3000',
+      p_currency: 'JPY',
+      p_payer_member_id: ALEX,
+      p_participant_ids: [ALEX, BEN],
+      p_occurred_on: '2024-03-10',
+      p_category_id: FOOD,
+      p_description: 'Izakaya!',
+      p_notes: null,
+      p_split_type: 'exact',
+      p_split_values: ['1000', '2000'],
+      p_expense_id: id(31),
+      p_expected_version: 1,
+      ...(epoch !== undefined && { p_expected_epoch: epoch }),
+    })
+    // The first send's receipt, from epoch 0 (USD): $21.00.
+    const receipt = (legacy: boolean) => {
+      const r: Record<string, unknown> = {
+        ...answer({ ledger_revision: '6', version: 2 }).result,
+        replayed: true,
+        ...(!legacy && { group_currency: 'USD', group_epoch: 0 }),
+      }
+      return r
+    }
+    // Written now, at the page's epoch (the kept rate composed).
+    const written = (epoch: number) =>
+      epoch === 0
+        ? {
+            ...answer({ version: 2 }).result,
+            group_currency: 'USD',
+            group_epoch: 0,
+          }
+        : {
+            ...answer({
+              version: 2,
+              effective_group_amount_minor: '1050',
+            }).result,
+            group_currency: 'GBP',
+            group_epoch: 1,
+          }
+
+    const CASES = (
+      [
+        'fresh',
+        'retry same epoch',
+        'retry after rebase',
+        'legacy retry',
+      ] as const
+    ).flatMap((kind) =>
+      (['committed', 'uncommitted'] as const).map((first) => ({ kind, first })),
+    )
+
+    it.each(CASES)('$kind × $first', async ({ kind, first }) => {
+      const user = userEvent.setup()
+      const rebased = kind === 'retry after rebase' || kind === 'legacy retry'
+      const page = rebased
+        ? GBP
+        : { currency: 'USD' as const, epoch: 0, rebases: [] }
+      const row = izakaya({ groupAmount: rebased ? 1050n : 2100n })
+      if (kind !== 'fresh') {
+        const stored = request(kind === 'legacy retry' ? undefined : 0)
+        localStorage.setItem(
+          `expense-splitter:edit-expense:${id(31)}:${ctx.userId}:${ctx.groupId}:${stored.p_request_id}`,
+          JSON.stringify({ userId: ctx.userId, args: stored, sentAt: 'x' }),
+        )
+      }
+      // The fake server: a committed first send replays; otherwise it
+      // writes now, at the page's epoch.
+      actions.update.mockImplementation(
+        async (_u: string, args: { p_expected_epoch?: number }) => {
+          if (args.p_expected_epoch !== page.epoch) {
+            return {
+              status: 'rebased',
+              epoch: page.epoch,
+              currency: page.currency,
+            }
+          }
+          return first === 'committed' && kind !== 'fresh'
+            ? { status: 'saved', result: receipt(kind === 'legacy retry') }
+            : { status: 'saved', result: written(page.epoch) }
+        },
+      )
+      nav.search = `edit=${id(31)}`
+      const { rerender } = render(
+        <Page
+          activity={[row]}
+          splitTypes={ALL}
+          currency={page.currency}
+          epoch={page.epoch}
+          rebases={page.rebases}
+        />,
+      )
+      if (kind === 'fresh') {
+        // A first send whose answer was lost, then the same request again.
+        actions.update.mockResolvedValueOnce({ status: 'unknown' })
+        await user.type(within(sheet()).getByLabelText('Description'), '!')
+        await user.click(
+          within(sheet()).getByRole('button', { name: 'Save changes' }),
+        )
+        await screen.findByText(/couldn't confirm the save/)
+        if (first === 'committed') {
+          actions.update.mockResolvedValueOnce({
+            status: 'saved',
+            result: receipt(false),
+          })
+        }
+      }
+      if (rebased) {
+        const notice = await screen.findByRole('group', {
+          name: 'Currency changed',
+        })
+        await user.click(
+          within(notice).getByRole('button', { name: 'Continue editing' }),
+        )
+      }
+      await user.click(
+        within(sheet()).getByRole('button', {
+          name: /^(Save changes|Try again)$/,
+        }),
+      )
+      // Always against the epoch reviewed now, legacy requests included.
+      expect(lastArgs()).toMatchObject({
+        p_request_id: kind === 'fresh' ? expect.any(String) : id(81),
+        p_expected_epoch: page.epoch,
+      })
+      // A receipt from another day (or of unknown day) names no
+      // conversion, and its row isn't rebuilt from it.
+      const foreignDay = first === 'committed' && rebased
+      await waitFor(() =>
+        expect(
+          document.querySelector('p.sr-only[aria-live="polite"][aria-atomic]'),
+        ).toHaveTextContent(
+          foreignDay
+            ? /^Saved changes to Izakaya!, ¥3,000\.$/
+            : rebased
+              ? 'Saved changes to Izakaya!, ¥3,000 (≈ £10.50).'
+              : 'Saved changes to Izakaya!, ¥3,000 (≈ $21.00).',
+        ),
+      )
+      nav.search = ''
+      rerender(
+        <Page
+          activity={[row]}
+          splitTypes={ALL}
+          currency={page.currency}
+          epoch={page.epoch}
+          rebases={page.rebases}
+        />,
+      )
+      if (foreignDay) {
+        await openRow(user, 'Izakaya')
+        expect(
+          screen.getByRole('button', { name: 'Edit Izakaya' }),
+        ).toBeDisabled()
+      } else {
+        await openRow(user, 'Izakaya!')
+        expect(
+          screen.getByRole('button', { name: 'Edit Izakaya!' }),
+        ).toBeEnabled()
+      }
     })
   })
 
