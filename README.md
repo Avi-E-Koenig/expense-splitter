@@ -35,6 +35,8 @@ A full-stack group expense app: log shared costs in any of 13 currencies, split 
 - [Accessibility](#accessibility)
 - [Release pipeline](#release-pipeline)
 - [What tripped us up](#what-tripped-us-up)
+- [What I learned](#what-i-learned)
+- [Continued development](#continued-development)
 - [Known limitations](#known-limitations)
 - [Local development](#local-development)
 - [AI collaboration](#ai-collaboration)
@@ -234,6 +236,20 @@ Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
 - **Writes whose outcome is unknown.** A save that times out may still have committed. Every ledger write carries a client request id and the database keeps a receipt per id. The receipt is checked before the expense's version, so the retry returns the first result instead of saving twice, even if the expense was edited or deleted in between.
 - **Dialogs with a save in flight.** Review kept finding races: a sheet that closed or reopened while its save was pending, a refusal message shown against a newer revision. Each became a rule (a pending write owns its form; refusals are keyed to the revision) with a test.
 - **Flaky end-to-end tests on a shared stack.** Specs that signed up guests while another spec counted them interfered, so `e2e/dashboard.setup.ts` now creates the shared guests before any test runs. A retry once hid a layout-shift regression by measuring a warmer page, so the perf spec runs with retries off.
+
+## What I learned
+
+- **Put each rule where it can't be skipped.** Validating money in the browser felt like enough until I listed what a modified client could send. Moving every financial write into Postgres functions behind RLS turned the UI into a preview, and let the tests call the database as a real user would.
+- **Exact money is a set of decisions, not a library.** Integer minor units, one rounding at a named point, and an independent reference to test against did more than a decimal type would have.
+- **Write races down as a table.** Concurrency bugs kept arriving one review round at a time until the tests listed the combinations (fresh or retried, committed or not, before or after a rebase). After that, review found design gaps rather than missed cases.
+- **Directing AI agents is a spec-and-review job.** The quality came from numbered stories traced to tests and a second model reviewing every pull request, not from the first draft of the code.
+
+## Continued development
+
+- Page the activity list in SQL, which first means computing balances and charts there ([#175](https://github.com/Avi-E-Koenig/expense-splitter/issues/175)).
+- Production monitoring: a scheduled synthetic check of the critical flows ([#169](https://github.com/Avi-E-Koenig/expense-splitter/issues/169)).
+- A scripted screen-reader pass.
+- After a guest signs up, ask whether to keep the demo groups ([#162](https://github.com/Avi-E-Koenig/expense-splitter/issues/162)), and limit amount decimals per currency as you type ([#163](https://github.com/Avi-E-Koenig/expense-splitter/issues/163)).
 
 ## Known limitations
 
