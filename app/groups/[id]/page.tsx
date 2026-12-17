@@ -340,6 +340,7 @@ function entryContext(
       name: memberName(m),
       order: m.sortOrder,
       active: !m.removed,
+      avatar: { name: m.name, color: m.color },
       accountDeleted: m.accountDeleted,
     })),
     categories: dashboard.categories,

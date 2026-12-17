@@ -14,6 +14,13 @@ export interface EntryMember {
   order: number
   active: boolean
   /**
+   * Their avatar (#89: the payer and participant chips): the plain name
+   * for the initials (`name` above may carry the deleted-account mark,
+   * whose "(" must not become an initial) and their colour. Optional:
+   * test contexts may leave it out; a chip without it shows the name only.
+   */
+  avatar?: { name: string; color: string }
+  /**
    * Their account was deleted (#28): still choosable, but not ticked in a
    * new expense's default split (Avi, 2026-12-16).
    */

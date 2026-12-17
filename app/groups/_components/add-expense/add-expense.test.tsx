@@ -165,6 +165,45 @@ describe('add expense', () => {
     expect(group).toHaveAccessibleDescription('2 of 3 selected')
   })
 
+  it('payer and participant chips show avatars; names stay the accessible names (spec 59, #89)', async () => {
+    const user = userEvent.setup()
+    const withAvatars: EntryContext = {
+      ...ctx,
+      members: [
+        { ...ctx.members[0], avatar: { name: 'Alex', color: '#1A2B6D' } },
+        { ...ctx.members[1], avatar: { name: 'Ben', color: '#FFD84D' } },
+        {
+          ...ctx.members[2],
+          name: 'Cara Diaz (deleted account)',
+          accountDeleted: true,
+          avatar: { name: 'Cara Diaz', color: '#2E7D32' },
+        },
+      ],
+    }
+    render(<Page context={withAvatars} />)
+    await user.click(screen.getByText(/Alex paid, split equally/))
+    const payer = screen.getByRole('group', { name: 'Paid by' })
+    const split = screen.getByRole('group', { name: 'Split equally between' })
+    for (const group of [payer, split]) {
+      const role = group === payer ? 'radio' : 'checkbox'
+      // The avatar is aria-hidden: the names are unchanged.
+      for (const name of ['Alex', 'Ben', 'Cara Diaz (deleted account)']) {
+        expect(within(group).getByRole(role, { name })).toBeInTheDocument()
+      }
+      const avatars = [...group.querySelectorAll('[aria-hidden="true"]')]
+      // Initials from the plain name, never the deleted-account mark.
+      expect(avatars.map((a) => a.textContent)).toEqual(['A', 'B', 'CD'])
+      // Black or white initials, whichever contrasts more (avatarTextColor).
+      expect(avatars.map((a) => (a as HTMLElement).style.color)).toEqual([
+        'rgb(255, 255, 255)',
+        'rgb(0, 0, 0)',
+        'rgb(255, 255, 255)',
+      ])
+    }
+    // The count announcement is unchanged.
+    expect(split).toHaveAccessibleDescription('2 of 3 selected')
+  })
+
   it('previews each share with the leftover cent to the payer', async () => {
     const user = userEvent.setup()
     render(<Page />)

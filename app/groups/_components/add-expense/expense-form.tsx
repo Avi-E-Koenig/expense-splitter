@@ -6,13 +6,14 @@ import { formatMoney } from '@/lib/money/format'
 import { amountMinor, draftCurrency } from '@/lib/expenses/draft'
 import type { DraftField } from '@/lib/expenses/types'
 import { CurrencySelect, RatePreview } from '../fx/rate-fields'
+import { Avatar } from '../money'
 import { useEntry } from './entry-provider'
 import { METHOD_LABEL, SplitMethod } from './split-method'
 
 const input =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-text-primary aria-invalid:border-error'
 const chip =
-  'inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm font-semibold has-checked:border-accent has-checked:bg-accent-subtle has-focus-visible:outline-2 has-focus-visible:outline-focus'
+  'inline-flex min-h-11 items-center gap-2 rounded-full border border-border ps-2 pe-4 text-sm font-semibold has-checked:border-accent has-checked:bg-accent-subtle has-focus-visible:outline-2 has-focus-visible:outline-focus'
 
 /**
  * The add-expense form. Fast path first (amount, description, Save);
@@ -216,6 +217,7 @@ export function ExpenseForm() {
                     onChange={() => e.setField('payerId', m.id)}
                     data-field={i === 0 ? 'payerId' : undefined}
                   />
+                  {m.avatar && <Avatar {...m.avatar} />}
                   {label(m)}
                 </label>
               ))}
@@ -261,6 +263,7 @@ export function ExpenseForm() {
                     }
                     data-field={i === 0 ? 'participantIds' : undefined}
                   />
+                  {m.avatar && <Avatar {...m.avatar} />}
                   {label(m)}
                 </label>
               ))}
