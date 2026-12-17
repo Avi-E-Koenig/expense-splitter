@@ -29,6 +29,8 @@ export interface Member {
   isYou: boolean
   /** The member belongs to an account (anyone's). */
   linked: boolean
+  /** That account's id (#20: who confirmed a currency change). */
+  userId?: string | null
   /** Their account was deleted (#28): the row is name-only for good. */
   accountDeleted: boolean
   /**
@@ -216,6 +218,7 @@ export function parseMemberRow(value: unknown, userId: string): Member {
     removed: optionalText(row, 'removed_at') !== null,
     isYou: optionalText(row, 'user_id') === userId,
     linked: optionalText(row, 'user_id') !== null,
+    userId: optionalText(row, 'user_id'),
     accountDeleted: flag(row, 'account_deleted'),
     invitePending: flag(row, 'invite_pending'),
   }

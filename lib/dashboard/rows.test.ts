@@ -194,6 +194,7 @@ describe('amounts arrive as text', () => {
       removed: false,
       isYou: true,
       linked: true,
+      userId: 'u1',
       accountDeleted: false,
       invitePending: false,
     })
