@@ -23,6 +23,8 @@ import type { Debt } from '@/lib/money/settle-types'
 import { ExpenseEntryProvider } from './add-expense/entry-provider'
 import {
   ActivityPagesProvider,
+  LOAD_FAILED,
+  REFRESH_WAIT_MS,
   PagedLedgerEdit,
   useActivityPages,
 } from './activity-pages'
@@ -180,7 +182,7 @@ action.mockImplementation(async (...args: unknown[]) => {
     after?: ActivityCursor
     through?: ActivityCursor
   }
-  const rows = now()
+  const rows = filtered(now(), args[2] as string)
   const page = activityPage(rows, request)
   return {
     status: 'ok',
@@ -191,23 +193,34 @@ action.mockImplementation(async (...args: unknown[]) => {
   }
 })
 
+/** The one filter the fake server knows: "payer=alex", Alex's expenses. */
+const ALEX_PAID = 'payer=alex'
+function filtered(rows: ActivityItem[], search: string): ActivityItem[] {
+  return search === ALEX_PAID
+    ? rows.filter((r) => r.kind === 'expense' && r.payerId === ALEX)
+    : rows
+}
+
 /** What the page renders at a revision: cached, so props are stable. */
-const snaps = new Map<number, ReturnType<typeof snapAt>>()
-function snapAt(rev: number) {
+const snaps = new Map<string, ReturnType<typeof snapAt>>()
+function snapAt(rev: number, search: string) {
   const rows = server.history.get(rev)!
-  const first = activityPage(rows, {})
+  const shown = filtered(rows, search)
+  const first = activityPage(shown, {})
   return {
     rev: String(rev),
+    search,
     first: first.items,
     hasMore: first.hasMore,
-    totals: activityTotals(rows),
+    totals: activityTotals(shown),
     ledger: ledgerSummary(rows),
     balances: balancesOf(rows),
   }
 }
-const snap = (rev: number) => {
-  if (!snaps.has(rev)) snaps.set(rev, snapAt(rev))
-  return snaps.get(rev)!
+const snap = (rev: number, search = '') => {
+  const key = `${rev}|${search}`
+  if (!snaps.has(key)) snaps.set(key, snapAt(rev, search))
+  return snaps.get(key)!
 }
 
 /** What the page shows now, read by the assertions. */
@@ -244,12 +257,15 @@ function Probe({ pageRevision }: { pageRevision: string }) {
 }
 
 let showRevision: (rev: number) => void = () => {}
+/** A navigation to other filters: the page re-renders at the server's revision. */
+let navigate: (search: string) => void = () => {}
 function Harness() {
-  const [rev, setRev] = useState(server.rev)
+  const [view, setView] = useState({ rev: server.rev, search: '' })
   useEffect(() => {
-    showRevision = setRev
+    showRevision = (rev) => setView((v) => ({ ...v, rev }))
+    navigate = (search) => setView({ rev: server.rev, search })
   }, [])
-  const s = useMemo(() => snap(rev), [rev])
+  const s = useMemo(() => snap(view.rev, view.search), [view])
   return (
     <EditLockProvider>
       <ExpenseEntryProvider
@@ -260,7 +276,7 @@ function Harness() {
         <ActivityPagesProvider
           userId={ctx.userId}
           groupId={group.id}
-          search=""
+          search={s.search}
           first={s.first}
           hasMore={s.hasMore}
           totals={s.totals}
@@ -478,4 +494,76 @@ describe.each(ACTS)('%s', (actKind) => {
       expectOneRevision()
     },
   )
+})
+
+describe('the wait for a refresh and the filters (#174 round 2)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    nav.refresh.mockImplementation(() => {
+      setTimeout(() => act(() => showRevision(server.rev)), 0)
+    })
+  })
+
+  it('a refresh that never reaches the newer revision ends in the failure state, announced, and Load more works again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<Harness />)
+    // The refresh comes back at the same revision: the page stays at 1.
+    nav.refresh.mockImplementation(() => {})
+    server.beforeRead = () => concurrent('insert')
+    await user.click(loadMoreButton()!)
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalled())
+    expect(seen.status).toBe('loading')
+    act(() => vi.advanceTimersByTime(REFRESH_WAIT_MS))
+    await waitFor(() => expect(seen.status).toBe('error'))
+    await waitFor(() =>
+      expect(
+        screen.getByText(LOAD_FAILED, { selector: '[aria-live]' }),
+      ).toBeInTheDocument(),
+    )
+    const button = loadMoreButton()!
+    expect(button).not.toHaveAttribute('aria-disabled')
+    // Still one revision: the rows shown are the page's.
+    expect(seen.listRevision).toBe('1')
+    expect(seen.pageRevision).toBe('1')
+    expect(seen.items).toHaveLength(ACTIVITY_PAGE_SIZE)
+    // Refreshes work again: Try again gets there.
+    nav.refresh.mockImplementation(() => {
+      setTimeout(() => act(() => showRevision(server.rev)), 0)
+    })
+    await user.click(button)
+    await quiet()
+    expectOneRevision()
+    expect(seen.items.length).toBeGreaterThan(ACTIVITY_PAGE_SIZE)
+  })
+
+  it('a filter change while the rows shown are being read again drops that read: the new filter shows its own first page', async () => {
+    render(<Harness />)
+    await userEvent.click(loadMoreButton()!)
+    await quiet()
+    expect(seen.items).toHaveLength(50)
+    // A write lands; the refresh that shows it is still on its way…
+    nav.refresh.mockImplementationOnce(() => {})
+    server.beforeRead = () => concurrent('insert')
+    await userEvent.click(loadMoreButton()!)
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalled())
+    const calls = action.mock.calls.length
+    const focus = document.activeElement
+    // …when the user picks another filter (the page at the new revision).
+    act(() => navigate(ALEX_PAID))
+    await waitFor(() => expect(seen.pageRevision).toBe(String(server.rev)))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    const first = snap(server.rev, ALEX_PAID).first
+    expect(seen.items).toEqual(first)
+    expect(seen.status).toBe('idle')
+    // No read for the old rows under the new filter, and focus stays put.
+    expect(
+      action.mock.calls
+        .slice(calls)
+        .filter((c) => (c[3] as { through?: unknown }).through),
+    ).toEqual([])
+    expect(document.activeElement).toBe(focus)
+  })
 })

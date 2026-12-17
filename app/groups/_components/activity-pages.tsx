@@ -43,7 +43,10 @@ import { ACTIVITY_HEADING_ID, LedgerEditProvider } from './edit/ledger-edit'
  * A re-read that comes back with fewer than a page of rows while more
  * remain (concurrent writes removed or moved the rows shown) falls back to
  * the server's first page, so "Load more" always has a row to follow.
- * Other filters start again from their first page.
+ * A refresh that never reaches the revision waited for ends, after
+ * REFRESH_WAIT_MS, in the failure state ("Load more" can be tried again).
+ * Other filters start again from their first page; a read wanted under
+ * the old ones is never started.
  */
 
 type Status = 'idle' | 'loading' | 'error'
@@ -94,10 +97,15 @@ interface Want {
   /** Waiting for the page to reach this revision (a refresh is on its way). */
   awaiting: bigint | null
   attempts: number
+  /** The filters it is for: a read for other filters is never started. */
+  search: string
 }
 
 /** Reads that keep landing on another revision give up after this many. */
 const MAX_ATTEMPTS = 3
+
+/** How long a read waits for the page's refresh to reach its revision. */
+export const REFRESH_WAIT_MS = 10_000
 
 export function ActivityPagesProvider({
   userId,
@@ -213,7 +221,14 @@ export function ActivityPagesProvider({
     const last = current.items.at(-1)
     /* eslint-disable react-hooks/set-state-in-effect -- the server's data moved on */
     if (!last) setLoaded(null)
-    else setWant({ through: last, before: null, awaiting: null, attempts: 0 })
+    else
+      setWant({
+        through: last,
+        before: null,
+        awaiting: null,
+        attempts: 0,
+        search: current.search,
+      })
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [current, ledgerRevision, want])
 
@@ -221,8 +236,18 @@ export function ActivityPagesProvider({
   // every row through `through`; install it only at the page's revision.
   useEffect(() => {
     if (!want) return
+    // Wanted under other filters: theirs alone (the reset above drops it).
+    if (want.search !== search) return
     const page = BigInt(ledgerRevision)
-    if (want.awaiting !== null && page < want.awaiting) return
+    if (want.awaiting !== null && page < want.awaiting) {
+      // Waiting for the refresh. Bounded: one that never gets there ends
+      // in the failure state, where "Load more" can be tried again.
+      const timer = setTimeout(() => {
+        request.current++
+        fail(want)
+      }, REFRESH_WAIT_MS)
+      return () => clearTimeout(timer)
+    }
     const token = ++request.current
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a read starts
     setStatus('loading')
@@ -307,6 +332,7 @@ export function ActivityPagesProvider({
         before,
         awaiting: newer ? at : null,
         attempts: 0,
+        search,
       })
     })()
   }, [
@@ -329,7 +355,7 @@ export function ActivityPagesProvider({
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
 
-const LOAD_FAILED = "Couldn't load more activity. Try again."
+export const LOAD_FAILED = "Couldn't load more activity. Try again."
 
 const keyOf = (item: ActivityItem) => `${item.kind}:${item.id}`
 
