@@ -1,6 +1,8 @@
 // Theme = the starter's strategy (starter/tokens.css): no data-theme on
 // <html> follows the OS; data-theme="light" | "dark" is a saved manual choice.
 
+import { supersedeThemeWrites } from './theme-writes'
+
 export type Theme = 'light' | 'dark'
 
 export const THEME_STORAGE_KEY = 'theme'
@@ -95,6 +97,9 @@ export function subscribeToTheme(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     // key is null when another tab calls localStorage.clear().
     if (event.key !== null && event.key !== THEME_STORAGE_KEY) return
+    // Newer than any profile write in flight here: its answer must not
+    // put back the older theme it carries (#122).
+    supersedeThemeWrites()
     const theme = parseTheme(event.newValue)
     if (theme) document.documentElement.setAttribute('data-theme', theme)
     else document.documentElement.removeAttribute('data-theme')

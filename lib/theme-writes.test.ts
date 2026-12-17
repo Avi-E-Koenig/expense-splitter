@@ -3,7 +3,9 @@ import {
   endThemeWrite,
   isLatestThemeWrite,
   reconcileWhenIdle,
+  trackedThemeAccounts,
 } from './theme-writes'
+import { subscribeToTheme, THEME_STORAGE_KEY } from './theme'
 
 // Each test uses its own account ids: the state is per account.
 describe('theme writes', () => {
@@ -56,5 +58,67 @@ describe('theme writes', () => {
     reconcileWhenIdle('t5b', b)
     expect(b).toHaveBeenCalledOnce()
     endThemeWrite('t5a', false)
+  })
+})
+
+describe('theme writes: cleanup (#122)', () => {
+  it('drops idle accounts, and an old seq is never the latest again', () => {
+    const before = trackedThemeAccounts()
+    const old = beginThemeWrite('c1')
+    expect(trackedThemeAccounts()).toBe(before + 1)
+    endThemeWrite('c1', true)
+    expect(trackedThemeAccounts()).toBe(before)
+    expect(isLatestThemeWrite('c1', old)).toBe(false)
+
+    // A new write for the same account gets a fresh, higher number.
+    const next = beginThemeWrite('c1')
+    expect(next).toBeGreaterThan(old)
+    expect(isLatestThemeWrite('c1', old)).toBe(false)
+    expect(isLatestThemeWrite('c1', next)).toBe(true)
+    endThemeWrite('c1', false)
+    expect(trackedThemeAccounts()).toBe(before)
+  })
+
+  it('keeps an account while a read is deferred, drops it once it ran', () => {
+    const before = trackedThemeAccounts()
+    beginThemeWrite('c2')
+    const run = vi.fn()
+    reconcileWhenIdle('c2', run)
+    expect(trackedThemeAccounts()).toBe(before + 1)
+    endThemeWrite('c2', false)
+    expect(run).toHaveBeenCalledOnce()
+    expect(trackedThemeAccounts()).toBe(before)
+  })
+
+  it('a read for an untracked account runs at once without tracking it', () => {
+    const before = trackedThemeAccounts()
+    const run = vi.fn()
+    reconcileWhenIdle('c3', run)
+    expect(run).toHaveBeenCalledOnce()
+    expect(trackedThemeAccounts()).toBe(before)
+  })
+})
+
+describe('theme writes: other tabs (#122)', () => {
+  it("another tab's theme change makes a pending answer non-latest", () => {
+    const unsubscribe = subscribeToTheme(() => {})
+    const write = beginThemeWrite('x1')
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark' }),
+    )
+    expect(isLatestThemeWrite('x1', write)).toBe(false)
+    endThemeWrite('x1', true)
+    unsubscribe()
+  })
+
+  it('a storage change to another key leaves the write latest', () => {
+    const unsubscribe = subscribeToTheme(() => {})
+    const write = beginThemeWrite('x2')
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'other', newValue: 'x' }),
+    )
+    expect(isLatestThemeWrite('x2', write)).toBe(true)
+    endThemeWrite('x2', true)
+    unsubscribe()
   })
 })

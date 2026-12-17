@@ -10,11 +10,16 @@
  *   then the read is stale, and the save's own revalidation brings a
  *   fresh one.
  * Accounts never share state, so another account's pending write never
- * holds back this one's read.
+ * holds back this one's read. An account's entry lives only while it has a
+ * write in flight or a deferred read: an idle one is dropped (#122).
+ * Sequence numbers come from one counter for the whole tab, so a dropped
+ * and re-created entry never reports an old write as the latest.
+ * The theme is device-wide (localStorage), so a change made in another tab
+ * supersedes every write in flight here (supersedeThemeWrites).
  */
 interface AccountWrites {
-  /** The latest write's sequence number. */
-  seq: number
+  /** The sequence number a write must hold to be the latest. */
+  latest: number
   /** Writes sent and not yet answered. */
   pending: number
   /** A read deferred until no write is pending. */
@@ -24,39 +29,59 @@ interface AccountWrites {
 }
 
 const accounts = new Map<string, AccountWrites>()
+let lastSeq = 0
 
-function account(userId: string): AccountWrites {
-  let a = accounts.get(userId)
-  if (!a) {
-    a = { seq: 0, pending: 0, deferred: null, savedSinceDeferred: false }
-    accounts.set(userId, a)
+function dropIfIdle(userId: string, a: AccountWrites): void {
+  if (a.pending === 0 && a.deferred === null && accounts.get(userId) === a) {
+    accounts.delete(userId)
   }
-  return a
 }
 
 /** A theme write starts: returns its sequence number. */
 export function beginThemeWrite(userId: string): number {
-  const a = account(userId)
+  let a = accounts.get(userId)
+  if (!a) {
+    a = { latest: 0, pending: 0, deferred: null, savedSinceDeferred: false }
+    accounts.set(userId, a)
+  }
   a.pending += 1
-  a.seq += 1
-  return a.seq
+  a.latest = ++lastSeq
+  return a.latest
 }
 
-/** No newer write of this account began after `seq`. */
+/**
+ * No newer write of this account, and no theme change from another tab,
+ * began after `seq`. Only meaningful while the write is in flight.
+ */
 export function isLatestThemeWrite(userId: string, seq: number): boolean {
-  return account(userId).seq === seq
+  return accounts.get(userId)?.latest === seq
+}
+
+/**
+ * The device's theme changed in another tab (storage event): every write in
+ * flight here is older than it, so none may apply its answer.
+ */
+export function supersedeThemeWrites(): void {
+  for (const a of accounts.values()) a.latest = ++lastSeq
 }
 
 /** A write was answered (or failed): `saved` when the row was stored. */
 export function endThemeWrite(userId: string, saved: boolean): void {
-  const a = account(userId)
+  const a = accounts.get(userId)
+  if (!a) return
   a.pending = Math.max(0, a.pending - 1)
   if (saved) a.savedSinceDeferred = true
   if (a.pending > 0) return
   const run = a.savedSinceDeferred ? null : a.deferred
   a.deferred = null
   a.savedSinceDeferred = false
+  dropIfIdle(userId, a)
   run?.()
+}
+
+/** How many accounts have state here (for tests: idle ones are dropped). */
+export function trackedThemeAccounts(): number {
+  return accounts.size
 }
 
 /**
@@ -66,8 +91,8 @@ export function endThemeWrite(userId: string, saved: boolean): void {
  * (unmount, another account).
  */
 export function reconcileWhenIdle(userId: string, run: () => void): () => void {
-  const a = account(userId)
-  if (a.pending === 0) {
+  const a = accounts.get(userId)
+  if (!a || a.pending === 0) {
     run()
     return () => {}
   }
