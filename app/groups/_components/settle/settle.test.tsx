@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { onLedgerChange } from '@/lib/guest/nudge'
 import type { SettleContext, SettleOutcome } from '@/lib/settlements/types'
 import { SettleProvider } from './settle-provider'
 import {
@@ -189,6 +190,8 @@ describe('settle up', () => {
   it('records a partial payment, announces it with what is left, and closes', async () => {
     nav.search = pair(ME, ALEX)
     action.mockResolvedValue(recorded('1000', '2000'))
+    const changes = vi.fn()
+    const stop = onLedgerChange(ctx.userId, changes)
     const user = userEvent.setup()
     const { rerender } = render(<Page />)
     await user.clear(amount())
@@ -217,6 +220,9 @@ describe('settle up', () => {
       screen.queryByRole('list', { name: 'Payments being recorded' }),
     ).toBeNull()
     expect(localStorage.length).toBe(0)
+    // A confirmed change, for a guest's save nudge (#18 part C).
+    expect(changes).toHaveBeenCalledTimes(1)
+    stop()
   })
 
   it('closing mid-record keeps the row; a refusal then offers "Fix it" back to the field', async () => {

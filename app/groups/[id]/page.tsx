@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { DashboardSkeleton } from '../_components/dashboard-skeleton'
-import { currentUserId, loadDashboard } from '@/lib/dashboard/queries'
+import { currentUserId, isGuest, loadDashboard } from '@/lib/dashboard/queries'
 import type { Dashboard as DashboardData } from '@/lib/dashboard/queries'
 import {
   applyFilters,
@@ -41,6 +41,7 @@ import { LedgerEditProvider } from '../_components/edit/ledger-edit'
 import { EditLockProvider } from '../_components/edit/edit-lock'
 import { LiveActivityList, LiveBalances } from '../_components/edit/live'
 import { GroupWelcome } from '../_components/group-welcome'
+import { GuestNudge } from '../_components/guest-prompt'
 import { RememberGroup } from '../_components/remember-group'
 import { GroupSettleEntry } from '../_components/settle/group-settle'
 import { SettleSheet } from '../_components/settle/settle-sheet'
@@ -97,10 +98,11 @@ async function Dashboard({
 
   // RLS returns the group only to an active member: anyone else gets a
   // 404, the same as for a group that doesn't exist.
-  const [dashboard, userId, locale] = await Promise.all([
+  const [dashboard, userId, locale, guest] = await Promise.all([
     loadDashboard(id),
     currentUserId(),
     pageLocale(),
+    isGuest(),
   ])
   if (!dashboard || !userId) notFound()
   const { group, members, balances, activity } = dashboard
@@ -145,6 +147,8 @@ async function Dashboard({
         action={ctx && <AddExpenseButton />}
       />
       <GroupWelcome group={group} members={members} activity={activity} />
+      {/* After a guest's third change: save the demo (#18 part C). */}
+      {guest && <GuestNudge userId={userId} />}
       {(ctx || settleCtx) && (
         <div className="mt-4 space-y-2 empty:hidden">
           {ctx && <SaveNotice />}

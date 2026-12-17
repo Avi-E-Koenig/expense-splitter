@@ -91,10 +91,15 @@ The flow:
 
 ## Gentle prompts (PR C, after #77/#78/#85)
 
-- **Sidebar note:** in `group-nav.tsx`, for guests only, "Demo data stays in this browser. Save it as an account".
-- **The nudge:** after the guest's third successful save or settlement in this browser, a dismissible banner says what an account unlocks. It counts in localStorage, merged with defaults on read; dismissal is stored there too.
+Both say Avi's wording (D5, below): "You're using a guest account. Save it with Google or email to keep your groups on any device." Both link "Save your demo" to `/sign-up`, like the header, which offers email and Google. Code: `lib/guest/nudge.ts`, `app/groups/_components/guest-prompt.tsx`.
+
+- **Why it matters:** a guest's data is stored in the database under an anonymous user, but only this browser's session can reach it. Clearing cookies or switching devices loses it; saving as an account keeps it.
+- **Sidebar note:** in `group-nav.tsx`, for guests only, always shown (dismissing the nudge doesn't hide it).
+- **The nudge:** a dismissible banner at the top of every group page, from the guest's third change in this browser until they dismiss it.
+  - **A change** is a ledger write the server confirmed: an expense added, edited or deleted, a payment recorded or deleted. A retry that succeeds counts once; an unknown outcome counts nothing. Each write path calls `noteLedgerChange`; `GuestChangeCounter`, mounted in the groups layout for guests only, counts it. So an account's writes are never stored.
   - It counts client-side because the guest's seeded data is also written under their own uid, so the server can't tell "their changes" apart cheaply.
-- **D5, deferred to PR C:** the nudge's wording, and whether "three changes" counts edits and deletes (#11) or only new entries.
+  - **Storage:** localStorage `expense-splitter:guest-nudge:<uid>` = `{ changes, dismissed }`, per user and per browser, merged field by field with the defaults on read. Another tab's dismissal applies here too (`storage` event).
+  - **Accessibility:** it never takes focus. When a change makes it appear, a polite live region (mounted from the start) announces the text; a page that loads with it showing doesn't announce it. Dismissing moves focus to the page's heading, since the button goes away.
 
 This PR touches `group-nav.tsx` and the save and settle success paths, which #77, #78 and #85 all change. So it goes last.
 
@@ -127,6 +132,6 @@ Avi, 2026-12-16.
 - **D2:** no server-side Turnstile on conversion for now. Accept Auth's per-user email limit and watch for the email-budget risk (above).
 - **D3:** a guest linking a Google account whose email already has an email/password account is refused, with a pointer to signing in.
 - **D4:** Google is tested by unit tests with a mocked Auth client, plus one manual real-Google check after #106.
-- **D5:** deferred to PR C.
+- **D5 (2026-12-17):** Avi approved the wording above for both prompts. The orchestrator's brief counts edits and deletes as changes, not only new entries, and settled the placement, the count scope, the note staying after a dismissal and the link label.
 - **D6:** a password is required after conversion. The account can't be used until it's set (above, step 3).
 - `NEXT_PUBLIC_GOOGLE_SIGN_IN` goes in `.env.example`, default off.

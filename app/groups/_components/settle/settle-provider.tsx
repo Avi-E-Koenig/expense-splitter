@@ -1,5 +1,6 @@
 'use client'
 
+import { noteLedgerChange } from '@/lib/guest/nudge'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   createContext,
@@ -571,6 +572,8 @@ function SettleState({
       }
       inFlight.current = false
       setSaving(false)
+      // A guest's change counts toward the save nudge (#18 part C).
+      if (outcome.status === 'saved') noteLedgerChange(ctx.userId)
       settle(args, outcome, previewedConverted, plan.retry)
       if (outcome.status === 'saved' && openRef.current && live.current) {
         close()

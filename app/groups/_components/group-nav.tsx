@@ -2,6 +2,7 @@ import Link from 'next/link'
 import type { GroupListEntry } from '@/lib/dashboard/queries'
 import { position } from '@/lib/dashboard/present'
 import { ClaimNotice } from './claim-notice'
+import { GuestChangeCounter, GuestSidebarNote } from './guest-prompt'
 import { NavDisclosure } from './nav-disclosure'
 import { NavLink } from './nav-link'
 import { SignedAmount, TONE_TEXT } from './money'
@@ -13,15 +14,19 @@ export function GroupNav({
   groups,
   locale,
   added = [],
+  guestId,
 }: {
   groups: GroupListEntry[]
   /** The page's number-format locale (#27). */
   locale: string
   /** Groups the user was just added to by email (#19), by name. */
   added?: string[]
+  /** The guest's user id; absent for an account (#18 part C). */
+  guestId?: string
 }) {
   return (
     <nav aria-label="Groups">
+      {guestId && <GuestChangeCounter userId={guestId} />}
       <ClaimNotice groups={added} />
       <NavDisclosure groups={groups.map(({ id, name }) => ({ id, name }))}>
         <ul className="space-y-1">
@@ -48,6 +53,7 @@ export function GroupNav({
         >
           Settings
         </Link>
+        {guestId && <GuestSidebarNote />}
       </NavDisclosure>
     </nav>
   )
