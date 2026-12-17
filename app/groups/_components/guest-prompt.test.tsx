@@ -111,6 +111,33 @@ describe('GuestNudge', () => {
     expect(nudge()).not.toBeNull()
   })
 
+  const dismissElsewhere = () =>
+    act(() => {
+      localStorage.setItem(nudgeKey(ME), '{"changes":3,"dismissed":true}')
+      window.dispatchEvent(new StorageEvent('storage', { key: nudgeKey(ME) }))
+    })
+
+  it('dismissed in another tab while focus is in it: focus goes to the heading', () => {
+    localStorage.setItem(nudgeKey(ME), '{"changes":3,"dismissed":false}')
+    render(<Page />)
+    screen
+      .getByRole('button', { name: 'Dismiss the reminder to save your demo' })
+      .focus()
+    dismissElsewhere()
+    expect(nudge()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Trip to Japan' })).toHaveFocus()
+  })
+
+  it('dismissed in another tab while focus is elsewhere: focus stays', () => {
+    localStorage.setItem(nudgeKey(ME), '{"changes":3,"dismissed":false}')
+    render(<Page />)
+    const add = screen.getByRole('button', { name: 'Add expense' })
+    add.focus()
+    dismissElsewhere()
+    expect(nudge()).toBeNull()
+    expect(add).toHaveFocus()
+  })
+
   it("an account's writes are not counted (no counter mounted)", () => {
     render(<GuestNudge userId={ME} />)
     for (let i = 0; i < 3; i++) act(() => change())

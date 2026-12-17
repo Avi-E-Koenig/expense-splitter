@@ -61,7 +61,11 @@ export function GuestNudge({ userId }: { userId: string }) {
     () => false,
   )
   const [announcement, setAnnouncement] = useState('')
-  const region = useRef<HTMLElement>(null)
+  const live = useRef<HTMLParagraphElement>(null)
+  // Whether focus is in the banner, kept as it moves (a blur toward
+  // nothing, e.g. to another tab or window, keeps it).
+  const focusInside = useRef(false)
+  const wasDue = useRef(due)
 
   // Announce only a change seen while mounted: not hydration, not a load.
   useEffect(() => {
@@ -74,28 +78,40 @@ export function GuestNudge({ userId }: { userId: string }) {
     })
   }, [userId])
 
-  const dismiss = () => {
-    // The button is about to go: focus moves to the page heading instead
-    // of falling to <body>.
-    const heading = region.current
+  // The banner went (dismissed here or in another tab) while focus was in
+  // it: focus fell to <body>, so it moves to the page heading. Focus that
+  // was anywhere else is left alone.
+  useEffect(() => {
+    const went = wasDue.current && !due
+    wasDue.current = due
+    if (!went || !focusInside.current) return
+    focusInside.current = false
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const heading = live.current
       ?.closest('main')
       ?.querySelector<HTMLElement>('h1')
-    dismissNudge(userId)
     if (heading) {
       heading.tabIndex = -1
       heading.focus()
     }
-  }
+  }, [due])
 
   return (
     <>
-      <p aria-live="polite" aria-atomic="true" className="sr-only">
+      <p ref={live} aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </p>
       {due && (
         <section
-          ref={region}
           aria-label="Save your guest account"
+          onFocus={() => (focusInside.current = true)}
+          onBlur={(event) => {
+            const to = event.relatedTarget
+            if (to && !event.currentTarget.contains(to)) {
+              focusInside.current = false
+            }
+          }}
           className="mt-4 flex items-start gap-3 rounded-lg border border-accent bg-accent-subtle p-4 text-sm"
         >
           <div className="min-w-0 flex-1">
@@ -109,7 +125,7 @@ export function GuestNudge({ userId }: { userId: string }) {
           </div>
           <button
             type="button"
-            onClick={dismiss}
+            onClick={() => dismissNudge(userId)}
             aria-label="Dismiss the reminder to save your demo"
             className="-m-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
           >
