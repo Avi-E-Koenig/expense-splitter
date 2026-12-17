@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   axisMoney,
+  dayRange,
   memberLabels,
   centerMoney,
   minorStep,
@@ -117,6 +118,35 @@ describe('chart formatting', () => {
     ).toBe('March 2024')
     expect(periodTick(bucket, 'week')).toBe('Mar 4')
     expect(periodTick(bucket, 'month')).toBe('Mar 24')
+  })
+
+  // #176: Chrome's ICU pads the range dash with plain spaces, Node's with
+  // thin ones; the server's text must be what the browser hydrates.
+  it('writes a week the same in every runtime', () => {
+    const week = (start: string, end: string) =>
+      periodLabel({ start, end, total: 0n, count: 0 }, 'week')
+    expect(week('2024-03-04', '2024-03-10')).toBe('Mar 4\u2009–\u200910, 2024')
+    expect(week('2024-02-26', '2024-03-03')).toBe(
+      'Feb 26\u2009–\u2009Mar 3, 2024',
+    )
+    expect(week('2024-12-30', '2025-01-05')).toBe(
+      'Dec 30, 2024\u2009–\u2009Jan 5, 2025',
+    )
+
+    const range = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatRange')
+    try {
+      for (const browser of [
+        'Feb 26 – Mar 3, 2024',
+        'Feb 26\u202f–\u202fMar 3, 2024',
+      ]) {
+        range.mockReturnValueOnce(browser)
+        expect(dayRange('2024-02-26', '2024-03-03')).toBe(
+          'Feb 26\u2009–\u2009Mar 3, 2024',
+        )
+      }
+    } finally {
+      range.mockRestore()
+    }
   })
 
   it('names a month clipped by a range by its real days', () => {
