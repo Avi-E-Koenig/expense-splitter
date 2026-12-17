@@ -102,9 +102,17 @@ interface LedgerEditApi {
   /**
    * A write's answer: null drops it (rolled back); a revision keeps it
    * until the snapshot reaches that, with the expense's new `version`
-   * when the RPC returned one (an edit).
+   * when the RPC returned one (an edit). `confirmed` (an edit, #165):
+   * the row as the server saved it, replacing the optimistic one; null
+   * when it can't be rebuilt, so the expense stays busy (no reopening
+   * from a guessed row) until the snapshot has it.
    */
-  settle: (key: string, revision: string | null, version?: number) => void
+  settle: (
+    key: string,
+    revision: string | null,
+    version?: number,
+    confirmed?: ExpenseItem | null,
+  ) => void
   refresh: () => void
   announce: (text: string) => void
 }
@@ -271,7 +279,12 @@ export function LedgerEditProvider({
     setMutations((ms) => ms.filter((m) => m.key !== key))
 
   const settle = useCallback(
-    (key: string, rev: string | null, version?: number) => {
+    (
+      key: string,
+      rev: string | null,
+      version?: number,
+      confirmed?: ExpenseItem | null,
+    ) => {
       if (rev === null) {
         setMutations((ms) => ms.filter((m) => m.key !== key))
         return
@@ -279,6 +292,16 @@ export function LedgerEditProvider({
       setMutations((ms) =>
         ms.map((m) => {
           if (m.key !== key) return m
+          if (m.kind === 'edit' && confirmed !== undefined) {
+            return {
+              ...m,
+              revision: rev,
+              next:
+                confirmed && version !== undefined
+                  ? { ...confirmed, version }
+                  : null,
+            }
+          }
           if (m.kind === 'edit' && m.next && version !== undefined) {
             return { ...m, revision: rev, next: { ...m.next, version } }
           }

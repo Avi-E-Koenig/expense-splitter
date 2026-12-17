@@ -81,7 +81,14 @@ export function deleteSettles(
  * SPLIT_TYPE_NOT_EDITABLE: final, the stored request is dropped).
  */
 export function updateSettles(outcome: UpdateOutcome, retry: boolean): boolean {
-  if (outcome.status === 'conflict' || outcome.status === 'gone') return true
+  // A rebase refusal (#173) comes after the replay lookup: never written.
+  if (
+    outcome.status === 'conflict' ||
+    outcome.status === 'gone' ||
+    outcome.status === 'rebased'
+  ) {
+    return true
+  }
   if (
     outcome.status === 'rejected' &&
     outcome.code === SPLIT_TYPE_NOT_EDITABLE

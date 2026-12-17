@@ -1031,6 +1031,136 @@ describe('update_expense and the stored rate', () => {
     })
   })
 
+  // The editor's currency change (#165, stories 86/88): the paths the
+  // form takes that the cases above don't.
+
+  it('group currency → foreign: the market pair, with its provider time and a fresh flag', async () => {
+    const g = await group('USD')
+    const snap = await snapshot(HOUR, { EUR: '0.8' })
+    const saved = ok<Saved>(await save(expenseArgs(g)))
+    const r = ok<Saved>(await update(g, saved.expense_id, 1))
+    expect(r).toMatchObject({
+      currency: 'EUR',
+      fx_rate: '1.25',
+      fx_source: 'market',
+      fx_stale_at_save: false,
+      group_amount_minor: '2500',
+    })
+    expect(sameInstant(r.fx_provider_ts, snap.updated)).toBe(true)
+    expect(await expenseRow(saved.expense_id)).toMatchObject({
+      fx_quote_ccy: 'USD',
+      version: 2,
+    })
+  })
+
+  it('group currency → foreign with a manual rate: manual, the cache untouched', async () => {
+    const g = await group('USD')
+    await snapshot(HOUR, { EUR: '0.8' })
+    const saved = ok<Saved>(await save(expenseArgs(g)))
+    const before = await cacheDigest()
+    const r = ok<Saved>(
+      await update(g, saved.expense_id, 1, { p_manual_rate: '2' }),
+    )
+    expect(r).toMatchObject({
+      fx_rate: '2',
+      fx_source: 'manual',
+      fx_provider_ts: null,
+      fx_stale_at_save: false,
+      group_amount_minor: '4000',
+    })
+    expect(await cacheDigest()).toBe(before)
+  })
+
+  it('group currency → foreign with no pair and no manual rate: FX_RATE_REQUIRED, row unchanged', async () => {
+    const g = await group('USD')
+    const saved = ok<Saved>(await save(expenseArgs(g)))
+    expectError(
+      await update(g, saved.expense_id, 1),
+      '22023',
+      'FX_RATE_REQUIRED',
+    )
+    expect(await expenseRow(saved.expense_id)).toMatchObject({
+      fx_rate: '1',
+      group_amount_minor: '1000',
+      version: 1,
+    })
+  })
+
+  it('a stored manual rate is not carried to another currency: the new pair is the market one', async () => {
+    const g = await group('USD')
+    const snap = await snapshot(HOUR, { GBP: '0.5' })
+    const saved = await newForeign(g, '1.1')
+    const r = ok<Saved>(
+      await update(g, saved.expense_id, 1, { p_currency: 'GBP' }),
+    )
+    expect(r).toMatchObject({
+      fx_rate: '2',
+      fx_source: 'market',
+      group_amount_minor: '4000',
+    })
+    expect(sameInstant(r.fx_provider_ts, snap.updated)).toBe(true)
+  })
+
+  it('a stale version beats a missing rate: VERSION_CONFLICT with the current version, row unchanged', async () => {
+    const g = await group('USD')
+    const saved = await newForeign(g, '1.1')
+    ok<Saved>(
+      await update(g, saved.expense_id, 1, { p_description: 'Renamed' }),
+    )
+    // GBP has no pair: the version is checked before any rate is resolved.
+    const res = await update(g, saved.expense_id, 1, { p_currency: 'GBP' })
+    expectError(res, 'PT409', 'VERSION_CONFLICT')
+    expect((res.body as { details?: string }).details).toBe('2')
+    expect(await expenseRow(saved.expense_id)).toMatchObject({
+      fx_rate: '1.1',
+      version: 2,
+    })
+  })
+
+  it('a currency change replays as stored after the cache moves; 0.50 and 0.5 are one request', async () => {
+    const g = await group('USD')
+    await snapshot(HOUR, { GBP: '0.5' })
+    const saved = await newForeign(g, '1.1')
+    const args = {
+      p_request_id: randomUUID(),
+      p_currency: 'GBP',
+    }
+    const first = ok<Saved>(await update(g, saved.expense_id, 1, args))
+    await clearCache()
+    await snapshot(0, { GBP: '0.25' })
+    const again = ok<Saved>(await update(g, saved.expense_id, 1, args))
+    expect(again).toEqual({ ...first, replayed: true })
+
+    const manualId = randomUUID()
+    const m1 = ok<Saved>(
+      await update(g, saved.expense_id, 2, {
+        p_request_id: manualId,
+        p_currency: 'GBP',
+        p_manual_rate: '0.50',
+      }),
+    )
+    expect(m1).toMatchObject({ fx_rate: '0.5', fx_source: 'manual' })
+    const m2 = ok<Saved>(
+      await update(g, saved.expense_id, 2, {
+        p_request_id: manualId,
+        p_currency: 'GBP',
+        p_manual_rate: '0.5',
+      }),
+    )
+    expect(m2).toEqual({ ...m1, replayed: true })
+  })
+
+  it('an invalid manual rate on an edit: MANUAL_RATE_INVALID, row unchanged', async () => {
+    const g = await group('USD')
+    const saved = await newForeign(g, '1.1')
+    expectError(
+      await update(g, saved.expense_id, 1, { p_manual_rate: '.5' }),
+      '22023',
+      'MANUAL_RATE_INVALID',
+    )
+    expect((await expenseRow(saved.expense_id)).version).toBe(1)
+  })
+
   // Rows saved before a currency rebase: test/db/currency-rebase.test.ts.
 
   it('AMOUNT_CONVERTS_TO_ZERO on an edit too', async () => {

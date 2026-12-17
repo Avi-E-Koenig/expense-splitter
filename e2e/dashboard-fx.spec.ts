@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
@@ -277,4 +278,137 @@ test('a payment recorded at a rate refreshed after its preview is announced', as
   await expect(page.locator('[aria-live="polite"].sr-only')).toContainText([
     note,
   ])
+})
+
+// #165 (stories 86/88): the editor's currency, against update_expense.
+const editor = (page: Page) =>
+  page.getByRole('region', { name: 'Edit expense' })
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
+
+async function expectNoAxeViolations(page: Page, state: string) {
+  // axe's document-title check flakes while a sheet re-renders (#139).
+  await expect(page).toHaveTitle(/Trip to Japan/)
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+  expect(violations, state).toEqual([])
+}
+
+/** Its Edit button, opening the row first if it is closed. */
+async function editRow(page: Page, description: string) {
+  const button = page.getByRole('button', { name: `Edit ${description}` })
+  // A row an edit saved stays open: clicking its summary would close it.
+  if (!(await button.isVisible())) await openRow(page, description)
+  await button.click()
+  await expect(editor(page)).toBeVisible()
+}
+
+/** Save a foreign expense, then open it in the editor. */
+async function editNew(
+  page: Page,
+  value: string,
+  code: string,
+  description: string,
+  saved: string,
+) {
+  await startExpense(page, value, code, description)
+  await page.getByRole('button', { name: 'Save expense' }).click()
+  await expect(visible(page, saved)).toBeVisible()
+  await editRow(page, description)
+}
+
+test('editing a foreign expense keeps its rate; another currency takes the market one, the group one none', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL, 8)
+  const description = unique('Onsen')
+  await editNew(
+    page,
+    '2400',
+    'JPY',
+    description,
+    `Saved ${description}, ¥2,400 (≈ $15.00).`,
+  )
+  await expect(currency(page)).toHaveValue('JPY')
+  await expect(
+    editor(page).getByText(/^Saved rate kept · Market rate of /),
+  ).toBeVisible()
+  await expect(editor(page).getByText('≈ $15.00')).toBeVisible()
+  await expectNoAxeViolations(page, 'kept')
+  await amount(page).fill('4800')
+  await expect(editor(page).getByText('≈ $30.00')).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor(page)).toBeHidden()
+  const row = activity(page).getByRole('listitem').filter({
+    hasText: description,
+  })
+  await expect(row).toContainText('¥4,800')
+  await expect(row).toContainText('≈ $30.00')
+
+  // To EUR: the market pair (1.25), with the Edit rate control.
+  await editRow(page, description)
+  await currency(page).selectOption('EUR')
+  await amount(page).fill('10')
+  await expect(editor(page).getByText(/^Market rate, updated/)).toBeVisible()
+  await expect(editor(page).getByText('≈ $12.50')).toBeVisible()
+  await page.getByRole('button', { name: 'Edit rate' }).click()
+  await rate(page).fill('1.5')
+  await expect(editor(page).getByText('≈ $15.00')).toBeVisible()
+  await expectNoAxeViolations(page, 'manual')
+  // Back to JPY: the typed rate is gone and the saved one is back.
+  await currency(page).selectOption('JPY')
+  await expect(rate(page)).toHaveValue('')
+  await expect(
+    editor(page).getByText(/^Saved rate kept · Market rate of /),
+  ).toBeVisible()
+  await currency(page).selectOption('EUR')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor(page)).toBeHidden()
+  await expect(row).toContainText('€10.00')
+  await expect(row).toContainText('≈ $12.50')
+  await expect(row).toContainText('1 EUR = 1.25 USD')
+
+  // To the group's currency: no rate at all.
+  await editRow(page, description)
+  await currency(page).selectOption('USD')
+  await expect(editor(page).getByText(/≈/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit rate' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor(page)).toBeHidden()
+  await expect(row).toContainText('$10.00')
+  await expect(row).not.toContainText('≈')
+})
+
+test('editing into a currency with no market rate requires one, then saves it as manual', async ({
+  page,
+  baseURL,
+}) => {
+  await openJapan(page, baseURL, 9)
+  const description = unique('Ryokan')
+  await editNew(
+    page,
+    '3000',
+    'JPY',
+    description,
+    `Saved ${description}, ¥3,000 (≈ $18.75).`,
+  )
+  await currency(page).selectOption('CHF')
+  await amount(page).fill('20')
+  await expect(rate(page)).toBeVisible()
+  await expect(rate(page)).toHaveAttribute('aria-required', 'true')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(rate(page)).toBeFocused()
+  await expect(rate(page)).toHaveAccessibleDescription(
+    /There is no market rate for this currency/,
+  )
+  await expectNoAxeViolations(page, 'rate required')
+  await rate(page).fill('1.10')
+  await expect(editor(page).getByText('≈ $22.00')).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor(page)).toBeHidden()
+  const row = activity(page).getByRole('listitem').filter({
+    hasText: description,
+  })
+  await expect(row).toContainText('≈ $22.00')
+  await expect(row).toContainText('1 CHF = 1.1 USD')
+  await expect(row).toContainText('· Manual rate')
 })

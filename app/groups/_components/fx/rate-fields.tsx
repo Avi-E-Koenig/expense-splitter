@@ -1,9 +1,14 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { currencyName, formatRate, rateLabel } from '@/lib/fx/display'
-import { freshnessText } from '@/lib/fx/display'
-import type { RateView } from '@/lib/fx/quote'
+import {
+  currencyName,
+  formatRate,
+  freshnessText,
+  rateLabel,
+  savedSourceText,
+} from '@/lib/fx/display'
+import { keptIsDirect, type KeptRate, type RateView } from '@/lib/fx/quote'
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 
@@ -50,9 +55,36 @@ export function CurrencySelect({
   )
 }
 
+/**
+ * An edit's saved rate (#165): kept as saved, with where it came from and
+ * whether it was outdated then; after a rebase (#20), converted on to the
+ * group's currency of now.
+ */
+function keptText(kept: KeptRate, to: CurrencyCode, locale: string): string {
+  return [
+    'Saved rate kept',
+    kept.quote === kept.currency ? null : savedSourceText(kept, locale),
+    kept.staleAtSave ? 'outdated when saved' : null,
+    // Saved at an earlier epoch: composed on read, even when the code
+    // matches today's (a round trip, #20).
+    keptIsDirect(kept, to)
+      ? null
+      : `converted to ${to} after a currency change`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 /** What the rate line says about where the rate comes from. */
-function statusText(view: Extract<RateView, { kind: 'foreign' }>): string {
+function statusText(
+  view: Extract<RateView, { kind: 'foreign' }>,
+  to: CurrencyCode,
+  locale: string,
+): string {
   if (view.manual && !view.manual.error) return 'Manual rate'
+  if (view.status === 'kept' && view.kept) {
+    return keptText(view.kept, to, locale)
+  }
   const q = view.quote
   switch (q.kind) {
     case 'loading':
@@ -128,7 +160,7 @@ export function RatePreview({
             : 'text-text-secondary'
       }`}
     >
-      {foreign ? statusText(foreign) : ''}
+      {foreign ? statusText(foreign, to, locale) : ''}
     </p>
   )
   if (!foreign) return <div className="flex flex-col gap-2 text-sm">{live}</div>
@@ -136,7 +168,18 @@ export function RatePreview({
   const panelId = `${uid}-panel`
   const market =
     foreign.quote.kind === 'ready' ? foreign.quote.quote.rate : null
-  const required = foreign.status === 'missing'
+  // An edit's saved rate (#165) is what clearing the field goes back to:
+  // never required then, whatever the market has.
+  const kept = foreign.kept
+  const required = foreign.status === 'missing' && !kept
+  // The rate shown: the one a save uses, or a kept one against the group
+  // currency it was saved in (#20); none for a former group currency.
+  const line =
+    foreign.rate !== null
+      ? { rate: foreign.rate, to }
+      : foreign.status === 'kept' && kept && kept.quote !== from
+        ? { rate: kept.rate, to: kept.quote }
+        : null
   const open = editing || required || manualRate !== '' || Boolean(error)
   const describedBy = [
     `${rateId}-hint`,
@@ -157,16 +200,7 @@ export function RatePreview({
             ≈ {formatMoney(foreign.converted, to, locale)}
           </span>
         )}
-        {foreign.rate !== null && (
-          <span className="font-mono text-text-secondary">
-            <span aria-hidden="true">
-              {formatRate(from, to, foreign.rate, locale)}
-            </span>
-            <span className="sr-only">
-              {rateLabel(from, to, foreign.rate, locale)}
-            </span>
-          </span>
-        )}
+        {line !== null && <RateText from={from} {...line} locale={locale} />}
       </p>
 
       {!required && (
@@ -177,14 +211,18 @@ export function RatePreview({
           disabled={disabled}
           onClick={() => {
             if (open) {
-              // Back to the market rate.
+              // Back to the market rate (an edit: to its saved one).
               setEditing(false)
               onManualRate('')
             } else setEditing(true)
           }}
           className="min-h-11 self-start rounded-md px-2 font-semibold text-accent underline-offset-4 hover:underline"
         >
-          {open ? 'Use the market rate' : 'Edit rate'}
+          {open
+            ? kept
+              ? 'Keep the saved rate'
+              : 'Use the market rate'
+            : 'Edit rate'}
         </button>
       )}
 
@@ -235,5 +273,34 @@ export function RatePreview({
         )}
       </div>
     </div>
+  )
+}
+
+/** "1 EUR = 1.25 USD", spelled out for screen readers. */
+function RateText({
+  from,
+  to,
+  rate,
+  locale,
+}: {
+  from: CurrencyCode
+  to: CurrencyCode
+  rate: string
+  locale: string
+}) {
+  let shown: string
+  let spoken: string
+  try {
+    shown = formatRate(from, to, rate, locale)
+    spoken = rateLabel(from, to, rate, locale)
+  } catch {
+    // A saved rate outside the stored domain (a malformed read): as stored.
+    shown = spoken = `1 ${from} = ${rate} ${to}`
+  }
+  return (
+    <span className="font-mono text-text-secondary">
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{spoken}</span>
+    </span>
   )
 }

@@ -11,6 +11,7 @@ import {
   saveArgsOf,
   snapshotVersion,
   updateArgs,
+  updateOutcomeOfError,
 } from './edit-contract'
 
 const ID = '00000000-0000-4000-8000-000000000001'
@@ -91,6 +92,36 @@ const updated = {
   version: 3,
   shares: [{ member_id: MEMBER, share_minor: '1000', owed_minor: '1000' }],
 }
+
+describe('updateOutcomeOfError (#173)', () => {
+  it('GROUP_CURRENCY_CHANGED: rebased, with the epoch and currency now', () => {
+    expect(
+      updateOutcomeOfError(
+        { message: 'GROUP_CURRENCY_CHANGED', details: '2 JPY' },
+        409,
+      ),
+    ).toEqual({ status: 'rebased', epoch: 2, currency: 'JPY' })
+  })
+  it('an unreadable detail or a 5xx is not taken as a rebase', () => {
+    expect(
+      updateOutcomeOfError(
+        { message: 'GROUP_CURRENCY_CHANGED', details: 'x' },
+        409,
+      ).status,
+    ).not.toBe('rebased')
+    expect(
+      updateOutcomeOfError(
+        { message: 'GROUP_CURRENCY_CHANGED', details: '2 JPY' },
+        503,
+      ).status,
+    ).toBe('unknown')
+  })
+  it('everything else as editOutcomeOfError', () => {
+    expect(
+      updateOutcomeOfError({ message: 'VERSION_CONFLICT', details: '3' }, 409),
+    ).toEqual({ status: 'conflict', currentVersion: 3 })
+  })
+})
 
 describe('result validators', () => {
   it('accepts well-formed results', () => {
@@ -211,6 +242,15 @@ describe('argument shapes', () => {
       false,
     )
     expect(isUpdateArgs(save)).toBe(false)
+    // #173: the reviewed epoch, optional, 0 to 10.
+    expect(isUpdateArgs({ ...update, p_expected_epoch: 0 })).toBe(true)
+    expect(isUpdateArgs({ ...update, p_expected_epoch: 10 })).toBe(true)
+    for (const bad of [-1, 11, 1.5, '1', null]) {
+      expect(isUpdateArgs({ ...update, p_expected_epoch: bad })).toBe(false)
+    }
+    expect(
+      saveArgsOf({ ...update, p_expected_epoch: 2 } as never),
+    ).not.toHaveProperty('p_expected_epoch')
   })
   it('refuses an update without an explicit split type, or with a wrong split shape', () => {
     const update = {

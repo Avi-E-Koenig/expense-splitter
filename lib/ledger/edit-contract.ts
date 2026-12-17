@@ -18,6 +18,7 @@ import {
   type SplitType,
 } from '@/lib/expenses/split-contract'
 import { hasValidFx } from '@/lib/fx/write-contract'
+import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import {
   outcomeOfError,
   UNRECOGNISED_REFUSAL,
@@ -43,6 +44,12 @@ export type UpdateExpenseArgs = Omit<
   EditSplitArgs & {
     p_expense_id: string
     p_expected_version: number
+    /**
+     * The group's currency epoch the edit was reviewed against (#173):
+     * the RPC refuses it (GROUP_CURRENCY_CHANGED) when a rebase landed
+     * since. Absent from requests stored before it existed: not checked.
+     */
+    p_expected_epoch?: number
   }
 
 /**
@@ -53,6 +60,7 @@ export function updateArgs(
   save: SaveExpenseArgs,
   expenseId: string,
   expectedVersion: number,
+  expectedEpoch?: number,
 ): UpdateExpenseArgs {
   const { p_split_type, p_split_values, ...rest } = save
   const type: SplitType = p_split_type ?? 'equal'
@@ -66,14 +74,22 @@ export function updateArgs(
     ...editSplitArgs(type, rows),
     p_expense_id: expenseId,
     p_expected_version: expectedVersion,
+    ...(expectedEpoch !== undefined && { p_expected_epoch: expectedEpoch }),
   }
 }
 
 /** The save request an update carries (draftFromRequest reads that shape). */
 export function saveArgsOf(args: UpdateExpenseArgs): SaveExpenseArgs {
-  const { p_expense_id, p_expected_version, p_split_type, ...rest } = args
+  const {
+    p_expense_id,
+    p_expected_version,
+    p_expected_epoch,
+    p_split_type,
+    ...rest
+  } = args
   void p_expense_id
   void p_expected_version
+  void p_expected_epoch
   return p_split_type === 'equal'
     ? rest
     : ({ ...rest, p_split_type } as SaveExpenseArgs)
@@ -106,8 +122,20 @@ export const RPC = {
 
 // --------------------------------------------------------------- results
 
-/** save_expense's result plus the expense's new version. */
-export type UpdatedExpense = SavedExpense & { version: number }
+/**
+ * save_expense's result plus the expense's new version, and (#20) the
+ * epoch and quote currency it was saved against, with its amount in
+ * today's group currency (absent from an older database).
+ */
+export type UpdatedExpense = SavedExpense & {
+  version: number
+  fx_quote_ccy?: string
+  fx_epoch?: number
+  effective_group_amount_minor?: string
+  /** #173: the group's currency and epoch the write was made against. */
+  group_currency?: string
+  group_epoch?: number
+}
 
 export interface DeletedExpense {
   expense_id: string
@@ -132,6 +160,17 @@ export interface Conflict {
   currentVersion: number | null
 }
 
+/**
+ * The group's currency changed since the edit was reviewed (#173): the
+ * RPC refused it after its replay lookup, so nothing was written. Its
+ * epoch and currency now.
+ */
+export interface Rebased {
+  status: 'rebased'
+  epoch: number
+  currency: CurrencyCode
+}
+
 /** The expense or settlement no longer exists (or never was in this group). */
 export interface Gone {
   status: 'gone'
@@ -142,6 +181,7 @@ export type UpdateOutcome =
   | Exclude<SaveOutcome, { status: 'saved' }>
   | Conflict
   | Gone
+  | Rebased
 
 export type DeleteOutcome<R> =
   | { status: 'deleted'; result: R }
@@ -150,6 +190,26 @@ export type DeleteOutcome<R> =
   | Gone
 
 export const VERSION_CONFLICT = 'VERSION_CONFLICT'
+export const GROUP_CURRENCY_CHANGED = 'GROUP_CURRENCY_CHANGED'
+
+/** update_expense's refusals: editOutcomeOfError's, plus a rebase (#173). */
+export function updateOutcomeOfError(
+  error: RpcError | null | undefined,
+  status: number,
+  currency?: string,
+): Exclude<UpdateOutcome, { status: 'saved' }> {
+  if (
+    status >= 400 &&
+    status < 500 &&
+    error?.message === GROUP_CURRENCY_CHANGED
+  ) {
+    const m = /^(\d{1,2}) ([A-Z]{3})$/.exec(error.details ?? '')
+    if (m && isCurrencyCode(m[2])) {
+      return { status: 'rebased', epoch: Number(m[1]), currency: m[2] }
+    }
+  }
+  return editOutcomeOfError(error, status, currency)
+}
 /**
  * update_expense refuses an edit that would change a split it can't
  * (400, detail = the stored type). Raised after the replay lookup, so the
@@ -216,6 +276,10 @@ const record = (v: unknown): Record<string, unknown> | null =>
 export const isVersion = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 2_147_483_647
 
+/** A currency epoch: 0 to the 10-rebase cap. */
+const isEpoch = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10
+
 export function isUpdatedExpense(v: unknown): v is UpdatedExpense {
   const r = record(v)
   return Boolean(
@@ -228,6 +292,12 @@ export function isUpdatedExpense(v: unknown): v is UpdatedExpense {
     matches(COUNT, r.group_amount_minor) &&
     hasValidFx(r) &&
     isVersion(r.version) &&
+    (r.fx_quote_ccy === undefined || isCurrencyCode(r.fx_quote_ccy)) &&
+    (r.fx_epoch === undefined || isEpoch(r.fx_epoch)) &&
+    (r.effective_group_amount_minor === undefined ||
+      matches(COUNT, r.effective_group_amount_minor)) &&
+    (r.group_currency === undefined || isCurrencyCode(r.group_currency)) &&
+    (r.group_epoch === undefined || isEpoch(r.group_epoch)) &&
     Array.isArray(r.shares) &&
     r.shares.length > 0 &&
     r.shares.every((s: unknown) => {
@@ -303,9 +373,14 @@ function hasKeys(v: unknown, n: number): v is Record<string, unknown> {
 }
 
 export function isUpdateArgs(v: unknown): v is UpdateExpenseArgs {
-  if (!isSaveArgs(v, 2, editSplitShape)) return false
+  const epoch = v && typeof v === 'object' && 'p_expected_epoch' in v ? 1 : 0
+  if (!isSaveArgs(v, 2 + epoch, editSplitShape)) return false
   const a = v as unknown as Record<string, unknown>
-  return isUuid(a.p_expense_id) && isVersion(a.p_expected_version)
+  return (
+    isUuid(a.p_expense_id) &&
+    isVersion(a.p_expected_version) &&
+    (epoch === 0 || isEpoch(a.p_expected_epoch))
+  )
 }
 
 export function isDeleteExpenseArgs(v: unknown): v is DeleteExpenseArgs {

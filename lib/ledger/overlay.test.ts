@@ -9,6 +9,7 @@ import type {
 } from '@/lib/dashboard/rows'
 import {
   caughtUp,
+  confirmedExpense,
   editedExpense,
   overlayActivity,
   overlayBalances,
@@ -316,6 +317,8 @@ describe('editedExpense', () => {
     const got = editedExpense(foreign, {
       currency: 'USD',
       amount: 1200n,
+      groupAmount: 1200n,
+      fx: { rate: '1', quote: 'USD', keep: false },
       description: 'Dinner',
       payerId: B,
       occurredOn: '2024-03-12',
@@ -324,8 +327,8 @@ describe('editedExpense', () => {
       splitType: 'equal',
       inputs: {},
       shares: [
-        { memberId: A, minor: 600n },
-        { memberId: B, minor: 600n },
+        { memberId: A, minor: 600n, owed: 600n },
+        { memberId: B, minor: 600n, owed: 600n },
       ],
     })
     expect(got).toMatchObject({
@@ -361,6 +364,8 @@ describe('editedExpense', () => {
     const got = editedExpense(dinner, {
       currency: 'USD',
       amount: 1000n,
+      groupAmount: 1000n,
+      fx: { rate: '1', quote: 'USD', keep: false },
       description: 'Dinner',
       payerId: A,
       occurredOn: '2024-03-10',
@@ -369,8 +374,8 @@ describe('editedExpense', () => {
       splitType: 'exact',
       inputs: { [A]: '7.00', [B]: '3.00' },
       shares: [
-        { memberId: A, minor: 700n },
-        { memberId: B, minor: 300n },
+        { memberId: A, minor: 700n, owed: 700n },
+        { memberId: B, minor: 300n, owed: 300n },
       ],
     })
     expect(got.splitType).toBe('exact')
@@ -378,5 +383,126 @@ describe('editedExpense', () => {
       [A, '7.00'],
       [B, '3.00'],
     ])
+  })
+
+  it('a foreign edit (#165): the converted amount, owed shares and rate; provenance only when kept', () => {
+    const saved: ExpenseItem = {
+      ...dinner,
+      fx: { source: 'manual', providerTs: null, staleAtSave: false },
+    }
+    const edit = {
+      currency: 'EUR' as const,
+      amount: 1000n,
+      groupAmount: 1250n,
+      description: 'Dinner',
+      payerId: A,
+      occurredOn: '2024-03-10',
+      category: dinner.category,
+      notes: null,
+      splitType: 'equal' as const,
+      inputs: {},
+      shares: [
+        { memberId: A, minor: 500n, owed: 625n },
+        { memberId: B, minor: 500n, owed: 625n },
+      ],
+    }
+    const kept = editedExpense(saved, {
+      ...edit,
+      fx: { rate: '1.25', quote: 'USD', keep: true },
+    })
+    expect(kept).toMatchObject({
+      currency: 'EUR',
+      amount: 1000n,
+      groupAmount: 1250n,
+      fxRate: '1.25',
+      fxQuote: 'USD',
+      fx: saved.fx,
+    })
+    expect(kept.splits.map((s) => [s.share, s.owed])).toEqual([
+      [500n, 625n],
+      [500n, 625n],
+    ])
+    const fresh = editedExpense(saved, {
+      ...edit,
+      fx: { rate: '1.25', quote: 'USD', keep: false },
+    })
+    expect(fresh.fx).toBeUndefined()
+  })
+})
+
+describe('confirmedExpense (#173 D)', () => {
+  const X = '00000000-0000-4000-8000-000000000001'
+  const Y = '00000000-0000-4000-8000-000000000002'
+  const Z = '00000000-0000-4000-8000-000000000003'
+  const preview = { ...expense('e', X, { [X]: 1n, [Y]: 1n, [Z]: 1n }) }
+  const group = (epoch: number) => ({
+    currency: 'USD' as const,
+    epoch,
+    order: (id: string) => [X, Y, Z].indexOf(id),
+  })
+  const answer = {
+    currency: 'EUR',
+    amount_minor: '1000',
+    group_amount_minor: '1250',
+    fx_rate: '1.25',
+    fx_source: 'market' as const,
+    fx_provider_ts: '2026-12-17T00:00:00Z',
+    fx_stale_at_save: true,
+    fx_quote_ccy: 'USD',
+    fx_epoch: 0,
+    effective_group_amount_minor: '1250',
+    shares: [
+      { member_id: X, share_minor: '334', owed_minor: '417' },
+      { member_id: Y, share_minor: '333', owed_minor: '417' },
+      { member_id: Z, share_minor: '333', owed_minor: '416' },
+    ],
+  }
+
+  it('takes the rate, provenance, amounts and debts from the answer, not the preview', () => {
+    expect(confirmedExpense(preview, answer, group(0))).toMatchObject({
+      currency: 'EUR',
+      amount: 1000n,
+      groupAmount: 1250n,
+      fxRate: '1.25',
+      fxQuote: 'USD',
+      fxEpoch: 0,
+      fx: {
+        source: 'market',
+        providerTs: '2026-12-17T00:00:00Z',
+        staleAtSave: true,
+      },
+      splits: [
+        { memberId: X, share: 334n, owed: 417n },
+        { memberId: Y, share: 333n, owed: 417n },
+        { memberId: Z, share: 333n, owed: 416n },
+      ],
+    })
+  })
+
+  it('kept at an earlier epoch: the composed total over the stored debts, payer first', () => {
+    // 1250 × 0.5 × 2.5 = 1562.5 → 1562 (the server's round, once).
+    const row = confirmedExpense(
+      preview,
+      { ...answer, effective_group_amount_minor: '1562' },
+      group(2),
+    )!
+    expect(row.groupAmount).toBe(1562n)
+    // 1562 × 417/1250 = 521.08…, × 416/1250 = 519.83…: the leftover cent
+    // goes to the larger remainder (Z).
+    expect(row.splits.map((s) => s.owed)).toEqual([521n, 521n, 520n])
+    expect(row.splits.reduce((a, s) => a + s.owed, 0n)).toBe(1562n)
+  })
+
+  it('null when the answer can’t rebuild it: an older database, a mismatched share list', () => {
+    const older = { ...answer, fx_epoch: undefined }
+    expect(confirmedExpense(preview, older, group(0))).toBeNull()
+    expect(
+      confirmedExpense(
+        preview,
+        { ...answer, shares: answer.shares.slice(1) },
+        group(0),
+      ),
+    ).toBeNull()
+    expect(confirmedExpense(null, answer, group(0))).toBeNull()
   })
 })

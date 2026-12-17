@@ -54,6 +54,21 @@ export interface EntryContext {
    * capabilities.split_types, #10). Absent: equal only.
    */
   splitTypes?: readonly SplitType[]
+  /**
+   * The group’s currency epoch (#20: one per rebase, 0 before any) and
+   * its rebases, newest first: what a row saved at an earlier epoch is
+   * composed through on read. Absent: no rebase.
+   */
+  currencyEpoch?: number
+  rebases?: readonly RebaseStep[]
+}
+
+/** One currency rebase: from epoch − 1 to epoch, 1 from = rate to. */
+export interface RebaseStep {
+  epoch: number
+  from: CurrencyCode
+  to: CurrencyCode
+  rate: string
 }
 
 /** The form's values, as typed. Everything a user can change. */
@@ -68,13 +83,15 @@ export interface Draft {
   splitType: SplitType
   /** Per member, as typed: an amount, a percentage or a share count. */
   splitInputs: Record<string, string>
-  /**
-   * The expense's currency (#12). Absent: the group's. An edit (#11)
-   * never sets it: its currency is fixed.
-   */
+  /** The expense's currency (#12, edits too since #165). Absent: the group's. */
   currency?: CurrencyCode
   /** A typed rate, "1 currency = rate group currency" (#12); '' = market. */
   manualRate?: string
+  /**
+   * The group currency the typed rate was entered against (#165): after a
+   * rebase it means nothing for the new one, and is refused, not reused.
+   */
+  manualRateTo?: CurrencyCode
 }
 
 /**

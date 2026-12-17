@@ -9,7 +9,7 @@
 import { MoneyInputError } from '../money/errors'
 import { parseCurrency, type CurrencyCode } from '../money/currencies'
 import type { RateStatus } from './policy'
-import { isStoredRate } from './write-contract'
+import { isStoredRate, type FxSource } from './write-contract'
 
 /** English names for when Intl.DisplayNames is missing or has no data. */
 export const FALLBACK_CURRENCY_NAMES: Record<CurrencyCode, string> = {
@@ -111,4 +111,23 @@ export function freshnessText(
   if (status === 'fresh') return `Market rate, updated ${when}`
   if (status === 'stale') return `Outdated: market rate from ${when}`
   throw new RangeError(`unknown rate status: ${String(status)}`)
+}
+
+/**
+ * Where a saved rate came from (docs/fx.md §7, Details): "Market rate of
+ * <date>", "Manual rate", "Sample data". The provider's time is shown as
+ * a UTC date, the same on server and client.
+ */
+export function savedSourceText(
+  fx: { source: FxSource | null; providerTs: string | null },
+  locale = 'en',
+): string {
+  if (fx.source === 'manual') return 'Manual rate'
+  if (fx.source === 'seed') return 'Sample data'
+  if (!fx.providerTs) return 'Market rate'
+  const day = new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  }).format(new Date(fx.providerTs))
+  return `Market rate of ${day}`
 }

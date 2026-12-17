@@ -391,6 +391,14 @@ function entryContext(
     })),
     categories: dashboard.categories,
     splitTypes: dashboard.splitTypes,
+    // Newest first; the current epoch is the newest rebase's (#20).
+    currencyEpoch: dashboard.rebases[0]?.epoch ?? 0,
+    rebases: dashboard.rebases.map(({ epoch, from, to, rate }) => ({
+      epoch,
+      from,
+      to,
+      rate,
+    })),
   }
 }
 

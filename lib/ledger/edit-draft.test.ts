@@ -7,6 +7,7 @@ import {
   draftFromExpense,
   editBlock,
   editContext,
+  keptRate,
   settledSince,
 } from './edit-draft'
 
@@ -66,8 +67,8 @@ describe('editBlock', () => {
     expect(editBlock(item, ctx)).toBeNull()
     expect(editBlock(item, { ...ctx, splitTypes: ['equal'] })).toBeNull()
   })
-  it('blocks another currency', () => {
-    expect(editBlock({ ...item, currency: 'JPY' }, ctx)).toMatch(/in JPY/)
+  it('allows another currency (#165): its saved rate is kept', () => {
+    expect(editBlock({ ...item, currency: 'JPY' }, ctx)).toBeNull()
   })
   it.each([
     ['exact', '10.00', '2.5'],
@@ -140,6 +141,9 @@ describe('draftFromExpense', () => {
       notes: '',
       splitType: 'equal',
       splitInputs: {},
+      // Explicit, so a rebase can't move it (#165).
+      currency: 'USD',
+      manualRate: '',
     })
   })
 })
@@ -263,6 +267,121 @@ describe('conflictChanges', () => {
         latest: 'Equally',
         mine: 'Exact amounts: Alex 10.00, Casey 2.50',
       },
+    ])
+  })
+})
+
+describe('an expense in another currency (#165)', () => {
+  const eur: ExpenseItem = {
+    ...item,
+    currency: 'EUR',
+    amount: 1000n,
+    groupAmount: 1250n,
+    fxRate: '1.25',
+    fxQuote: 'USD',
+    fx: {
+      source: 'market',
+      providerTs: '2024-03-10T00:00:00Z',
+      staleAtSave: true,
+    },
+  }
+
+  it('keptRate: the saved rate and its provenance; none in the group currency', () => {
+    expect(keptRate(item, ctx)).toBeUndefined()
+    expect(keptRate(eur, ctx)).toEqual({
+      currency: 'EUR',
+      rate: '1.25',
+      quote: 'USD',
+      source: 'market',
+      providerTs: '2024-03-10T00:00:00Z',
+      staleAtSave: true,
+      // No epoch on an older read, before any rebase: today's.
+      onward: { num: 1n, den: 1n },
+      sameEpoch: true,
+    })
+    // A round trip (USD→EUR→USD): the codes match, the epochs don't.
+    const trip = {
+      ...ctx,
+      currencyEpoch: 2,
+      rebases: [
+        { epoch: 2, from: 'EUR' as const, to: 'USD' as const, rate: '1.2' },
+        { epoch: 1, from: 'USD' as const, to: 'EUR' as const, rate: '0.9' },
+      ],
+    }
+    expect(keptRate({ ...eur, fxEpoch: 0 }, trip)?.onward).toEqual({
+      num: 27n,
+      den: 25n,
+    })
+    expect(keptRate({ ...eur, fxEpoch: 2 }, trip)?.onward).toEqual({
+      num: 1n,
+      den: 1n,
+    })
+    // No epoch on the row after a rebase: unknown, never assumed.
+    expect(keptRate(eur, trip)?.onward).toBeNull()
+    // Directness is the epochs', not the product's: an exact reciprocal
+    // round trip multiplies to 1 and is still a change (#173).
+    const reciprocal = {
+      ...trip,
+      rebases: [
+        { epoch: 2, from: 'EUR' as const, to: 'USD' as const, rate: '1.25' },
+        { epoch: 1, from: 'USD' as const, to: 'EUR' as const, rate: '0.8' },
+      ],
+    }
+    const back = keptRate({ ...eur, fxEpoch: 0 }, reciprocal)!
+    expect(back.onward).toEqual({ num: 1n, den: 1n })
+    expect(back.sameEpoch).toBe(false)
+    expect(keptRate({ ...eur, fxEpoch: 2 }, reciprocal)?.sameEpoch).toBe(true)
+    expect(keptRate(eur, trip)?.sameEpoch).toBe(false)
+    // An older read without a quote currency: the group's.
+    const { fxQuote: _q, fx: _f, ...bare } = eur
+    void _q
+    void _f
+    expect(keptRate(bare, ctx)).toMatchObject({
+      quote: 'USD',
+      source: null,
+      staleAtSave: false,
+    })
+  })
+
+  it('opens in its own currency with no typed rate', () => {
+    expect(draftFromExpense(eur, ctx)).toMatchObject({
+      amount: '10.00',
+      currency: 'EUR',
+      manualRate: '',
+    })
+    expect(draftFromExpense(item, ctx)).toMatchObject({ currency: 'USD' })
+  })
+
+  it('conflictChanges: amounts in each one’s currency, and the rate mine would save', () => {
+    const latest: ExpenseItem = {
+      ...eur,
+      currency: 'GBP',
+      fxRate: '1.3',
+      version: 3,
+    }
+    const kept = draftFromExpense(eur, ctx)
+    expect(conflictChanges(latest, kept, ctx)).toEqual([
+      { label: 'Amount', latest: '£10.00', mine: '€10.00' },
+      { label: 'Rate', latest: '1 GBP = 1.3 USD', mine: 'Market rate' },
+    ])
+    expect(
+      conflictChanges(latest, { ...kept, manualRate: '1.5' }, ctx),
+    ).toContainEqual({
+      label: 'Rate',
+      latest: '1 GBP = 1.3 USD',
+      mine: '1 EUR = 1.5 USD',
+    })
+    // Same currency, nothing typed: theirs is kept, so no rate change.
+    expect(
+      conflictChanges(eur, { ...kept, description: 'x' }, ctx).map(
+        (c) => c.label,
+      ),
+    ).toEqual(['Description'])
+    // Back to the group currency.
+    const usd = { ...kept, currency: undefined, manualRate: '' }
+    expect(conflictChanges(eur, usd, ctx)).toEqual([
+      { label: 'Amount', latest: '€10.00', mine: '$10.00' },
+      { label: 'Rate', latest: '1 EUR = 1.25 USD', mine: '(none)' },
     ])
   })
 })

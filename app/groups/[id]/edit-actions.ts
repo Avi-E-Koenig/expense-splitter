@@ -11,6 +11,7 @@ import {
   isUpdateArgs,
   isUpdatedExpense,
   RPC,
+  updateOutcomeOfError,
   type DeletedExpense,
   type DeletedSettlement,
   type DeleteExpenseArgs,
@@ -74,7 +75,7 @@ export async function updateExpenseAction(
       RPC.updateExpense,
       args,
     )
-    if (error) return editOutcomeOfError(error, status, args.p_currency)
+    if (error) return updateOutcomeOfError(error, status, args.p_currency)
     if (!isUpdatedExpense(data) || data.expense_id !== args.p_expense_id) {
       return { status: 'unknown' }
     }

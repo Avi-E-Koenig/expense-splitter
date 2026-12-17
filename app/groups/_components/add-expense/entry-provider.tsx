@@ -20,6 +20,7 @@ import {
   draftCurrency,
   draftFromRequest,
   firstErrorField,
+  staleErrorFields,
   toRequest,
   validateDraft,
   type FieldErrors,
@@ -121,8 +122,9 @@ export interface EntryApi {
   focusRequest: { field: DraftField; seq: number } | null
   preview: ReturnType<typeof draftPreview>
   /**
-   * The rate for the draft's currency (#12). Absent where the currency
-   * can't change (the edit sheet): the form shows it, not a picker.
+   * The rate for the draft's currency (#12; the editor's keeps the saved
+   * one, #165). Absent: the currency can't change, and the form shows it
+   * instead of a picker.
    */
   rate?: RateView
   pending: PendingRow[]
@@ -445,30 +447,22 @@ function EntryState({
         field === 'splitInputs'
       )
         splitDefaulted.current = false
-      setDraft((d) => ({ ...d, [field]: value }))
+      setDraft((d) => ({
+        ...d,
+        [field]: value,
+        // A typed rate is for the group currency it was typed against
+        // (#165): a rebase meanwhile makes it stale, never reused.
+        ...(field === 'manualRate' && {
+          manualRateTo: latestCtx.current.currency,
+        }),
+      }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
       // Another currency (#12): a rate typed for the old one means nothing.
       if (field === 'currency') {
         setDraft((d) => ({ ...d, manualRate: '' }))
       }
-      const key: DraftField =
-        field === 'splitType' || field === 'splitInputs'
-          ? 'split'
-          : field === 'manualRate'
-            ? 'rate'
-            : (field as DraftField)
-      // The amount and the participants are what a split is checked
-      // against: its message was about the old ones. The amount, the
-      // currency and the rate are what a conversion is checked against.
-      const stale: DraftField[] =
-        field === 'amount' || field === 'participantIds'
-          ? [key, 'split', 'rate']
-          : field === 'currency'
-            ? [key, 'amount', 'rate', 'split']
-            : field === 'manualRate'
-              ? [key, 'amount']
-              : [key]
+      const stale = staleErrorFields(field)
       setErrors((e) =>
         stale.some((k) => e[k])
           ? { ...e, ...Object.fromEntries(stale.map((k) => [k, undefined])) }
