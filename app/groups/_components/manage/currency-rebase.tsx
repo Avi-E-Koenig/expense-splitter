@@ -22,7 +22,13 @@ function signed(n: bigint, currency: CurrencyCode, locale: string): string {
 }
 
 type ManualRate = { from: CurrencyCode; to: CurrencyCode; text: string }
-type OpenRequest = { id: string; key: string; epoch: number }
+type OpenRequest = {
+  id: string
+  key: string
+  epoch: number
+  /** A preview since showed the group still at this epoch. */
+  checked: boolean
+}
 type FocusTarget = 'rate' | 'preview' | 'done' | 'error'
 
 /**
@@ -82,6 +88,9 @@ export function CurrencyRebase({
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [announce, setAnnounce] = useState('')
   const [done, setDone] = useState<string | null>(null)
+  // A refused confirm the form recovers from by itself (a stale preview):
+  // said on its own, whatever the new preview then shows.
+  const [notice, setNotice] = useState('')
   // An unconfirmed confirm: its id, the exact arguments it carried and the
   // epoch it was for. Only an identical retry reuses the id; any other
   // confirm needs a preview made since, which tells whether it landed.
@@ -113,6 +122,7 @@ export function CurrencyRebase({
 
   function changed() {
     setDone(null)
+    setNotice('')
     setPlan(null)
     setRefusal(null)
     setAnnounce('')
@@ -172,15 +182,18 @@ export function CurrencyRebase({
       }
       const open = openRequest.current
       if (open) {
-        // A preview after an unconfirmed confirm settles it: a later epoch
-        // means it landed; the same one means it did not (and if it still
-        // lands, this preview's revision makes the next confirm stale).
-        openRequest.current = null
         if (p.epoch > open.epoch) {
-          setDone(
-            `Your earlier change went through: the group’s currency is ${p.from}.`,
-          )
+          // The group changed currency: maybe this request, maybe another
+          // tab's. Either way its preview is stale now, so the id is done;
+          // say what the group is, not who changed it.
+          openRequest.current = null
+          setDone(`The group’s currency is now ${p.from}.`)
           router.refresh()
+        } else {
+          // Not changed yet. The same confirm keeps its id (the request
+          // may still be in flight); a different one may take a new id,
+          // since if this one lands first it makes that one stale.
+          open.checked = true
         }
       }
       setPlan({ plan: p, at: new Date() })
@@ -236,14 +249,20 @@ export function CurrencyRebase({
     }
     const key = JSON.stringify(args)
     const open = openRequest.current
-    if (open && open.key !== key) {
+    if (open && open.key !== key && !open.checked) {
       // Not the unconfirmed confirm: find out what became of it first.
       return preview({ focusPreview: true })
     }
-    const requestId = open?.id ?? crypto.randomUUID()
-    openRequest.current = { id: requestId, key, epoch: p.epoch }
+    const requestId = open && open.key === key ? open.id : crypto.randomUUID()
+    openRequest.current = {
+      id: requestId,
+      key,
+      epoch: p.epoch,
+      checked: false,
+    }
     setBusy('confirm')
     setRefusal(null)
+    setNotice('')
     setUnconfirmed(false)
     let outcome: RebaseOutcome
     try {
@@ -280,12 +299,9 @@ export function CurrencyRebase({
       // for the pair as it was and is not sent again.
       setTyped(null)
       setManualRequired(false)
+      setNotice(outcome.message)
       router.refresh()
-      return preview({
-        manual: null,
-        note: outcome.message,
-        focusPreview: true,
-      })
+      return preview({ manual: null, focusPreview: true })
     }
     refuse(outcome)
   }
@@ -552,6 +568,9 @@ export function CurrencyRebase({
           field only describes it). */}
       <p role="alert" className="sr-only">
         {rateError ?? ''}
+      </p>
+      <p role="status" className="text-sm empty:sr-only">
+        {notice}
       </p>
       <p role="status" className="sr-only">
         {announce}

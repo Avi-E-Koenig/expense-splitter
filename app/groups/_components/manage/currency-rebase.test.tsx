@@ -203,7 +203,9 @@ describe('an unconfirmed request id (item 3)', () => {
     expect(confirmCall(2).p_request_id).not.toBe(confirmCall(0).p_request_id)
   })
 
-  it('a preview that shows the earlier write landed says so and refreshes', async () => {
+  it('a later epoch: neutral wording, the group refreshed (round 2, item 1)', async () => {
+    // The lost USD→EUR request may never have reached the server; another
+    // tab's USD→GBP is just as likely. The form does not claim it landed.
     const user = userEvent.setup()
     renderIt()
     action.previewRebaseAction.mockResolvedValueOnce(ok(plan()))
@@ -212,17 +214,54 @@ describe('an unconfirmed request id (item 3)', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Change to EUR' }),
     )
-    await user.selectOptions(select(), 'GBP')
+    await user.selectOptions(select(), 'JPY')
     action.previewRebaseAction.mockResolvedValueOnce(
-      ok(plan({ from: 'EUR', to: 'GBP', epoch: 2, ledgerRevision: '6' })),
+      ok(plan({ from: 'GBP', to: 'JPY', epoch: 2, ledgerRevision: '6' })),
     )
     await user.click(previewButton())
+    await screen.findByRole('button', { name: 'Change to JPY' })
     expect(refresh).toHaveBeenCalled()
-    expect(
-      screen.getByText(
-        'Your earlier change went through: the group’s currency is EUR.',
-      ),
-    ).toBeVisible()
+    expect(screen.getByText('The group’s currency is now GBP.')).toBeVisible()
+    expect(screen.queryByText(/went through/)).toBeNull()
+  })
+
+  it('a Preview between two attempts keeps the pending id for the same confirm (round 2, item 2)', async () => {
+    const user = userEvent.setup()
+    renderIt()
+    action.previewRebaseAction.mockResolvedValue(ok(plan()))
+    await user.click(previewButton())
+    action.confirmRebaseAction.mockResolvedValueOnce({ status: 'unknown' })
+    await user.click(
+      await screen.findByRole('button', { name: 'Change to EUR' }),
+    )
+    await user.click(previewButton())
+    action.confirmRebaseAction.mockResolvedValueOnce(ok(plan()))
+    await user.click(
+      await screen.findByRole('button', { name: 'Change to EUR' }),
+    )
+    expect(action.confirmRebaseAction).toHaveBeenCalledTimes(2)
+    expect(confirmCall(1).p_request_id).toBe(confirmCall(0).p_request_id)
+  })
+
+  it('after a Preview at the same epoch, a different confirm gets a new id', async () => {
+    const user = userEvent.setup()
+    renderIt()
+    action.previewRebaseAction.mockResolvedValueOnce(ok(plan()))
+    await user.click(previewButton())
+    action.confirmRebaseAction.mockResolvedValueOnce({ status: 'unknown' })
+    await user.click(
+      await screen.findByRole('button', { name: 'Change to EUR' }),
+    )
+    action.previewRebaseAction.mockResolvedValueOnce(
+      ok(plan({ snapshotId: '8', rate: '0.81' })),
+    )
+    await user.click(previewButton())
+    action.confirmRebaseAction.mockResolvedValueOnce(ok(plan()))
+    await user.click(
+      await screen.findByRole('button', { name: 'Change to EUR' }),
+    )
+    expect(action.confirmRebaseAction).toHaveBeenCalledTimes(2)
+    expect(confirmCall(1).p_request_id).not.toBe(confirmCall(0).p_request_id)
   })
 })
 
@@ -303,6 +342,44 @@ describe('focus and announcements (item 4)', () => {
     expect(
       screen.getByText('Only the group’s owner can change the currency.'),
     ).toHaveFocus()
+  })
+})
+
+describe('a stale confirm is announced whatever the re-preview does (round 2, item 3)', () => {
+  const STALE =
+    'The group changed since this preview. Check the new numbers, then confirm again.'
+  it.each([
+    [
+      'a rate is now needed',
+      refused('FX_RATE_REQUIRED', 'Enter a rate.', {
+        rateField: true,
+        from: 'EUR',
+      }),
+    ],
+    ['the preview fails to load', { status: 'unknown' }],
+  ])('%s', async (_, again) => {
+    const user = userEvent.setup()
+    renderIt()
+    action.previewRebaseAction.mockResolvedValueOnce(ok(plan()))
+    await user.click(previewButton())
+    action.confirmRebaseAction.mockResolvedValueOnce(
+      refused('REBASE_PREVIEW_STALE', STALE, { stale: 'revision' }),
+    )
+    action.previewRebaseAction.mockResolvedValueOnce(again)
+    await user.click(
+      await screen.findByRole('button', { name: 'Change to EUR' }),
+    )
+    await waitFor(() =>
+      expect(action.previewRebaseAction).toHaveBeenCalledTimes(2),
+    )
+    await waitFor(() =>
+      expect(
+        [
+          ...screen.getAllByRole('status'),
+          ...screen.getAllByRole('alert'),
+        ].some((r) => r.textContent?.includes(STALE)),
+      ).toBe(true),
+    )
   })
 })
 

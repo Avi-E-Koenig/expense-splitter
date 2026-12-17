@@ -158,10 +158,16 @@ test('a write after the preview: the confirm is refused and the preview redone',
   ).toBeVisible()
   await bumpRevision(rebaser(2).groups.grp_japan_2024!)
   await section(page).getByRole('button', { name: 'Change to EUR' }).click()
-  // The refusal is announced, and a fresh preview replaces the old one.
-  await expect(section(page).getByRole('status').first()).toHaveText(
-    /The group changed since this preview\..*Preview ready/,
+  // The refusal is said on its own, and a fresh preview replaces the old
+  // one, with focus on it.
+  await expect(
+    section(page).getByRole('status').filter({ hasText: /\S/ }).first(),
+  ).toHaveText(
+    'The group changed since this preview. Check the new numbers, then confirm again.',
   )
+  await expect(
+    section(page).getByRole('heading', { name: 'Preview: USD to EUR' }),
+  ).toBeFocused()
   await section(page).getByRole('button', { name: 'Change to EUR' }).click()
   await expect(
     section(page).getByText('The group’s currency is now EUR.'),
