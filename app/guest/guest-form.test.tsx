@@ -9,15 +9,19 @@ import { GUEST_ERRORS, NOBODY } from './state'
 // real one does, until the test issues another.
 const reset = vi.fn()
 let issue: (token: string | null) => void
+let fail: () => void
 vi.mock('@/components/turnstile', () => ({
   Turnstile: ({
     onToken,
+    onError,
     ref,
   }: {
     onToken: (t: string | null) => void
+    onError?: () => void
     ref?: Ref<TurnstileHandle>
   }) => {
     issue = onToken
+    fail = () => onError?.()
     useImperativeHandle(ref, () => ({
       reset() {
         reset()
@@ -57,7 +61,7 @@ describe('GuestForm autoStart', () => {
       <GuestForm mode="start" label="Start the demo" seen={SEEN} autoStart />,
     )
     expect(
-      screen.getByRole('button', { name: 'Start the demo' }),
+      screen.getByRole('button', { name: 'Starting your demo…' }),
     ).toBeDisabled()
     expect(signIn).not.toHaveBeenCalled()
 
@@ -109,7 +113,7 @@ describe('GuestForm autoStart', () => {
     await act(async () => issue(null))
     expect(signIn).not.toHaveBeenCalled()
     expect(
-      screen.getByRole('button', { name: 'Start the demo' }),
+      screen.getByRole('button', { name: 'Starting your demo…' }),
     ).toBeDisabled()
   })
 
@@ -139,6 +143,63 @@ describe('GuestForm autoStart', () => {
     expect(await screen.findByText(GUEST_ERRORS.captcha)).toHaveFocus()
     expect(signIn).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('says "Starting your demo…" until the first token or answer, announced politely', async () => {
+    signIn.mockResolvedValueOnce({ error: 'captcha' })
+    render(
+      <GuestForm mode="start" label="Start the demo" seen={SEEN} autoStart />,
+    )
+    const button = screen.getByRole('button', { name: 'Starting your demo…' })
+    expect(button).toBeDisabled()
+    const region = screen.getByText('Starting your demo…', {
+      selector: '[aria-live="polite"]',
+    })
+    expect(region).toHaveAttribute('aria-atomic', 'true')
+
+    await act(async () => issue('token-1'))
+    await screen.findByText(GUEST_ERRORS.captcha)
+    // The region stays mounted, now empty.
+    expect(region).toBeInTheDocument()
+    expect(region).toHaveTextContent('')
+    // After the answer, the spent token's reset leaves no token: the label.
+    expect(
+      screen.getByRole('button', { name: 'Start the demo' }),
+    ).toBeDisabled()
+    await act(async () => issue('token-2'))
+    expect(screen.getByRole('button', { name: 'Start the demo' })).toBeEnabled()
+  })
+
+  it('a check that fails to load drops "Starting your demo…"; a later token restores the auto start', async () => {
+    signIn.mockResolvedValue(TOKENS)
+    start.mockResolvedValue({ error: 'failed' })
+    render(
+      <GuestForm mode="start" label="Start the demo" seen={SEEN} autoStart />,
+    )
+    act(() => fail())
+    expect(
+      screen.getByRole('button', { name: 'Start the demo' }),
+    ).toBeDisabled()
+    expect(
+      screen.getByText('', { selector: '[aria-live="polite"].sr-only' }),
+    ).toBeInTheDocument()
+    // Turnstile retries on its own; its token still makes the one attempt.
+    await act(async () => issue('token-1'))
+    expect(signIn).toHaveBeenCalledExactlyOnceWith('token-1')
+  })
+
+  it('without autoStart the button keeps its label while it waits', () => {
+    render(
+      <GuestForm
+        mode="fresh"
+        label="Start a fresh demo"
+        seen={{ user: 'u', session: 's' }}
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: 'Start a fresh demo' }),
+    ).toBeDisabled()
+    expect(screen.queryByText('Starting your demo…')).toBeNull()
   })
 
   it('submits during an attempt are dropped, not queued behind it', async () => {

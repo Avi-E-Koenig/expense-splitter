@@ -39,15 +39,20 @@ beforeEach(() => {
   window.turnstile = api
 })
 
-async function mount(onToken = vi.fn()) {
+async function mount(onToken = vi.fn(), onError = vi.fn()) {
   vi.resetModules()
   const { Turnstile } = await import('./turnstile')
   const ref = createRef<TurnstileHandle>()
   const view = render(
-    <Turnstile ref={ref} onToken={onToken} action="sign-up" />,
+    <Turnstile
+      ref={ref}
+      onToken={onToken}
+      onError={onError}
+      action="sign-up"
+    />,
   )
   await act(async () => {})
-  return { ...view, ref, onToken }
+  return { ...view, ref, onToken, onError }
 }
 
 describe('Turnstile', () => {
@@ -132,6 +137,24 @@ describe('Turnstile', () => {
     })
     const { getByText } = await mount()
     expect(getByText(/couldn’t load/)).toBeVisible()
+  })
+
+  it('tells the caller about each failure: widget, script and render', async () => {
+    const widget = await mount()
+    act(() => options['error-callback']())
+    expect(widget.onError).toHaveBeenCalledTimes(1)
+    widget.unmount()
+
+    const script = await mount()
+    act(() => scriptError?.())
+    expect(script.onError).toHaveBeenCalledTimes(1)
+    script.unmount()
+
+    api.render.mockImplementationOnce(() => {
+      throw new Error('bad sitekey')
+    })
+    const thrown = await mount()
+    expect(thrown.onError).toHaveBeenCalledTimes(1)
   })
 
   it('renders nothing without a site key', async () => {

@@ -39,6 +39,9 @@ function hasMarker() {
 }
 const noSubscribe = () => () => {}
 
+/** The button while an automatic start waits for its first token. */
+const WAITING = 'Starting your demo…'
+
 /** The user and session the page showed (NOBODY for both when none). */
 export type Seen = { user: string; session: string }
 
@@ -73,6 +76,8 @@ export function GuestForm({
 }: FormProps) {
   const needsCaptcha = mode !== 'seed'
   const [token, setToken] = useState<string | null>(null)
+  // The check couldn't load or errored: nothing is starting by itself.
+  const [checkFailed, setCheckFailed] = useState(false)
   const turnstile = useRef<TurnstileHandle>(null)
   const form = useRef<HTMLFormElement>(null)
   const error = useRef<HTMLParagraphElement>(null)
@@ -110,6 +115,22 @@ export function GuestForm({
     INITIAL_STATE,
   )
   const noteId = `guest-${mode}-note`
+  // Before the first token: the demo will start by itself, so say so.
+  // Back to the label once a token arrives or an attempt answered.
+  const waiting =
+    autoStart &&
+    needsCaptcha &&
+    !checkFailed &&
+    !token &&
+    !pending &&
+    state === INITIAL_STATE
+  // Client only, so the live region is mounted empty and the text is
+  // announced when it arrives (text present at load isn't).
+  const hydrated = useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  )
 
   useEffect(() => {
     if (!autoStart || !needsCaptcha || !token || autoTried.current) return
@@ -145,7 +166,16 @@ export function GuestForm({
       {needsCaptcha && (
         <>
           <input type="hidden" name="captcha_token" value={token ?? ''} />
-          <Turnstile ref={turnstile} onToken={setToken} action="guest" />
+          <Turnstile
+            ref={turnstile}
+            onToken={(t) => {
+              setToken(t)
+              // A token after an error: the widget recovered.
+              if (t) setCheckFailed(false)
+            }}
+            onError={() => setCheckFailed(true)}
+            action="guest"
+          />
         </>
       )}
       <button
@@ -154,8 +184,11 @@ export function GuestForm({
         aria-describedby={note ? noteId : undefined}
         className={`mt-4 ${primary ? PRIMARY : SECONDARY}`}
       >
-        {pending ? 'Starting…' : label}
+        {pending ? 'Starting…' : waiting ? WAITING : label}
       </button>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {hydrated && waiting ? WAITING : ''}
+      </p>
       {note && (
         <p id={noteId} className="mt-2 text-sm text-text-secondary">
           {note}
