@@ -134,7 +134,7 @@ describe('subscribeToTheme', () => {
 
   it('returns to the OS when another tab clears all storage', () => {
     mockOs(false)
-    html().setAttribute('data-theme', 'dark')
+    setTheme('dark') // stored: the clear removes it
     const onChange = vi.fn()
     const unsubscribe = subscribeToTheme(onChange)
     // localStorage.clear() in another tab fires a storage event with key null.

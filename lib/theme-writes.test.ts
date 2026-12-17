@@ -5,7 +5,12 @@ import {
   reconcileWhenIdle,
   trackedThemeAccounts,
 } from './theme-writes'
-import { subscribeToTheme, THEME_STORAGE_KEY } from './theme'
+import {
+  clearTheme,
+  setTheme,
+  subscribeToTheme,
+  THEME_STORAGE_KEY,
+} from './theme'
 
 // Each test uses its own account ids: the state is per account.
 describe('theme writes', () => {
@@ -125,7 +130,7 @@ describe('theme writes: other tabs (#122)', () => {
   })
 
   it('a clear that removed no theme leaves the write latest', () => {
-    document.documentElement.removeAttribute('data-theme')
+    clearTheme()
     const unsubscribe = subscribeToTheme(() => {})
     const write = beginThemeWrite('x4')
     window.dispatchEvent(new StorageEvent('storage', { key: null }))
@@ -135,7 +140,7 @@ describe('theme writes: other tabs (#122)', () => {
   })
 
   it('a clear that removed a theme makes a pending answer non-latest', () => {
-    document.documentElement.setAttribute('data-theme', 'dark')
+    setTheme('dark')
     const unsubscribe = subscribeToTheme(() => {})
     const write = beginThemeWrite('x5')
     window.dispatchEvent(new StorageEvent('storage', { key: null }))
@@ -143,6 +148,37 @@ describe('theme writes: other tabs (#122)', () => {
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
     endThemeWrite('x5', true)
     unsubscribe()
+  })
+
+  it('a clear after a failed save keeps the page-only theme and the write', () => {
+    clearTheme()
+    const unsubscribe = subscribeToTheme(() => {})
+    const setItem = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError')
+      })
+    setTheme('dark') // shown on this page only: storage refused it
+    setItem.mockRestore()
+    const write = beginThemeWrite('x6')
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(isLatestThemeWrite('x6', write)).toBe(true)
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    endThemeWrite('x6', true)
+    unsubscribe()
+  })
+
+  it('a clear that removed a theme reaches every subscriber', () => {
+    setTheme('dark')
+    const first = vi.fn()
+    const second = vi.fn()
+    const unsubscribeFirst = subscribeToTheme(first)
+    const unsubscribeSecond = subscribeToTheme(second)
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(first).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
+    unsubscribeFirst()
+    unsubscribeSecond()
   })
 
   it('a storage change to another key leaves the write latest', () => {
