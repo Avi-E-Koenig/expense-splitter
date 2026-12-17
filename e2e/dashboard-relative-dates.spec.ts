@@ -147,8 +147,9 @@ async function focusRow(page: Page, n: number) {
 }
 
 // Focus stays on a row scrolled out of view: its full date must not stay
-// pinned to the viewport edge over other content, and comes back with it.
-test('the full date hides while its focused row is scrolled out of view', async ({
+// pinned to the viewport edge over other content, and comes back with it,
+// even after an Escape pressed while it was out of view.
+test('the full date hides while its focused row is out of view, and Escape then dismisses nothing', async ({
   page,
   baseURL,
 }) => {
@@ -164,6 +165,18 @@ test('the full date hides while its focused row is scrolled out of view', async 
   )
   await expect(row).toBeFocused()
   await expect(tip(time)).toBeHidden()
+  await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
+  await expect(tip(time)).toBeVisible()
+  await expect.poll(() => fullyShown(time)).toBe(true)
+
+  // Escape while it is out of view dismisses nothing (nothing was shown):
+  // it still comes back with its row.
+  await time.evaluate((t) =>
+    window.scrollBy(0, t.getBoundingClientRect().top - 2 * innerHeight),
+  )
+  await expect(tip(time)).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(row).toBeFocused()
   await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
   await expect(tip(time)).toBeVisible()
   await expect.poll(() => fullyShown(time)).toBe(true)

@@ -186,7 +186,11 @@ function pruneSoon() {
 let tipRows = 0
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
-  for (const tip of shownTips) tip.dataset.dismissed = ''
+  for (const tip of shownTips) {
+    // Only what is on screen: one tracked while its date is out of view
+    // wasn't seen, so it comes back with its date.
+    if (!('offscreen' in tip.dataset)) tip.dataset.dismissed = ''
+  }
   pruneSoon()
 }
 function onFocus(e: FocusEvent) {

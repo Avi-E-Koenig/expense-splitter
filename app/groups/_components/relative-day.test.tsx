@@ -81,6 +81,14 @@ describe('RelativeDay (#88)', () => {
     const { container } = render(<RelativeDay day="2026-12-15" />)
     const time = container.querySelector('time')!
     const tip = container.querySelector<HTMLElement>('[data-full-day]')!
+    // jsdom lays nothing out: put the date on screen (an off-screen one
+    // isn't dismissed, since it wasn't seen).
+    vi.spyOn(time, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 10, y: 10, width: 80, height: 16 }),
+    )
+    const root = document.documentElement
+    vi.spyOn(root, 'clientWidth', 'get').mockReturnValue(1024)
+    vi.spyOn(root, 'clientHeight', 'get').mockReturnValue(768)
     const pointerover = (target: Element) =>
       act(() => {
         target.dispatchEvent(new Event('pointerover', { bubbles: true }))
@@ -131,5 +139,20 @@ describe('RelativeDay (#88)', () => {
     expect(add).toHaveBeenCalledWith('resize', expect.any(Function))
     unmount()
     expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
+  })
+
+  it('Escape skips a full date tracked while its date is out of view', () => {
+    const { container } = render(<RelativeDay day="2026-12-15" />)
+    const time = container.querySelector('time')!
+    const tip = container.querySelector<HTMLElement>('[data-full-day]')!
+    act(() => {
+      time.dispatchEvent(new Event('pointerover', { bubbles: true }))
+    })
+    // jsdom's zero-size layout: the date counts as out of view.
+    expect(tip).toHaveAttribute('data-offscreen')
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(tip).not.toHaveAttribute('data-dismissed')
   })
 })
