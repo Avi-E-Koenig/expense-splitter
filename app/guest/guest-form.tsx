@@ -1,7 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Turnstile, type TurnstileHandle } from '@/components/turnstile'
 import { startGuestDemo } from './actions'
 import { signInGuestInBrowser } from './browser-sign-in'
@@ -33,6 +39,9 @@ function hasMarker() {
 }
 const noSubscribe = () => () => {}
 
+/** The button while an automatic start waits for its first token. */
+const WAITING = 'Starting your demo…'
+
 /** The user and session the page showed (NOBODY for both when none). */
 export type Seen = { user: string; session: string }
 
@@ -43,6 +52,12 @@ type FormProps = {
   primary?: boolean
   /** Shown under the button and tied to it with aria-describedby. */
   note?: string
+  /**
+   * Submit by itself once, as soon as Turnstile issues the first token
+   * (the landing's "Try as guest" is the click). Any later attempt, after
+   * a failure or an expired token, needs the button.
+   */
+  autoStart?: boolean
 }
 
 /**
@@ -57,16 +72,25 @@ export function GuestForm({
   seen,
   primary = true,
   note,
+  autoStart = false,
 }: FormProps) {
   const needsCaptcha = mode !== 'seed'
   const [token, setToken] = useState<string | null>(null)
+  // The check couldn't load or errored: nothing is starting by itself.
+  const [checkFailed, setCheckFailed] = useState(false)
   const turnstile = useRef<TurnstileHandle>(null)
-  // A second submit while one runs would sign in a second guest.
+  const form = useRef<HTMLFormElement>(null)
+  const error = useRef<HTMLParagraphElement>(null)
+  // Set once and never cleared: one automatic attempt per page, so a
+  // failure can't loop through the next token.
+  const autoTried = useRef(false)
+  // A second submit while one runs would sign in a second guest. Set in
+  // onSubmit, before React queues the action: useActionState runs queued
+  // submits one after another, so a check inside the action would let a
+  // duplicate run after this one ends, with the spent token it captured.
   const inFlight = useRef(false)
   const [state, formAction, pending] = useActionState(
     async (prev: GuestState, data: FormData): Promise<GuestState> => {
-      if (inFlight.current) return prev
-      inFlight.current = true
       try {
         if (needsCaptcha) {
           const captcha = data.get('captcha_token')
@@ -91,16 +115,67 @@ export function GuestForm({
     INITIAL_STATE,
   )
   const noteId = `guest-${mode}-note`
+  // Before the first token: the demo will start by itself, so say so.
+  // Back to the label once a token arrives or an attempt answered.
+  const waiting =
+    autoStart &&
+    needsCaptcha &&
+    !checkFailed &&
+    !token &&
+    !pending &&
+    state === INITIAL_STATE
+  // Client only, so the live region is mounted empty and the text is
+  // announced when it arrives (text present at load isn't).
+  const hydrated = useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  )
+
+  useEffect(() => {
+    if (!autoStart || !needsCaptcha || !token || autoTried.current) return
+    autoTried.current = true
+    // Committed by now: the hidden field already holds this token. Goes
+    // through formAction like a click, so the in-flight guard applies.
+    form.current?.requestSubmit()
+  }, [autoStart, needsCaptcha, token])
+
+  // A refusal takes focus, so it's heard even when no click started it.
+  // Keyed to each answer (a new object), not to the message text.
+  useEffect(() => {
+    if (state.error) error.current?.focus()
+  }, [state])
 
   return (
-    <form action={formAction} className="mt-6">
+    <form
+      ref={form}
+      action={formAction}
+      onSubmit={(event) => {
+        if (inFlight.current) {
+          // React skips a form action whose submit event was prevented.
+          event.preventDefault()
+          return
+        }
+        inFlight.current = true
+      }}
+      className="mt-6"
+    >
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="seen_user" value={seen.user} />
       <input type="hidden" name="seen_session" value={seen.session} />
       {needsCaptcha && (
         <>
           <input type="hidden" name="captcha_token" value={token ?? ''} />
-          <Turnstile ref={turnstile} onToken={setToken} action="guest" />
+          <Turnstile
+            ref={turnstile}
+            onToken={(t) => {
+              setToken(t)
+              // A token after an error: the widget recovered.
+              if (t) setCheckFailed(false)
+            }}
+            onError={() => setCheckFailed(true)}
+            action="guest"
+          />
         </>
       )}
       <button
@@ -109,14 +184,23 @@ export function GuestForm({
         aria-describedby={note ? noteId : undefined}
         className={`mt-4 ${primary ? PRIMARY : SECONDARY}`}
       >
-        {pending ? 'Starting…' : label}
+        {pending ? 'Starting…' : waiting ? WAITING : label}
       </button>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {hydrated && waiting ? WAITING : ''}
+      </p>
       {note && (
         <p id={noteId} className="mt-2 text-sm text-text-secondary">
           {note}
         </p>
       )}
-      <p aria-live="polite" className="mt-2 text-error">
+      <p
+        ref={error}
+        tabIndex={-1}
+        aria-live="polite"
+        aria-atomic="true"
+        className="mt-2 text-error"
+      >
         {state.error ? GUEST_ERRORS[state.error] : ''}
       </p>
     </form>
