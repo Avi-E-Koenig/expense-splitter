@@ -45,10 +45,11 @@ describe('editOutcomeOfError', () => {
 
   it("keeps save_expense's messages for the shared codes", () => {
     expect(
-      editOutcomeOfError({ message: 'INVALID_AMOUNT' }, 400),
+      editOutcomeOfError({ message: 'INVALID_AMOUNT' }, 400, 'KWD'),
     ).toMatchObject({
       status: 'rejected',
       field: 'amount',
+      message: 'Enter an amount like 12.500.',
     })
   })
 
