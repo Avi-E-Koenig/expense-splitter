@@ -164,6 +164,8 @@ export const NOT_FOUND = new Set(['EXPENSE_NOT_FOUND', 'SETTLEMENT_NOT_FOUND'])
 export function editOutcomeOfError(
   error: RpcError | null | undefined,
   status: number,
+  /** An update's amount currency, for INVALID_AMOUNT's example. */
+  currency?: string,
 ): Conflict | Gone | Exclude<SaveOutcome, { status: 'saved' }> {
   const code = error?.message ?? ''
   if (status > 0 && status < 500 && code === VERSION_CONFLICT) {
@@ -182,7 +184,7 @@ export function editOutcomeOfError(
       message: SPLIT_NOT_EDITABLE_MESSAGE,
     }
   }
-  const outcome = outcomeOfError(error, status)
+  const outcome = outcomeOfError(error, status, currency)
   // save_expense's catch-all talks about saving; these are edits and deletes.
   if (
     outcome.status === 'rejected' &&

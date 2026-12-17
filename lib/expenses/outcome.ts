@@ -9,6 +9,8 @@
  * unchanged, never under a new id.
  */
 import { manualRateMessage } from '@/lib/fx/quote'
+import { isCurrencyCode } from '@/lib/money/currencies'
+import { amountExampleMessage } from '@/lib/money/example'
 import { splitRefusal } from './split-contract'
 import { percentText } from './split-draft'
 import type { DraftField, SaveOutcome } from './types'
@@ -34,7 +36,6 @@ export const UNRECOGNISED_REFUSAL =
   "The expense couldn't be saved. Check the form and try again."
 
 const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
-  INVALID_AMOUNT: { field: 'amount', message: 'Enter an amount like 12.50.' },
   UNSUPPORTED_CURRENCY: {
     field: 'amount',
     message: "This group's currency isn't supported.",
@@ -130,12 +131,23 @@ function participants(details: string | null | undefined): Rejection {
 }
 
 /**
+ * INVALID_AMOUNT's words, with an example in the amount's currency (#121).
+ * Only a write with an amount can be refused this way; without a valid
+ * currency, fall back to the 2-decimal example.
+ */
+export function invalidAmountMessage(currency: string | undefined): string {
+  return amountExampleMessage(isCurrencyCode(currency) ? currency : 'USD')
+}
+
+/**
  * The outcome of a failed RPC call. `status` is the HTTP status (0 when
- * there was no response).
+ * there was no response); `currency` the request's amount currency, for
+ * INVALID_AMOUNT's example.
  */
 export function outcomeOfError(
   error: RpcError | null | undefined,
   status: number,
+  currency?: string,
 ): SaveOutcome {
   // No response, or the server/gateway failed: it may have committed.
   if (status === 0 || status >= 500 || !error) return { status: 'unknown' }
@@ -147,6 +159,14 @@ export function outcomeOfError(
       code,
       field: 'rate',
       message: manualRateMessage(error.details),
+    }
+  }
+  if (code === 'INVALID_AMOUNT') {
+    return {
+      status: 'rejected',
+      code,
+      field: 'amount',
+      message: invalidAmountMessage(currency),
     }
   }
   if (code === 'PARTICIPANTS_INVALID') return participants(error.details)

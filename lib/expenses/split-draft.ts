@@ -5,9 +5,9 @@
  * save_expense accepts; this only adds what to say about it.
  */
 import { allocate } from '@/lib/money/allocate'
-import { minorUnits } from '@/lib/money/currencies'
 import { amountToString, parseAmount } from '@/lib/money/decimal'
 import { MoneyInputError } from '@/lib/money/errors'
+import { amountExampleMessage } from '@/lib/money/example'
 import { formatMoney } from '@/lib/money/format'
 import {
   PERCENT_PATTERN,
@@ -83,14 +83,8 @@ export interface SplitState {
   preview: PreviewShare[] | null
 }
 
-/** An amount example the currency accepts: 12.50, 12.500, or 1250. */
-function amountExample(ctx: EntryContext): string {
-  const digits = minorUnits(ctx.currency)
-  return digits === 0 ? '1250' : `12.${'50'.padEnd(digits, '0')}`
-}
-
 function message(type: Exclude<SplitType, 'equal'>, ctx: EntryContext): string {
-  if (type === 'exact') return `Enter an amount like ${amountExample(ctx)}.`
+  if (type === 'exact') return amountExampleMessage(ctx.currency)
   if (type === 'percentage') {
     return 'Use a percentage from 0 to 100, like 33.33 (at most 2 decimals).'
   }

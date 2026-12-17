@@ -41,6 +41,22 @@ const expense: SaveExpenseArgs = {
 }
 
 describe('settleOutcomeOfError', () => {
+  // #121: INVALID_AMOUNT's example is in the payment's currency.
+  it.each([
+    ['JPY', 'Enter an amount like 1250.'],
+    ['USD', 'Enter an amount like 12.50.'],
+    ['KWD', 'Enter an amount like 12.500.'],
+  ])('INVALID_AMOUNT in %s: %s', (currency, message) => {
+    expect(
+      settleOutcomeOfError({ message: 'INVALID_AMOUNT' }, 400, currency),
+    ).toEqual({
+      status: 'rejected',
+      code: 'INVALID_AMOUNT',
+      field: 'amount',
+      message,
+    })
+  })
+
   it('points each net-cap refusal at its field, as stale', () => {
     expect(
       settleOutcomeOfError({ message: 'PAYER_NOT_OWING' }, 400, 'USD'),
