@@ -95,7 +95,7 @@ export function Avatar({
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex ${size} shrink-0 items-center justify-center rounded-full text-[0.625rem] font-bold`}
+      className={`inline-flex ${size} shrink-0 items-center justify-center rounded-full text-[0.625rem] font-bold whitespace-nowrap`}
       style={{ backgroundColor: color, color: avatarTextColor(color) }}
     >
       {initials(name)}
