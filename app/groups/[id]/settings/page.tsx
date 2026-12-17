@@ -16,6 +16,8 @@ import { expensesByCategory } from '@/lib/groups/categories'
 import { SUPPORTED_CURRENCIES } from '@/lib/money/currencies'
 import { isUuid } from '@/lib/uuid'
 import { CategoriesManager } from '../../_components/manage/categories-manager'
+import { CurrencyHistory } from '../../_components/manage/currency-history'
+import { CurrencyRebase } from '../../_components/manage/currency-rebase'
 import { DeleteGroup } from '../../_components/manage/delete-group'
 import { GroupDetailsForm } from '../../_components/manage/group-details-form'
 import { ReadOnlySettings } from '../../_components/manage/read-only-settings'
@@ -76,7 +78,10 @@ async function Settings({
     ])
   // Like the group page: anyone who isn't a member gets a 404.
   if (!dashboard || !userId) notFound()
-  const { group, members, balances, activity } = dashboard
+  const { group, members, balances, activity, rebases } = dashboard
+  const history = (
+    <CurrencyHistory rebases={rebases} members={members} locale={locale} />
+  )
 
   const managed: ManagedMember[] = members.map((m) => {
     const net = balances?.get(m.id)?.net
@@ -131,11 +136,25 @@ async function Settings({
       {owner ? (
         <>
           <GroupDetailsForm
+            // A currency change (#20) starts the form afresh, on the new one.
+            key={group.currency}
             userId={userId}
             group={group}
             currencies={SUPPORTED_CURRENCIES}
             currencyLocked={activity.length > 0}
+            rebaseBelow={activity.length > 0 && dashboard.currencyRebase}
           />
+          {activity.length > 0 && dashboard.currencyRebase && (
+            <CurrencyRebase
+              userId={userId}
+              groupId={id}
+              currency={group.currency}
+              members={members.map((m) => ({ id: m.id, name: m.name }))}
+              rebasesUsed={rebases.length}
+              locale={locale}
+            />
+          )}
+          {history}
           <MembersManager
             userId={userId}
             groupId={id}
@@ -156,6 +175,7 @@ async function Settings({
       ) : (
         <>
           <ReadOnlySettings group={group} members={managed} />
+          {history}
           {categoriesManager}
         </>
       )}

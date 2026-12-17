@@ -387,14 +387,38 @@ describe('ActivityList', () => {
       li.textContent?.includes('Osaka Castle entry'),
     )!
     expect(jpy).toHaveTextContent('1 JPY = 0.0067 USD')
-    expect(jpy).not.toHaveTextContent('EUR')
+    expect(jpy).not.toHaveTextContent('0.0067 EUR')
+    // Its amount here is converted at read time, and says so.
+    expect(jpy).toHaveTextContent(
+      'Converted to EUREuro after a currency change',
+    )
     const usd = items.find((li) => li.textContent?.includes('Hotel deposit'))!
     expect(usd).toHaveTextContent('converted: ≈ €80.00')
     expect(usd).not.toHaveTextContent(/1 USD =/)
+    expect(usd).toHaveTextContent(
+      'Converted to EUREuro after a currency change',
+    )
     const paidJpy = items.find((li) => li.textContent?.includes('¥1,500'))!
     expect(paidJpy).toHaveTextContent('1 JPY = 0.0067 USD')
     const paidUsd = items.find((li) => li.textContent?.includes('$150.00'))!
     expect(paidUsd).not.toHaveTextContent(/1 USD =/)
+    expect(paidUsd).toHaveTextContent(
+      'Converted to EUREuro after a currency change',
+    )
+    // The four rows saved against USD say so; one saved in EUR does not.
+    render(
+      <ActivityList
+        locale="en-US"
+        group={eur}
+        members={withGone}
+        activity={[
+          { ...settlement, id: 's4', currency: 'EUR', fxQuote: 'EUR' },
+        ]}
+      />,
+    )
+    expect(
+      screen.getAllByText(/after a currency change/, { selector: 'span' }),
+    ).toHaveLength(4)
   })
 
   it('says a seeded rate is sample data (#12)', async () => {

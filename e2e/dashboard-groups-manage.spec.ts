@@ -171,7 +171,7 @@ test('an unsettled group: currency locked, removal and delete explained', async 
     .getByLabel('Currency')
   await expect(currency).toBeDisabled()
   await expect(currency).toHaveAccessibleDescription(
-    'The currency can’t change once the group has an expense or a payment.',
+    'The group has expenses or payments, so change the currency under Change currency, below.',
   )
   // Everyone in the trip has a balance: nobody can be removed yet.
   await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(0)

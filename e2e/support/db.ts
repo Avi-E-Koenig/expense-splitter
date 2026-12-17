@@ -138,3 +138,15 @@ export const refreshKrw = () => refreshRate('KRW', '1000', '1250')
 
 /** CAD between 1.25 (1 CAD = 0.8 USD) and 1.6 (0.625). */
 export const refreshCad = () => refreshRate('CAD', '1.6', '1.25')
+
+/**
+ * Another write landing between a preview and its confirm (#20): bump the
+ * group's ledger revision as any ledger write would, so the confirm's
+ * expected revision is stale.
+ */
+export async function bumpRevision(groupId: string) {
+  await query(
+    'update public.groups set ledger_revision = ledger_revision + 1 where id = $1',
+    [groupId],
+  )
+}

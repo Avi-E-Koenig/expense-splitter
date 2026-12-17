@@ -38,6 +38,8 @@ setup('seed the dashboard guests', async () => {
   for (let i = 0; i < SPLITTERS; i++) splitters.push(await seededGuest())
   const fxers = []
   for (let i = 0; i < FXERS; i++) fxers.push(await seededGuest())
+  const rebasers = []
+  for (let i = 0; i < REBASERS; i++) rebasers.push(await seededGuest())
   await seedFxSnapshots()
   const guests: DashboardGuests = {
     owner: { ...owner, groups: { ...owner.groups, extreme } },
@@ -47,6 +49,7 @@ setup('seed the dashboard guests', async () => {
     settlers,
     splitters,
     fxers,
+    rebasers,
   }
   mkdirSync(dirname(DASHBOARD_GUESTS), { recursive: true })
   // Session cookies: readable by this user only. Written to a new file
@@ -68,6 +71,8 @@ const SETTLERS = 4
 const SPLITTERS = 3
 /** One per test in dashboard-fx.spec.ts (#12). */
 const FXERS = 8
+/** #20's currency-change spec: each test rebases its own guest's group. */
+const REBASERS = 3
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)

@@ -21,7 +21,7 @@ import type {
   RowFx,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import { formatRate, rateLabel } from '@/lib/fx/display'
+import { currencyName, formatRate, rateLabel } from '@/lib/fx/display'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import { formatDay, memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
@@ -118,6 +118,32 @@ function RateLine({
       <span className="sr-only">{spoken}</span>
       {fx?.source && <> · {sourceText(fx, locale)}</>}
       {fx?.staleAtSave && <> · outdated when saved</>}
+    </span>
+  )
+}
+
+/**
+ * A row saved before a currency change (#20): its rate is to the group
+ * currency of then, and its amount here is converted to today's at read
+ * time (docs/fx.md §9). The stored row is unchanged.
+ */
+function RebasedNote({
+  locale,
+  quote,
+  group,
+}: {
+  locale: string
+  quote: CurrencyCode | undefined
+  group: Group
+}) {
+  if (!quote || quote === group.currency) return null
+  return (
+    <span className="block font-mono text-xs text-text-secondary">
+      Converted to <span aria-hidden="true">{group.currency}</span>
+      <span className="sr-only">
+        {currencyName(group.currency, locale)}
+      </span>{' '}
+      after a currency change
     </span>
   )
 }
@@ -292,6 +318,9 @@ function ExpenseRow({
             fx={item.fx}
           />
         )}
+        {foreign && (
+          <RebasedNote locale={locale} quote={item.fxQuote} group={group} />
+        )}
         {item.notes && <p className="text-text-secondary">{item.notes}</p>}
         <ExpenseActions item={item} />
       </div>
@@ -341,6 +370,9 @@ function SettlementRow({
               fx={item.fx}
             />
           )}
+        {foreignSettlement && (
+          <RebasedNote locale={locale} quote={item.fxQuote} group={group} />
+        )}
         {item.note && (
           <span className="mt-1 block text-sm text-text-secondary">
             {item.note}

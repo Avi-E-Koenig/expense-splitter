@@ -16,14 +16,15 @@ import {
 
 /**
  * The group's name, description and currency. The currency is locked
- * once the group has an expense or a payment (a rebase is #20); the
- * select says why it is disabled.
+ * once the group has an expense or a payment; the select says why it is
+ * disabled, and where the owner changes it then (#20's rebase).
  */
 export function GroupDetailsForm({
   userId,
   group,
   currencies,
   currencyLocked,
+  rebaseBelow = false,
 }: {
   userId: string
   group: {
@@ -34,6 +35,8 @@ export function GroupDetailsForm({
   }
   currencies: readonly string[]
   currencyLocked: boolean
+  /** #20: the Change currency section follows; the hint points to it. */
+  rebaseBelow?: boolean
 }) {
   const id = useId()
   const fid = (f: string) => `${id}-${f}`
@@ -145,8 +148,9 @@ export function GroupDetailsForm({
               id={`${fid('currency')}-hint`}
               className="text-sm text-text-secondary"
             >
-              The currency can’t change once the group has an expense or a
-              payment.
+              {rebaseBelow
+                ? 'The group has expenses or payments, so change the currency under Change currency, below.'
+                : 'The currency can’t change once the group has an expense or a payment.'}
             </p>
           )}
           <FieldError id={`${fid('currency')}-error`} text={err('currency')} />
