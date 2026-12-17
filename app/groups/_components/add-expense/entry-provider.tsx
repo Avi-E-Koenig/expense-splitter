@@ -27,6 +27,7 @@ import {
 import { rateView, type RateView } from '@/lib/fx/quote'
 import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { useFxQuote } from '../fx/use-fx-quote'
+import { focusInAnotherSheet } from '../sheet-focus'
 import { draftPreview, previewDifferences } from '@/lib/expenses/preview'
 import { splitDefaults } from '@/lib/expenses/split-draft'
 import type { SplitType } from '@/lib/expenses/split-contract'
@@ -415,6 +416,8 @@ function EntryState({
     if (isOpen || !focusAfterClose.current) return
     const wanted = document.getElementById(focusAfterClose.current)
     focusAfterClose.current = null
+    // Another sheet opened before this close landed: it has focus.
+    if (focusInAnotherSheet('add')) return
     // The invoker may not be focusable any more (the mobile Add button
     // after a resize past lg is display:none): the header's then.
     const target = canFocus(wanted)

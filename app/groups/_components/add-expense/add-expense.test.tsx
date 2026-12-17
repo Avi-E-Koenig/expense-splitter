@@ -6,7 +6,7 @@ import { PendingExpenses, SaveNotice } from './entry-status'
 import { AddExpenseButton, ExpenseSheet } from './expense-sheet'
 import { GroupExpenseEntry, localToday } from './group-entry'
 import { SettleProvider } from '../settle/settle-provider'
-import { SettleSheet } from '../settle/settle-sheet'
+import { RecordPaymentButton, SettleSheet } from '../settle/settle-sheet'
 
 const nav = vi.hoisted(() => ({
   search: 'add=expense',
@@ -526,6 +526,80 @@ describe('add expense', () => {
     nav.search = ''
     rerender(page())
     expect(document.getElementById('m')).not.toHaveAttribute('inert')
+  })
+
+  describe('a close that lands with another sheet opening (#147)', () => {
+    const settleCtx = {
+      userId: ctx.userId,
+      groupId: ctx.groupId,
+      currency: ctx.currency,
+      meId: ALEX,
+      today: ctx.today,
+      members: ctx.members.map((m, i) => ({
+        id: m.id,
+        name: m.name,
+        order: m.order,
+        removed: false,
+        net: [-100n, 100n, 0n][i],
+      })),
+    }
+    const page = () => (
+      <SettleProvider
+        ctx={settleCtx}
+        knownSettlementIds={[]}
+        ledgerRevision="0"
+      >
+        <ExpenseEntryProvider ctx={ctx} knownExpenseIds={[]} ledgerRevision="0">
+          <AddExpenseButton />
+          <RecordPaymentButton />
+          <ExpenseSheet />
+          <SettleSheet />
+        </ExpenseEntryProvider>
+      </SettleProvider>
+    )
+
+    it('closing Add leaves focus in the Record a payment sheet', async () => {
+      const user = userEvent.setup()
+      nav.search = 'add=expense'
+      const { rerender } = render(page())
+      await user.click(
+        screen.getByRole('button', { name: 'Close the add expense form' }),
+      )
+      expect(nav.replace).toHaveBeenCalled()
+      // The close and the Record a payment click land in one commit.
+      nav.search = 'add=settlement'
+      rerender(page())
+      const sheet = screen.getByRole('region', { name: 'Record a payment' })
+      expect(sheet.contains(document.activeElement)).toBe(true)
+    })
+
+    it('closing Record a payment leaves focus in the Add sheet', async () => {
+      const user = userEvent.setup()
+      nav.search = 'add=settlement'
+      const { rerender } = render(page())
+      await user.click(
+        within(
+          screen.getByRole('region', { name: 'Record a payment' }),
+        ).getByRole('button', { name: /^Close/ }),
+      )
+      expect(nav.replace).toHaveBeenCalled()
+      nav.search = 'add=expense'
+      rerender(page())
+      const sheet = screen.getByRole('region', { name: 'Add an expense' })
+      expect(sheet.contains(document.activeElement)).toBe(true)
+    })
+
+    it('with no other sheet open, closing still returns focus', async () => {
+      const user = userEvent.setup()
+      nav.search = 'add=expense'
+      const { rerender } = render(page())
+      await user.click(
+        screen.getByRole('button', { name: 'Close the add expense form' }),
+      )
+      nav.search = ''
+      rerender(page())
+      expect(screen.getByRole('button', { name: 'Add expense' })).toHaveFocus()
+    })
   })
 
   it('localToday is the local calendar date', () => {

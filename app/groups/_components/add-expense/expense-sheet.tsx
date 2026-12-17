@@ -46,6 +46,7 @@ export function ExpenseSheet() {
   if (!e.isOpen) return null
   return (
     <section
+      data-sheet="add"
       ref={ref}
       aria-labelledby={titleId}
       onKeyDown={(ev) => {
