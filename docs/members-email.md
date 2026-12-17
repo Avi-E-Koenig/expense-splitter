@@ -2,7 +2,7 @@
 
 A group owner can attach an email to a member. When someone signs in with that email, **verified**, the member is linked to their account, and the group appears in their sidebar. Avi's decisions (2026-12-16, [#19](https://github.com/Avi-E-Koenig/expense-splitter/issues/19#issuecomment-7771666262)):
 
-- **D1, auto-link:** there is no accept step. Linking happens on the invitee's next request to a `/groups` page. "Leave group" is a follow-up: #117.
+- **D1, auto-link:** there is no accept step. Linking happens on the invitee's next request to a `/groups` page. An invitee can leave: #117, `leave_group` ([ledger-writes.md](ledger-writes.md#leaving-a-group-117)).
 - **D2, no email is sent:** everything happens in the app. None of Auth's email budget is used, and nothing reveals which addresses have accounts.
 - **D3, the owner never sees the raw email again:** the UI shows "Invite pending" and a "Change email" action.
 
@@ -43,7 +43,7 @@ How it's used:
 - The claim applies the **same function** to the caller's `auth.users.email`. If that returns null (a non-ASCII address), nothing matches.
 - **Differential test:** `test/db/members-email.test.ts` imports `normalizeMemberEmail` and runs a shared corpus through both it and `select public.normalize_member_email($1)`. The results must be equal. The corpus includes: case, every `trim_ws` character, NBSP and U+2028 inside the address, `İ`/`ı`/`ß`/`K` (U+212A), emoji (astral, two UTF-16 units), control characters, 320 and 321 characters, `@` counts, and empty input.
 
-**A wrong address can link the wrong person.** A well-formed typo that belongs to someone else's verified account links that person on their next visit. That's inherent in D1, and the owner is responsible for what they type. They can see who linked (the member shows as linked) and remove the member at a zero balance. The invitee will be able to leave once #117 is done.
+**A wrong address can link the wrong person.** A well-formed typo that belongs to someone else's verified account links that person on their next visit. That's inherent in D1, and the owner is responsible for what they type. They can see who linked (the member shows as linked) and remove the member at a zero balance. The invitee can leave (#117): that unlinks the row and clears its email, so it doesn't link again unless the owner re-adds the address.
 
 ## Schema
 
