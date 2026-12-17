@@ -57,6 +57,49 @@ export function formatDay(day: string): string {
   return dayFormat.format(new Date(`${day}T00:00:00Z`))
 }
 
+const fullDayFormat = new Intl.DateTimeFormat(LOCALE, {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+/** A `date` column as "Thursday, December 17, 2026" (#88: the full date
+ * behind a relative or short one). UTC, like formatDay. */
+export function formatFullDay(day: string): string {
+  return fullDayFormat.format(new Date(`${day}T00:00:00Z`))
+}
+
+/** YYYY-MM-DD in the runtime's own time zone (the browser's, on the
+ * client): the user's calendar date. */
+export function localToday(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+/** The calendar day before `day` (YYYY-MM-DD). Pure date arithmetic on
+ * the components: no time zone is involved. */
+export function previousDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10)
+}
+
+/**
+ * #88: "Today" / "Yesterday" for a `date` column, or null for any other
+ * day (the short form). Both are calendar dates compared as strings, so
+ * `today` decides whose day it is: the caller passes the viewer's
+ * (localToday in the browser).
+ */
+export function relativeDay(
+  day: string,
+  today: string,
+): 'Today' | 'Yesterday' | null {
+  if (day === today) return 'Today'
+  if (day === previousDay(today)) return 'Yesterday'
+  return null
+}
+
 /**
  * #28: a member whose account was deleted stays in history by name only,
  * marked in words (so the mark is part of the accessible name, never a

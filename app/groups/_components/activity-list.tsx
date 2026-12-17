@@ -23,9 +23,10 @@ import type {
 } from '@/lib/dashboard/rows'
 import { formatRate, rateLabel } from '@/lib/fx/display'
 import type { CurrencyCode } from '@/lib/money/currencies'
-import { formatDay, memberName } from '@/lib/dashboard/present'
+import { memberName } from '@/lib/dashboard/present'
 import { ExpenseActions, SettlementActions } from './edit/ledger-edit'
 import { Avatar, Money } from './money'
+import { DAY_HOST, RelativeDay } from './relative-day'
 
 // categories.icon holds a Lucide name; these are the predefined nine.
 // A Map, not an object: a name like "constructor" must not find an
@@ -75,14 +76,6 @@ function Badge({ children }: { children: React.ReactNode }) {
     <span className="rounded-sm bg-bg-tertiary px-1.5 py-0.5 font-mono text-xs text-text-secondary">
       {children}
     </span>
-  )
-}
-
-function Day({ day }: { day: string }) {
-  return (
-    <time dateTime={day} className="font-mono text-xs text-text-secondary">
-      {formatDay(day)}
-    </time>
   )
 }
 
@@ -207,7 +200,7 @@ function ExpenseRow({
       <summary
         id={`row-expense-${item.id}`}
         data-row-focus
-        className="flex cursor-pointer list-none flex-wrap items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden"
+        className={`${DAY_HOST} flex cursor-pointer list-none flex-wrap items-start gap-3 px-4 py-3 hover:bg-bg-secondary [&::-webkit-details-marker]:hidden`}
       >
         <span className="rounded-lg bg-bg-tertiary p-2 text-text-secondary">
           <CategoryIcon name={item.category.icon} />
@@ -225,7 +218,7 @@ function ExpenseRow({
               <span className="sr-only">paid by </span>
               {name(members, item.payerId)}
             </span>
-            <Day day={item.occurredOn} />
+            <RelativeDay day={item.occurredOn} />
             {item.splitType !== 'equal' && (
               <Badge>{SPLIT_LABEL[item.splitType]}</Badge>
             )}
@@ -313,7 +306,9 @@ function SettlementRow({
 }) {
   const foreignSettlement = item.currency !== group.currency
   return (
-    <div className="flex flex-wrap items-start gap-3 bg-owed-subtle px-4 py-3">
+    <div
+      className={`${DAY_HOST} flex flex-wrap items-start gap-3 bg-owed-subtle px-4 py-3`}
+    >
       <span className="rounded-lg bg-surface p-2 text-owed">
         <HandCoins aria-hidden="true" className="size-4" />
       </span>
@@ -327,7 +322,7 @@ function SettlementRow({
           <span className="rounded-sm border border-owed px-1.5 py-0.5 font-mono text-text-primary">
             Settlement
           </span>
-          <Day day={item.occurredOn} />
+          <RelativeDay day={item.occurredOn} />
           {foreignSettlement && item.fx?.staleAtSave && <OutdatedBadge />}
         </span>
         {foreignSettlement &&

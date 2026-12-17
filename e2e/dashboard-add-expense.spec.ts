@@ -141,6 +141,27 @@ test('a double click saves once', async ({ page, baseURL }) => {
   expect(posts).toBe(1)
   await page.reload()
   await expect(activity(page).getByText(description)).toHaveCount(1)
+
+  // #88: dated today (the form's default), in the browser's own day. The
+  // full date is spoken, and shown on hover and on keyboard focus.
+  const row = activity(page).getByRole('listitem').filter({
+    hasText: description,
+  })
+  const time = row.locator('time')
+  await expect(time.getByText('Today', { exact: true })).toBeVisible()
+  await expect(time.locator('.sr-only')).toHaveText(/^Today, \w+day, /)
+  const full = time.locator('[data-full-day]')
+  await expect(full).toBeHidden()
+  await time.hover()
+  await expect(full).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expect(full).toBeHidden()
+  await row.locator('summary').focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(full).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(full).toBeHidden()
 })
 
 test('a lost answer after the save committed: Try again adds it once', async ({

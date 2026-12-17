@@ -2,14 +2,12 @@
 
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { localToday } from '@/lib/dashboard/present'
 import type { EntryContext } from '@/lib/expenses/types'
 import { ADD_PARAM, ADD_VALUE, ExpenseEntryProvider } from './entry-provider'
 
-/** YYYY-MM-DD in the browser's own time zone. */
-export function localToday(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
+// Moved to lib/dashboard/present (#88 shares it); re-exported for callers.
+export { localToday }
 
 /**
  * The user's date ("today"), starting from the server's so the first
