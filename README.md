@@ -239,7 +239,7 @@ Order, safeguards and recovery: [`docs/release.md`](docs/release.md).
 
 ## What I learned
 
-- **Put each rule where it can't be skipped.** Validating money in the browser felt like enough until I listed what a modified client could send. Moving every financial write into Postgres functions behind RLS turned the UI into a preview, and let the tests call the database as a real user would.
+- **Put each rule where it can't be skipped.** Validating money in the browser felt like enough until I listed what a modified client could send. Moving every financial write into Postgres functions that check membership themselves turned the UI into a preview, and let the tests call the database as a real user would.
 - **Exact money is a set of decisions, not a library.** Integer minor units, one rounding at a named point, and an independent reference to test against did more than a decimal type would have.
 - **Write races down as a table.** Concurrency bugs kept arriving one review round at a time until the tests listed the combinations (fresh or retried, committed or not, before or after a rebase). After that, review found design gaps rather than missed cases.
 - **Directing AI agents is a spec-and-review job.** The quality came from numbered stories traced to tests and a second model reviewing every pull request, not from the first draft of the code.
