@@ -71,40 +71,98 @@ function useViewerToday(): string | null {
   )
 }
 
+/** The class a row puts on its focus target (or a wrapper around its
+ * buttons) so keyboard focus on the row shows the full date. */
+export const DAY_HOST = 'group/dayhost'
+
+/** Room kept between the full date and the edge of what clips it. */
+const EDGE = 4
+
+/** The box the full date must stay inside: the nearest ancestor that
+ * clips (the activity list), within the viewport. */
+function visibleBounds(el: Element) {
+  let left = 0
+  let top = 0
+  let right = document.documentElement.clientWidth
+  for (let a = el.parentElement; a; a = a.parentElement) {
+    const style = getComputedStyle(a)
+    if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+      const box = a.getBoundingClientRect()
+      left = Math.max(left, box.left)
+      top = Math.max(top, box.top)
+      right = Math.min(right, box.right)
+      break
+    }
+  }
+  return { left, top, right }
+}
+
+/**
+ * Keeps a shown full date inside the visible bounds: no wider than them,
+ * moved left from its date when it would pass the right edge, and below
+ * the date instead of above when it would pass the top.
+ */
+function place(tip: HTMLElement) {
+  tip.style.left = ''
+  tip.style.maxWidth = ''
+  delete tip.dataset.below
+  if (tip.getBoundingClientRect().width === 0) return // not shown
+  const date = tip.parentElement!.getBoundingClientRect()
+  const bounds = visibleBounds(tip)
+  tip.style.maxWidth = `${Math.max(0, bounds.right - bounds.left - 2 * EDGE)}px`
+  const box = tip.getBoundingClientRect()
+  const end = Math.min(date.left + box.width, bounds.right - EDGE)
+  const left = Math.max(end - box.width, bounds.left + EDGE)
+  tip.style.left = `${left - date.left}px`
+  if (box.top < bounds.top) tip.dataset.below = ''
+}
+
+/** Places the full dates a hover or a focus just showed. */
+function placeWithin(target: EventTarget | null, selector: string) {
+  if (!(target instanceof Element)) return
+  const host = target.closest(selector)
+  if (!host) return
+  for (const tip of host.querySelectorAll<HTMLElement>('[data-full-day]')) {
+    place(tip)
+  }
+}
+
 /**
  * WCAG 1.4.13: the full date covers the line under it, so Escape hides it
  * without moving focus or the pointer. It comes back on the next focus
- * or hover change. One listener for every row (counted mounts).
+ * or hover change. One set of listeners for every row (counted mounts),
+ * which also places each full date as it appears.
  */
 const DISMISSED = 'dayTipsDismissed'
-let listeners = 0
+let tipRows = 0
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') document.documentElement.dataset[DISMISSED] = ''
 }
-function onMove() {
+function onFocus(e: FocusEvent) {
   delete document.documentElement.dataset[DISMISSED]
+  placeWithin(e.target, `.${CSS.escape(DAY_HOST)}`)
 }
-function useEscapeDismiss() {
+function onPointer(e: PointerEvent) {
+  delete document.documentElement.dataset[DISMISSED]
+  placeWithin(e.target, 'time[data-relative-day]')
+}
+function useDayTips() {
   useEffect(() => {
-    if (listeners++ === 0) {
+    if (tipRows++ === 0) {
       document.addEventListener('keydown', onKey)
-      document.addEventListener('focusin', onMove)
-      document.addEventListener('pointerover', onMove)
+      document.addEventListener('focusin', onFocus)
+      document.addEventListener('pointerover', onPointer)
     }
     return () => {
-      if (--listeners === 0) {
+      if (--tipRows === 0) {
         document.removeEventListener('keydown', onKey)
-        document.removeEventListener('focusin', onMove)
-        document.removeEventListener('pointerover', onMove)
-        onMove()
+        document.removeEventListener('focusin', onFocus)
+        document.removeEventListener('pointerover', onPointer)
+        delete document.documentElement.dataset[DISMISSED]
       }
     }
   }, [])
 }
-
-/** The class a row puts on its focus target (or a wrapper around its
- * buttons) so keyboard focus on the row shows the full date. */
-export const DAY_HOST = 'group/dayhost'
 
 /**
  * A row's date (#88): "Today" / "Yesterday" in the viewer's own day, the
@@ -121,12 +179,13 @@ export const DAY_HOST = 'group/dayhost'
  */
 export function RelativeDay({ day }: { day: string }) {
   const today = useViewerToday()
-  useEscapeDismiss()
+  useDayTips()
   const relative = today ? relativeDay(day, today) : null
   const full = formatFullDay(day)
   return (
     <time
       dateTime={day}
+      data-relative-day
       className="group/day relative inline-grid font-mono text-xs text-text-secondary"
     >
       <span
@@ -146,7 +205,7 @@ export function RelativeDay({ day }: { day: string }) {
       <span
         aria-hidden="true"
         data-full-day
-        className="absolute bottom-full left-0 z-10 hidden w-max max-w-[70vw] pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden!"
+        className="absolute bottom-full left-0 z-10 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:top-full data-below:bottom-auto data-below:pt-1 data-below:pb-0"
       >
         <span className="block rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow">
           {full}
