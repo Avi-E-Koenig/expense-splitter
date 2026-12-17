@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { needsStack } from './support/auth'
 import { dashboardGuests, signInAs } from './support/guest'
+import { expectNoAxeViolations } from './support/axe'
 
 // #88: the full date behind an activity row's date. Read-only, as the
 // shared owner on Trip to Japan (its rows carry fixed 2024 dates).
@@ -29,6 +30,7 @@ async function center(l: Locator) {
 test('the full date stays up while the pointer moves from the date onto it', async ({
   page,
   baseURL,
+  browserName,
 }) => {
   await openJapan(page, baseURL)
   const time = dates(page).first()
@@ -43,6 +45,8 @@ test('the full date stays up while the pointer moves from the date onto it', asy
   await expect(tip(time)).toBeVisible()
   await page.mouse.move(to.x, to.y, { steps: 5 })
   await expect(tip(time)).toBeVisible()
+  // The full date shown (#22: axe on every state; axe runs in Chromium).
+  if (browserName === 'chromium') await expectNoAxeViolations(page)
 })
 
 // A date near the right edge of a narrow screen: its full date is seen

@@ -2,6 +2,7 @@ import { type BrowserContext, expect, test } from '@playwright/test'
 import { type GoogleFlow, sealGoogleFlow } from '../lib/auth/google-flow'
 import { needsStack } from './support/auth'
 import { identityOf, seededGuest, signInAs } from './support/guest'
+import { expectNoAxeViolations } from './support/axe'
 
 // Google sign-in and a guest saving with Google (#18 part B). The local
 // stack can't reach Google, so (D4) the actions and the callback's checks
@@ -38,6 +39,7 @@ test('signed out, sign-in and sign-up offer Continue with Google', async ({
   )
   await expect(notice).toBeVisible()
   await expect(notice).toBeFocused()
+  await expectNoAxeViolations(page)
 })
 
 test('signed out, without the flow secret, nothing Google renders', async ({
@@ -120,6 +122,14 @@ test.describe('a guest', () => {
     ).toBeVisible()
     // Only the guest's own option: no signed-out "Continue with Google".
     await expect(page.getByRole('button', { name: GOOGLE })).toHaveCount(1)
+    await expectNoAxeViolations(page)
+    // The arrival notices a guest can land on (#22: axe on every state).
+    for (const google of ['taken', 'email', 'failed']) {
+      await page.goto(`/sign-up?google=${google}`)
+      // Each notice takes focus once shown (ArrivalNotice).
+      await expect(page.locator('[tabindex="-1"]:focus')).toBeVisible()
+      await expectNoAxeViolations(page)
+    }
   })
 
   for (const [query, landing, edit] of [
