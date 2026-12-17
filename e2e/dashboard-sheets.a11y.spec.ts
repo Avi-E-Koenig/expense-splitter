@@ -73,6 +73,42 @@ for (const scheme of ['light', 'dark'] as const) {
   })
 }
 
+// #89: a chip with an avatar and a long single-word name (the extreme
+// group's 80-character members) wraps inside the chip at 320 CSS px with
+// 200% text, in both the payer and the participant groups.
+test('member chips with a long single-word name stay inside the sheet at 320px, 200% text', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  const { owner } = dashboardGuests()
+  await signInAs(page.context(), baseURL, owner)
+  await page.goto(`/groups/${owner.groups.extreme}`)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
+  await page.locator('#add-expense-button-mobile').click()
+  await page.locator('summary', { hasText: /^Details:/ }).click()
+  const chips = page.locator(
+    'fieldset label:has(> input[type="radio"]), fieldset label:has(> input[type="checkbox"])',
+  )
+  await expect(chips).toHaveCount(4)
+  const clipped = await chips.evaluateAll((labels) =>
+    labels
+      .filter((l) => {
+        const sheet = l.closest('fieldset')!.getBoundingClientRect()
+        const box = l.getBoundingClientRect()
+        return (
+          l.scrollWidth > l.clientWidth + 1 ||
+          box.right > sheet.right + 1 ||
+          box.right > document.documentElement.clientWidth + 1
+        )
+      })
+      .map((l) => l.textContent?.slice(0, 12)),
+  )
+  expect(clipped).toEqual([])
+  await expectNoOverflow(page, 'extreme chips, 320px 200%')
+})
+
 // Story 128: with reduced motion, no visible element on the group page has
 // a transition or an animation, after opening a row, the group list and
 // the add-expense sheet. Two controls without it keep the check honest:
