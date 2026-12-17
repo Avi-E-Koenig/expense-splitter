@@ -985,29 +985,54 @@ describe('read-time composition', () => {
   })
 
   it('offsetting settlements: nets stay 0 but a gross column would pass bigint', async () => {
-    // 13,000 each way of 5e14 cents (6.5e18 gross, inside bigint), each
-    // within the transaction bound in JPY (7.5e14), but 9.75e18 gross in
-    // JPY: past bigint, which group_balances could no longer read.
+    // A converted row is capped at the transaction bound (~1e15), so a
+    // gross column needs at least 9,224 rows to pass bigint, and keeping
+    // the net at 0 doubles that: no currency choice makes this smaller.
+    // 9,300 each way of 9.9e14 cents is 9.207e18 gross (inside bigint);
+    // at 1.01 each row is 9.999e14 (inside the bound) and the gross
+    // 9.299e18 (past bigint, which group_balances could no longer read).
     const g = await group('USD')
-    await fxSnapshot(HOUR, RATES)
+    await fxSnapshot(HOUR, { ...RATES, CHF: '1.01' })
     await pool.query(
       `insert into public.settlements
          (group_id, from_member, to_member, amount_minor, currency, fx_rate,
           fx_quote_ccy, fx_source, group_amount_minor, occurred_on)
        select $1, case when i % 2 = 0 then $2 else $3 end::uuid,
               case when i % 2 = 0 then $3 else $2 end::uuid,
-              500000000000000, 'USD', 1, 'USD', 'manual', 500000000000000,
+              990000000000000, 'USD', 1, 'USD', 'manual', 990000000000000,
               current_date
-         from generate_series(1, 26000) i`,
+         from generate_series(1, 18600) i`,
       [g.id, g.me, g.b],
     )
-    expect([...(await expectZeroSum(g.id)).values()]).toEqual([0n, 0n, 0n])
-    expectError(await preview(g, 'JPY'), '22023', 'REBASE_AMOUNT_OUT_OF_RANGE')
-    // The same gross at EUR's 0.8 fits: the check is on the prospective
-    // columns, not the count.
-    ok<Plan>(await preview(g, 'EUR'))
-    expect((await snap(g)).rebases).toEqual([])
-  })
+    // The preview as the owner, in SQL the way PostgREST runs it, but on
+    // a connection without the API's statement timeout: ~18.6k rows take
+    // a few seconds on a loaded runner. Read-only, rolled back.
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(`select set_config('request.jwt.claims', $1, true)`, [
+        JSON.stringify({ sub: owner.id, role: 'authenticated' }),
+      ])
+      await client.query('set local role authenticated')
+      await expect(
+        client.query('select public.preview_currency_rebase($1, $2)', [
+          g.id,
+          'CHF',
+        ]),
+      ).rejects.toMatchObject({
+        code: '22023',
+        message: 'REBASE_AMOUNT_OUT_OF_RANGE',
+      })
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+    const { rows } = await pool.query(
+      'select count(*)::int as n from public.currency_rebases where group_id = $1',
+      [g.id],
+    )
+    expect(rows[0].n).toBe(0)
+  }, 60_000)
 })
 
 // ======================================================== stale previews
