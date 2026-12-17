@@ -124,6 +124,27 @@ describe('theme writes: other tabs (#122)', () => {
     unsubscribe()
   })
 
+  it('a clear that removed no theme leaves the write latest', () => {
+    document.documentElement.removeAttribute('data-theme')
+    const unsubscribe = subscribeToTheme(() => {})
+    const write = beginThemeWrite('x4')
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(isLatestThemeWrite('x4', write)).toBe(true)
+    endThemeWrite('x4', true)
+    unsubscribe()
+  })
+
+  it('a clear that removed a theme makes a pending answer non-latest', () => {
+    document.documentElement.setAttribute('data-theme', 'dark')
+    const unsubscribe = subscribeToTheme(() => {})
+    const write = beginThemeWrite('x5')
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(isLatestThemeWrite('x5', write)).toBe(false)
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
+    endThemeWrite('x5', true)
+    unsubscribe()
+  })
+
   it('a storage change to another key leaves the write latest', () => {
     const unsubscribe = subscribeToTheme(() => {})
     const write = beginThemeWrite('x2')

@@ -97,9 +97,13 @@ export function subscribeToTheme(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     // key is null when another tab calls localStorage.clear().
     if (event.key !== null && event.key !== THEME_STORAGE_KEY) return
+    // A clear() removed a theme choice only if one was applied here: the
+    // attribute mirrors the device's stored choice.
+    const removedChoice =
+      event.key !== null || document.documentElement.hasAttribute('data-theme')
     // Newer than any profile write in flight here: its answer must not
     // put back the older theme it carries (#122).
-    supersedeThemeWrites()
+    if (removedChoice) supersedeThemeWrites()
     const theme = parseTheme(event.newValue)
     if (theme) document.documentElement.setAttribute('data-theme', theme)
     else document.documentElement.removeAttribute('data-theme')
