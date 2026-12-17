@@ -3,7 +3,7 @@
  * as, the members an edit may use, what blocks an edit for now, the
  * "balances will recompute" warning, and what a conflict would overwrite.
  */
-import type { ActivityItem, ExpenseItem } from '@/lib/dashboard/rows'
+import type { ExpenseItem } from '@/lib/dashboard/rows'
 import { isDay } from '@/lib/dashboard/filters'
 import { formatDay, money } from '@/lib/dashboard/present'
 import { amountToString } from '@/lib/money/decimal'
@@ -106,15 +106,15 @@ export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
 
 /**
  * Settlements recorded after this expense: editing or deleting it changes
- * balances those settlements were based on.
+ * balances those settlements were based on. `settlementTimes`: every
+ * settlement's created_at in the whole ledger (activity-page.ts
+ * ledgerSummary; the list may hold only some of them, #166).
  */
 export function settledSince(
   item: ExpenseItem,
-  activity: readonly ActivityItem[],
+  settlementTimes: readonly string[],
 ): number {
-  return activity.filter(
-    (a) => a.kind === 'settlement' && a.createdAt > item.createdAt,
-  ).length
+  return settlementTimes.filter((t) => t > item.createdAt).length
 }
 
 const SPLIT_LABEL: Record<Exclude<SplitType, 'equal'>, string> = {

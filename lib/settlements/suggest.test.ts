@@ -5,6 +5,7 @@ import type {
   ExpenseItem,
   SettlementItem,
 } from '@/lib/dashboard/rows'
+import { ledgerSummary } from '@/lib/dashboard/activity-page'
 import { MAX_ABS_AMOUNT_MINOR } from '@/lib/money/decimal'
 import { settleCap } from './draft'
 import {
@@ -16,6 +17,12 @@ import {
 } from './suggest'
 import type { FxQuote } from '@/lib/fx/quote'
 import type { SettleContext } from './types'
+
+/** The whole ledger, as the page's summary carries it (#166). */
+const ledgerOf = (activity: readonly ActivityItem[]) => ({
+  debts: ledgerEdges(activity),
+  count: activity.length,
+})
 
 const U = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -136,7 +143,11 @@ describe('smallBalanceThreshold (#123)', () => {
   it('splits a EUR group’s balances at its threshold', () => {
     const activity = [expense(1, A, { [B]: 85n }), expense(2, A, { [C]: 86n })]
     const threshold = smallBalanceThreshold('EUR', freshPair('0.8543'), NOW)
-    const plan = settlePlan(netsOf([A, B, C], activity), activity, threshold)!
+    const plan = settlePlan(
+      netsOf([A, B, C], activity),
+      ledgerOf(activity),
+      threshold,
+    )!
     expect(plan.suggestions).toEqual([
       { from: C, to: A, amount: 86n, payments: 1 },
     ])
@@ -152,7 +163,7 @@ describe('settlePlan', () => {
     ]
     const plan = settlePlan(
       netsOf([A, B, C], activity),
-      activity,
+      ledgerOf(activity),
       USD_THRESHOLD,
     )!
     // A +6000, B −2000+... = B: paid 2000, owes 4000 → −2000; C −4000.
@@ -171,7 +182,7 @@ describe('settlePlan', () => {
     ]
     const plan = settlePlan(
       netsOf([A, B, C], activity),
-      activity,
+      ledgerOf(activity),
       USD_THRESHOLD,
     )!
     expect(plan.suggestions).toEqual([
@@ -182,7 +193,7 @@ describe('settlePlan', () => {
 
   it('shows every balance where there is no fresh rate for a threshold', () => {
     const activity = [expense(1, A, { [A]: 50n, [B]: 50n })]
-    const plan = settlePlan(netsOf([A, B], activity), activity, null)!
+    const plan = settlePlan(netsOf([A, B], activity), ledgerOf(activity), null)!
     expect(plan.suggestions).toHaveLength(1)
     expect(plan.small).toEqual([])
   })
@@ -193,19 +204,20 @@ describe('settlePlan', () => {
       { id: A, order: 0, net: big },
       { id: B, order: 1, net: -big },
     ]
-    expect(settlePlan(members, [], USD_THRESHOLD)!.suggestions).toEqual([
-      { from: B, to: A, amount: big, payments: 3 },
-    ])
+    expect(
+      settlePlan(members, ledgerOf([]), USD_THRESHOLD)!.suggestions,
+    ).toEqual([{ from: B, to: A, amount: big, payments: 3 }])
   })
 
   it('settled only with activity and every net 0', () => {
     const square = [expense(1, A, { [A]: 100n }), payment(1, B, A, 0n)]
     expect(
-      settlePlan(netsOf([A, B], square), square, USD_THRESHOLD)!.settled,
+      settlePlan(netsOf([A, B], square), ledgerOf(square), USD_THRESHOLD)!
+        .settled,
     ).toBe(true)
-    expect(settlePlan(netsOf([A, B], []), [], USD_THRESHOLD)!.settled).toBe(
-      false,
-    )
+    expect(
+      settlePlan(netsOf([A, B], []), ledgerOf([]), USD_THRESHOLD)!.settled,
+    ).toBe(false)
   })
 
   it("is null when the numbers don't reconcile", () => {
@@ -213,7 +225,7 @@ describe('settlePlan', () => {
       { id: A, order: 0, net: 10n },
       { id: B, order: 1, net: -9n },
     ]
-    expect(settlePlan(members, [], USD_THRESHOLD)).toBeNull()
+    expect(settlePlan(members, ledgerOf([]), USD_THRESHOLD)).toBeNull()
   })
 })
 
@@ -221,11 +233,15 @@ describe('comparison', () => {
   it('claims fewer payments only when there are', () => {
     // A cycle-free chain: C owes B, B owes A → 2 direct; greedy: C pays A.
     const chain = [expense(1, A, { [B]: 1000n }), expense(2, B, { [C]: 1000n })]
-    const p1 = settlePlan(netsOf([A, B, C], chain), chain, USD_THRESHOLD)!
+    const p1 = settlePlan(
+      netsOf([A, B, C], chain),
+      ledgerOf(chain),
+      USD_THRESHOLD,
+    )!
     expect(comparison(p1)).toEqual({ direct: 2, planned: 1, fewer: true })
     // One debt each way already: nothing to gain.
     const one = [expense(1, A, { [B]: 1000n })]
-    const p2 = settlePlan(netsOf([A, B], one), one, USD_THRESHOLD)!
+    const p2 = settlePlan(netsOf([A, B], one), ledgerOf(one), USD_THRESHOLD)!
     expect(comparison(p2)).toEqual({ direct: 1, planned: 1, fewer: false })
   })
 })
@@ -242,7 +258,7 @@ describe('comparison counts payments, not debts', () => {
     ]
     const plan = settlePlan(
       netsOf([A, B, C, D], activity),
-      activity,
+      ledgerOf(activity),
       USD_THRESHOLD,
     )!
     expect(plan.direct).toHaveLength(4)
@@ -282,7 +298,7 @@ describe('properties', () => {
     fc.assert(
       fc.property(fc.array(item, { maxLength: 12 }), (activity) => {
         const members = netsOf(ids, activity)
-        const plan = settlePlan(members, activity, USD_THRESHOLD)!
+        const plan = settlePlan(members, ledgerOf(activity), USD_THRESHOLD)!
         const ctx = {
           members: members.map((m) => ({ ...m, name: m.id, removed: false })),
         } as unknown as SettleContext
@@ -296,6 +312,17 @@ describe('properties', () => {
         for (const v of net.values()) expect(v).toBe(0n)
         expect(plan.small.every((s) => s.amount < 100n)).toBe(true)
         expect(plan.suggestions.every((s) => s.amount >= 100n)).toBe(true)
+      }),
+    )
+  })
+
+  it("the server's per-pair sums plan exactly as the raw ledger does (#166)", () => {
+    fc.assert(
+      fc.property(fc.array(item, { maxLength: 12 }), (activity) => {
+        const members = netsOf(ids, activity)
+        expect(
+          settlePlan(members, ledgerSummary(activity), USD_THRESHOLD),
+        ).toEqual(settlePlan(members, ledgerOf(activity), USD_THRESHOLD))
       }),
     )
   })

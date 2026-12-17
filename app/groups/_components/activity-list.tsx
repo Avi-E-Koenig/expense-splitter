@@ -12,7 +12,11 @@ import {
   Utensils,
   Zap,
 } from 'lucide-react'
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
+import {
+  activityTotals,
+  type ActivityTotals,
+} from '@/lib/dashboard/activity-page'
 import type {
   ActivityItem,
   ExpenseItem,
@@ -391,12 +395,18 @@ function SettlementRow({
   )
 }
 
-/** Expenses and settlements, newest first. Read-only: entries come in #8. */
+/**
+ * Expenses and settlements, newest first. On a group page `activity` is
+ * the pages loaded so far (#166): `totals` counts the whole list and
+ * `footer` loads more.
+ */
 export function ActivityList({
   locale,
   group,
   members,
   activity,
+  totals,
+  footer,
   emptyMessage = 'No expenses or settlements yet.',
   exportHref,
 }: {
@@ -405,14 +415,17 @@ export function ActivityList({
   group: Group
   members: Member[]
   activity: ActivityItem[]
+  /** The whole list's counts, when `activity` is only some of it. */
+  totals?: ActivityTotals
+  /** Below the rows: "Load more" (activity-pages.tsx). */
+  footer?: ReactNode
   /** What an empty list says; the filters pass their own. */
   emptyMessage?: string
   /** The CSV export of the expenses listed (#23), with the active filters. */
   exportHref?: string
 }) {
   const byId: Members = new Map(members.map((m) => [m.id, m]))
-  const expenses = activity.filter((i) => i.kind === 'expense').length
-  const settlements = activity.length - expenses
+  const { expenses, settlements } = totals ?? activityTotals(activity)
   return (
     <section aria-labelledby="activity">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -437,7 +450,7 @@ export function ActivityList({
           )}
         </div>
       </div>
-      {activity.length === 0 ? (
+      {activity.length === 0 && expenses + settlements === 0 ? (
         <p className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-text-secondary">
           {emptyMessage}
         </p>
@@ -467,6 +480,7 @@ export function ActivityList({
           ))}
         </ul>
       )}
+      {footer}
     </section>
   )
 }
