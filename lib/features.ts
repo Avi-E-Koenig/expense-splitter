@@ -23,6 +23,7 @@ export const GOOGLE_SIGN_IN_LIVE = true
  * While false, an authorised real run answers 503 `disabled` without
  * claiming or calling the provider; `?check=1` still works, so the
  * production secrets can be verified first. vercel.json's cron calls the
- * route daily either way. Flipping it on is Avi's call.
+ * route daily either way. On since 2026-12-17 (Avi's call), after
+ * CRON_SECRET was rotated for Production. Set to false to stop real runs.
  */
-export const FX_REFRESHER_LIVE = false
+export const FX_REFRESHER_LIVE = true

@@ -153,7 +153,7 @@ Each stored leg has at most 12 decimals, so it is an integer coefficient over 10
 
 `GET /api/fx/refresh` is a Node route handler, run by the Vercel cron (approved) or by hand. `?check=1` only verifies the secret and the variables (§0).
 
-**Launch switch:** `FX_REFRESHER_LIVE` in `lib/features.ts`, false by default. While it is false an authorised real run answers 503 `disabled` without claiming or calling the provider, and `?check=1` still works, so the production variables can be checked first. The cron entry is in `vercel.json` either way. Turning it on is Avi's call. The answers and their meanings are in `docs/release.md` (Recovery).
+**Launch switch:** `FX_REFRESHER_LIVE` in `lib/features.ts`, on since 2026-12-17. While it is false an authorised real run answers 503 `disabled` without claiming or calling the provider, and `?check=1` still works, so the production variables can be checked first. The cron entry is in `vercel.json` either way. Turning it on is Avi's call. The answers and their meanings are in `docs/release.md` (Recovery).
 
 ### The endpoint
 
