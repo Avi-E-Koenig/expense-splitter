@@ -140,4 +140,25 @@ describe('GuestForm autoStart', () => {
     expect(signIn).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()
   })
+
+  it('submits during an attempt are dropped, not queued behind it', async () => {
+    let refuse!: (r: { error: 'captcha' }) => void
+    signIn.mockReturnValueOnce(new Promise((r) => (refuse = r)))
+    render(
+      <GuestForm mode="start" label="Start the demo" seen={SEEN} autoStart />,
+    )
+    await act(async () => issue('token-1'))
+    expect(signIn).toHaveBeenCalledTimes(1)
+    const form = screen.getByRole('button').closest('form')!
+    await act(async () => {
+      form.requestSubmit()
+      form.requestSubmit()
+    })
+    await act(async () => refuse({ error: 'captcha' }))
+    expect(await screen.findByText(GUEST_ERRORS.captcha)).toHaveFocus()
+    // Nothing ran later with the spent token.
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(signIn).toHaveBeenCalledTimes(1)
+    expect(start).not.toHaveBeenCalled()
+  })
 })

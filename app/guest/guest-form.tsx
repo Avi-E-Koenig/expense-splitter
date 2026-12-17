@@ -79,12 +79,13 @@ export function GuestForm({
   // Set once and never cleared: one automatic attempt per page, so a
   // failure can't loop through the next token.
   const autoTried = useRef(false)
-  // A second submit while one runs would sign in a second guest.
+  // A second submit while one runs would sign in a second guest. Set in
+  // onSubmit, before React queues the action: useActionState runs queued
+  // submits one after another, so a check inside the action would let a
+  // duplicate run after this one ends, with the spent token it captured.
   const inFlight = useRef(false)
   const [state, formAction, pending] = useActionState(
     async (prev: GuestState, data: FormData): Promise<GuestState> => {
-      if (inFlight.current) return prev
-      inFlight.current = true
       try {
         if (needsCaptcha) {
           const captcha = data.get('captcha_token')
@@ -125,7 +126,19 @@ export function GuestForm({
   }, [state])
 
   return (
-    <form ref={form} action={formAction} className="mt-6">
+    <form
+      ref={form}
+      action={formAction}
+      onSubmit={(event) => {
+        if (inFlight.current) {
+          // React skips a form action whose submit event was prevented.
+          event.preventDefault()
+          return
+        }
+        inFlight.current = true
+      }}
+      className="mt-6"
+    >
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="seen_user" value={seen.user} />
       <input type="hidden" name="seen_session" value={seen.session} />

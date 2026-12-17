@@ -240,42 +240,83 @@ test('a visitor starts a demo; a refresh and a return keep it', async ({
   expect((await identityOf(context))?.id).toBe(guest!.id)
 })
 
-test('a double submit starts one demo, seeded once', async ({
-  page,
-  context,
-}) => {
-  // One anonymous sign-up from the browser, one handoff POST to the action.
-  const signUps = signInRequests(page)
-  const handoffs = handoffRequests(page)
-  // Hold the automatic attempt's sign-up, and submit again meanwhile (a
-  // click that got past the disabled button, or a second automatic one).
-  let release!: () => void
-  const held = new Promise<void>((r) => (release = r))
+/**
+ * Holds the browser's next anonymous sign-up until `release` says how to
+ * answer it: pass it on to Auth, or refuse it as Auth would.
+ */
+async function holdNextSignUp(page: Page) {
+  let answer!: (how: 'continue' | 'refuse') => void
+  const decided = new Promise<'continue' | 'refuse'>((r) => (answer = r))
   let reached!: () => void
-  const signUpSent = new Promise<void>((r) => (reached = r))
+  const sent = new Promise<void>((r) => (reached = r))
   await page.route(
     '**/auth/v1/signup**',
     async (route) => {
       reached()
-      await held
-      await route.continue()
+      if ((await decided) === 'continue') return route.continue()
+      return route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-expose-headers': 'x-supabase-api-version',
+          'x-supabase-api-version': '2024-01-01',
+        },
+        body: JSON.stringify({ code: 'captcha_failed', message: 'held' }),
+      })
     },
     { times: 1 },
   )
-  await page.goto('/guest')
-  await signUpSent
-  await expect(page.getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  return { sent, release: answer }
+}
+
+/** Submits the form twice more, past the disabled button. */
+async function forceDuplicateSubmits(page: Page) {
   await page.locator('form').evaluate((f: HTMLFormElement) => {
     f.requestSubmit()
     f.requestSubmit()
   })
-  release()
-  await expect(page).toHaveURL(GROUP_URL)
-  expect(signUps).toHaveLength(1)
-  expect(handoffs).toHaveLength(1)
-  const guest = await identityOf(context)
-  expect(await seedRowsOf(guest!.id)).toEqual({ groups: 5, seeds: 1 })
-})
+}
+
+for (const outcome of ['continue', 'refuse'] as const) {
+  test(`submits during the automatic attempt are dropped (${outcome === 'continue' ? 'it succeeds' : 'Auth refuses it'})`, async ({
+    page,
+    context,
+  }) => {
+    // One anonymous sign-up from the browser, at most one handoff POST.
+    const signUps = signInRequests(page)
+    const handoffs = handoffRequests(page)
+    const signUp = await holdNextSignUp(page)
+    await page.goto('/guest')
+    await signUp.sent
+    await expect(page.getByRole('button', { name: 'Starting…' })).toBeDisabled()
+    await forceDuplicateSubmits(page)
+    signUp.release(outcome)
+
+    if (outcome === 'continue') {
+      await expect(page).toHaveURL(GROUP_URL)
+      expect(signUps).toHaveLength(1)
+      expect(handoffs).toHaveLength(1)
+      const guest = await identityOf(context)
+      expect(await seedRowsOf(guest!.id)).toEqual({ groups: 5, seeds: 1 })
+      return
+    }
+
+    // Refused: the error takes focus, and the dropped submits don't run
+    // later with the spent token. Nothing more is sent until the click.
+    await expect(page.getByText(CAPTCHA_REJECTED)).toBeFocused()
+    const button = await readyButton(page, 'Start the demo')
+    await page.waitForTimeout(1_000)
+    expect(signUps).toHaveLength(1)
+    expect(handoffs).toEqual([])
+    expect(await identityOf(context)).toBeNull()
+
+    await button.click()
+    await expect(page).toHaveURL(GROUP_URL)
+    expect(signUps).toHaveLength(2)
+    expect(handoffs).toHaveLength(1)
+  })
+}
 
 test('"Start a fresh demo" leaves the old guest behind', async ({
   page,
