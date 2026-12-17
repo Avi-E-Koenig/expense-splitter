@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ManagedMember } from './members-manager'
 
@@ -245,9 +245,13 @@ describe('per-row email actions', () => {
       p_email: null,
       p_request_id: expect.any(String),
     })
-    expect(
-      screen.getByRole('button', { name: 'Change email for Kai' }),
-    ).toHaveFocus()
+    // Focus moves in a passive effect, which React may flush in a task
+    // after the commit that showed the message (#147).
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Change email for Kai' }),
+      ).toHaveFocus(),
+    )
   })
 
   it('the list’s live region stays mounted while empty', () => {

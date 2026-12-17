@@ -12,7 +12,7 @@ import type { EntryContext } from '@/lib/expenses/types'
 import { onLedgerChange } from '@/lib/guest/nudge'
 import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ExpenseEntryProvider } from '../add-expense/entry-provider'
-import { AddExpenseButton } from '../add-expense/expense-sheet'
+import { AddExpenseButton, ExpenseSheet } from '../add-expense/expense-sheet'
 import { EditSheet } from './edit-sheet'
 import { LedgerEditProvider } from './ledger-edit'
 import { LiveActivityList, LiveBalances } from './live'
@@ -208,6 +208,7 @@ function Page({
   splitTypes,
   settle = false,
   entryButtons = false,
+  addSheet = false,
 }: {
   activity: ActivityItem[]
   revision?: string
@@ -219,6 +220,8 @@ function Page({
   settle?: boolean
   /** The page's own Add expense and Record a payment buttons. */
   entryButtons?: boolean
+  /** With the Add expense sheet, as on the page. */
+  addSheet?: boolean
 }) {
   const balances = balancesOf(activity)
   const settleCtx: SettleContext = {
@@ -238,6 +241,7 @@ function Page({
   const content = (
     <>
       <EditSheet />
+      {addSheet && <ExpenseSheet />}
       <LiveBalances
         locale="en-US"
         group={group}
@@ -468,6 +472,41 @@ describe('deleting a settlement', () => {
 })
 
 describe('editing an expense', () => {
+  it('a close that lands with Add opening leaves focus in the Add sheet (#147)', async () => {
+    const user = userEvent.setup()
+    const page = () => <Page activity={snapshot} addSheet />
+    const { rerender } = render(page())
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Edit Dinner' }))
+    nav.search = `edit=${dinner.id}`
+    rerender(page())
+    await user.click(
+      screen.getByRole('button', { name: 'Close the edit expense form' }),
+    )
+    expect(nav.replace).toHaveBeenCalled()
+    // The close and the Add expense click land in one commit.
+    nav.search = 'add=expense'
+    rerender(page())
+    const sheet = screen.getByRole('region', { name: 'Add an expense' })
+    expect(sheet.contains(document.activeElement)).toBe(true)
+  })
+
+  it('with no other sheet open, closing the editor returns focus to Edit', async () => {
+    const user = userEvent.setup()
+    const page = () => <Page activity={snapshot} addSheet />
+    const { rerender } = render(page())
+    await openRow(user, 'Dinner')
+    await user.click(screen.getByRole('button', { name: 'Edit Dinner' }))
+    nav.search = `edit=${dinner.id}`
+    rerender(page())
+    await user.click(
+      screen.getByRole('button', { name: 'Close the edit expense form' }),
+    )
+    nav.search = ''
+    rerender(page())
+    expect(screen.getByRole('button', { name: 'Edit Dinner' })).toHaveFocus()
+  })
+
   it('is offered for an equal expense in the group currency only', async () => {
     const user = userEvent.setup()
     const yen = expense(12, 'Ramen', ALEX, 500n, {

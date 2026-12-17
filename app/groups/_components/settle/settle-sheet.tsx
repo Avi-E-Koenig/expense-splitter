@@ -48,6 +48,7 @@ export function SettleSheet() {
   if (!s.isOpen) return null
   return (
     <section
+      data-sheet="settle"
       ref={ref}
       aria-labelledby={titleId}
       onKeyDown={(ev) => {

@@ -18,6 +18,7 @@ import { settledMessage, settledRateNote } from '@/lib/settlements/announce'
 import { mayReplaceEditor, useEditLock } from '../edit/edit-lock'
 import { rateView, type RateView } from '@/lib/fx/quote'
 import { useFxQuote } from '../fx/use-fx-quote'
+import { focusInAnotherSheet } from '../sheet-focus'
 import {
   defaultSettleDraft,
   firstSettleError,
@@ -371,6 +372,8 @@ function SettleState({
     if (isOpen || !focusAfterClose.current) return
     const wanted = document.getElementById(focusAfterClose.current)
     focusAfterClose.current = null
+    // Another sheet opened before this close landed: it has focus.
+    if (focusInAnotherSheet('settle')) return
     // A row's button is gone once its member is square: the general one.
     const target = canFocus(wanted)
       ? wanted

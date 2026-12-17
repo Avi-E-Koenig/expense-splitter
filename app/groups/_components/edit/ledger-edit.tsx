@@ -41,6 +41,7 @@ import {
 import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ADD_PARAM, EDIT_PARAM, useEntry } from '../add-expense/entry-provider'
 import { useEditLock } from './edit-lock'
+import { focusInAnotherSheet } from '../sheet-focus'
 import { FROM_PARAM, TO_PARAM } from '../settle/settle-provider'
 
 /** The activity list's heading: focus falls back to it after a delete. */
@@ -168,6 +169,8 @@ export function LedgerEditProvider({
     const id = focusNext.current
     if (!id) return
     focusNext.current = null
+    // Another sheet opened before the edit's close landed: it has focus.
+    if (focusInAnotherSheet('edit')) return
     const el = document.getElementById(id)
     const target =
       el && reachable(el) ? el : document.getElementById(ACTIVITY_HEADING_ID)
