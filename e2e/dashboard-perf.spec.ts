@@ -252,4 +252,9 @@ test('the group page on a throttled mobile profile: LCP and the dashboard under 
   expect(lcp, 'largest contentful paint (ms), throttled').toBeLessThan(3_000)
   expect(content, 'dashboard shown (ms), throttled').toBeGreaterThan(0)
   expect(content, 'dashboard shown (ms), throttled').toBeLessThan(3_000)
+  // #168: the web font lands about when the dashboard paints, so the
+  // fallback must take Manrope's room even without Arial (CI's Linux).
+  expect(cls, 'CLS (largest session window), throttled').toBeLessThan(
+    CLS_BUDGET,
+  )
 })
