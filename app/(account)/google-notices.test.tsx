@@ -13,7 +13,7 @@ vi.mock('@/lib/features', async (original) => ({
 }))
 let claims: Record<string, unknown> | null = null
 vi.mock('@/lib/auth/session', () => ({ currentClaims: async () => claims }))
-vi.mock('@/lib/auth/last-group', () => ({ lastGroupPath: async () => '/' }))
+vi.mock('@/lib/auth/last-group', () => ({ groupsHome: async () => '/' }))
 vi.mock('next/server', () => ({ connection: async () => {} }))
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => {

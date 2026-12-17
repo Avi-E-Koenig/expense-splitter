@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { type BrowserContext, type Page, expect, test } from '@playwright/test'
-import { cookieJarClient, needsStack, signedInAccount } from './support/auth'
+import {
+  cookieJarClient,
+  guestSession,
+  needsStack,
+  signedInAccount,
+} from './support/auth'
 
 // #51: a sign-in with no `next` lands on this device's last-visited group,
-// while it still exists and the user is still a member; else on "/".
+// while it still exists and the user is still a member; else (#130) on
+// the first group, else the new-group form. An account opening "/" goes
+// the same way; a guest and a visitor keep the landing page.
 // Chromium only: each run creates users.
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only')
 test.beforeEach(needsStack)
@@ -52,10 +59,9 @@ test('sign-in lands on the last group visited on this device', async ({
 }) => {
   const { email, password, groupId } = await accountWithGroup('land')
   await signInViaForm(page, email, password)
-  // Nothing visited yet on this device.
-  await expect(page).toHaveURL(`${baseURL}/`)
+  // Nothing visited yet on this device: the first (only) group.
+  await expect(page).toHaveURL(`${baseURL}/groups/${groupId}`)
 
-  await page.goto(`/groups/${groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
     .toBe(groupId)
@@ -68,7 +74,7 @@ test('sign-in lands on the last group visited on this device', async ({
   await expect(page).toHaveURL(`${baseURL}/groups/${groupId}`)
 })
 
-test('a deleted group falls back to "/"', async ({
+test('a deleted group falls back to the new-group form', async ({
   page,
   context,
   baseURL,
@@ -77,7 +83,7 @@ test('a deleted group falls back to "/"', async ({
   await signInViaForm(page, email, password)
   // Signed in only once the redirect lands: before that the group page
   // would send us to /sign-in.
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/${groupId}`)
   await page.goto(`/groups/${groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
@@ -92,17 +98,17 @@ test('a deleted group falls back to "/"', async ({
   expect(error).toBeNull()
 
   await signInViaForm(page, email, password)
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/new`)
 })
 
-test('someone who isn\'t a member falls back to "/", on the same device', async ({
+test("someone who isn't a member falls back to the new-group form, on the same device", async ({
   page,
   context,
   baseURL,
 }) => {
   const owner = await accountWithGroup('owner')
   await signInViaForm(page, owner.email, owner.password)
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/${owner.groupId}`)
   await page.goto(`/groups/${owner.groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
@@ -111,7 +117,7 @@ test('someone who isn\'t a member falls back to "/", on the same device', async 
 
   const other = await signedInAccount('other')
   await signInViaForm(page, other.email, other.password)
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/new`)
 })
 
 test('a next parameter still wins over the last group', async ({
@@ -123,7 +129,7 @@ test('a next parameter still wins over the last group', async ({
   await signInViaForm(page, email, password)
   // Signed in only once the redirect lands: before that the group page
   // would send us to /sign-in.
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(`${baseURL}/groups/${groupId}`)
   await page.goto(`/groups/${groupId}`)
   await expect
     .poll(async () => (await remembered(context))?.value)
@@ -160,7 +166,9 @@ test('going Back to a group remembers it again', async ({
   const b = (data as { group_id: string }).group_id
 
   await signInViaForm(page, email, password)
-  await expect(page).toHaveURL(`${baseURL}/`)
+  await expect(page).toHaveURL(/\/groups\/[0-9a-f-]{36}$/)
+  // The landing group's own visit is recorded before A's can be.
+  await expect.poll(async () => (await remembered(context))?.value).toBeTruthy()
   await page.goto(`/groups/${a}`)
   await expect.poll(async () => (await remembered(context))?.value).toBe(a)
   // Render A again with its cookie already set: the cached A tree is then
@@ -183,4 +191,58 @@ test('going Back to a group remembers it again', async ({
   await signOut(page)
   await signInViaForm(page, email, password)
   await expect(page).toHaveURL(`${baseURL}/groups/${a}`)
+})
+
+test.describe('"/" is the landing page only for guests and visitors (#130)', () => {
+  test('an account opening "/" lands on its group', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const { cookies, groupId } = await accountWithGroup('home')
+    await context.addCookies(cookies.map((c) => ({ ...c, url: baseURL! })))
+    await page.goto('/')
+    await expect(page).toHaveURL(`${baseURL}/groups/${groupId}`)
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Landing home' }),
+    ).toBeVisible()
+  })
+
+  test('an account with no group lands on the new-group form', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const { cookies } = await signedInAccount('home-none')
+    await context.addCookies(cookies.map((c) => ({ ...c, url: baseURL! })))
+    const res = await page.request.get('/', { maxRedirects: 0 })
+    expect(res.status()).toBe(307)
+    expect(new URL(res.headers()['location'], baseURL).pathname).toBe('/groups')
+    expect(res.headers()['cache-control']).toMatch(/private, no-store/)
+    await page.goto('/')
+    await expect(page).toHaveURL(`${baseURL}/groups/new`)
+  })
+
+  test('a guest still sees the landing page', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const guest = await guestSession()
+    await context.addCookies(
+      guest.cookies.map((c) => ({ ...c, url: baseURL! })),
+    )
+    await page.goto('/')
+    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(
+      page.getByRole('link', { name: 'Save your demo' }),
+    ).toBeVisible()
+  })
+
+  test('a visitor still sees the landing page', async ({ page, baseURL }) => {
+    await page.goto('/')
+    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  })
 })

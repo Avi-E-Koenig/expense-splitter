@@ -151,6 +151,60 @@ describe('updateSession', () => {
     )
     expect(res.status).toBe(200)
   })
+  describe('"/" for an account goes to its groups (#130)', () => {
+    const signedIn = (path: string, method = 'GET') =>
+      new NextRequest(`https://split.example${path}`, {
+        method,
+        headers: { cookie: 'sb-x-auth-token=valid' },
+      })
+    const as = (claims: object | null) =>
+      getClaims.mockResolvedValue({ data: claims && { claims }, error: null })
+
+    it('redirects a permanent account, uncached, keeping refreshed cookies', async () => {
+      getClaims.mockImplementation(async () => {
+        setAll!([{ name: 'sb-x-auth-token', value: 'new', options: {} }], {})
+        return { data: { claims: { sub: 'u1', is_anonymous: false } } }
+      })
+      const res = await updateSession(signedIn('/'), PROTECTED)
+      expect(res.status).toBe(307)
+      expect(new URL(res.headers.get('location')!).pathname).toBe('/groups')
+      expect(res.cookies.get('sb-x-auth-token')?.value).toBe('new')
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
+    })
+
+    it.each([
+      // A converted guest's amr keeps "anonymous": only the flag counts.
+      ['a guest', { sub: 'u1', is_anonymous: true }],
+      ['claims without the flag', { sub: 'u1' }],
+      ['a non-boolean flag', { sub: 'u1', is_anonymous: 'false' }],
+      ['no verified session', null],
+    ])('leaves the landing page to %s', async (_, claims) => {
+      as(claims)
+      const res = await updateSession(signedIn('/'), PROTECTED)
+      expect(res.status).toBe(200)
+    })
+
+    it.each([
+      ['another public page', '/privacy', 'GET'],
+      ['a Server Action POST to "/"', '/', 'POST'],
+    ])('leaves %s alone', async (_, path, method) => {
+      as({ sub: 'u1', is_anonymous: false })
+      const res = await updateSession(signedIn(path, method), PROTECTED)
+      expect(res.status).toBe(200)
+    })
+
+    it('the password gate still comes first', async () => {
+      as({
+        sub: 'u1',
+        is_anonymous: false,
+        user_metadata: { password_pending: true },
+      })
+      const res = await updateSession(signedIn('/'), PROTECTED)
+      const to = new URL(res.headers.get('location')!)
+      expect(to.pathname + to.search).toBe('/update-password?welcome=1')
+    })
+  })
+
   describe('an account that must still set a password (#18, D6)', () => {
     const claims = (over: object) => ({
       sub: 'u1',

@@ -227,7 +227,7 @@ test.describe('with the local stack', () => {
 
     await page.goto('/sign-in')
     await signInViaForm(page, email, password)
-    await expect(page).toHaveURL(`${baseURL}/`)
+    await expect(page).toHaveURL(`${baseURL}/groups/new`)
     expect(await userOf(await context.cookies())).toBe(email)
     // The old password no longer works.
     expect(await passwordWorks(email, oldPassword)).toBe(false)
@@ -301,7 +301,7 @@ test.describe('with the local stack', () => {
     await page.getByLabel('Password').press('Enter')
     await page.getByLabel('Email').press('Enter')
     release()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/groups\/new$/)
     expect(posts).toHaveLength(1)
   })
 })

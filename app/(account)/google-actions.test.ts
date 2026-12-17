@@ -20,7 +20,7 @@ vi.mock('@/lib/features', async (original) => ({
   },
 }))
 vi.mock('@/lib/auth/last-group', () => ({
-  lastGroupPath: async () => '/groups/g1',
+  groupsHome: async () => '/groups/g1',
 }))
 type Set = { name: string; value: string; options: Record<string, unknown> }
 const set: Set[] = []

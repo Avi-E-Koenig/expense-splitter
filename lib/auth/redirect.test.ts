@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 
-const lastGroupPath = vi.fn()
-vi.mock('./last-group', () => ({ lastGroupPath: () => lastGroupPath() }))
+const groupsHome = vi.fn()
+vi.mock('./last-group', () => ({ groupsHome: () => groupsHome() }))
 import {
   PRODUCTION_ORIGIN,
   isProtected,
@@ -160,10 +160,8 @@ describe('siteOrigin', () => {
 })
 
 describe('landingPath', () => {
-  it("is this device's last-visited group, checked (#51)", async () => {
-    lastGroupPath.mockResolvedValue(
-      '/groups/00000000-0000-4000-8000-000000000800',
-    )
+  it("is the account's home: groupsHome (#51, #130)", async () => {
+    groupsHome.mockResolvedValue('/groups/00000000-0000-4000-8000-000000000800')
     expect(await landingPath()).toBe(
       '/groups/00000000-0000-4000-8000-000000000800',
     )
