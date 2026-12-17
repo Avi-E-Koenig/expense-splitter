@@ -9,6 +9,7 @@ import type {
 } from '@/lib/dashboard/rows'
 import {
   caughtUp,
+  confirmedExpense,
   editedExpense,
   overlayActivity,
   overlayBalances,
@@ -371,5 +372,82 @@ describe('editedExpense', () => {
       fx: { rate: '1.25', quote: 'USD', keep: false },
     })
     expect(fresh.fx).toBeUndefined()
+  })
+})
+
+describe('confirmedExpense (#173 D)', () => {
+  const X = '00000000-0000-4000-8000-000000000001'
+  const Y = '00000000-0000-4000-8000-000000000002'
+  const Z = '00000000-0000-4000-8000-000000000003'
+  const preview = { ...expense('e', X, { [X]: 1n, [Y]: 1n, [Z]: 1n }) }
+  const group = (epoch: number) => ({
+    currency: 'USD' as const,
+    epoch,
+    order: (id: string) => [X, Y, Z].indexOf(id),
+  })
+  const answer = {
+    currency: 'EUR',
+    amount_minor: '1000',
+    group_amount_minor: '1250',
+    fx_rate: '1.25',
+    fx_source: 'market' as const,
+    fx_provider_ts: '2026-12-17T00:00:00Z',
+    fx_stale_at_save: true,
+    fx_quote_ccy: 'USD',
+    fx_epoch: 0,
+    effective_group_amount_minor: '1250',
+    shares: [
+      { member_id: X, share_minor: '334', owed_minor: '417' },
+      { member_id: Y, share_minor: '333', owed_minor: '417' },
+      { member_id: Z, share_minor: '333', owed_minor: '416' },
+    ],
+  }
+
+  it('takes the rate, provenance, amounts and debts from the answer, not the preview', () => {
+    expect(confirmedExpense(preview, answer, group(0))).toMatchObject({
+      currency: 'EUR',
+      amount: 1000n,
+      groupAmount: 1250n,
+      fxRate: '1.25',
+      fxQuote: 'USD',
+      fxEpoch: 0,
+      fx: {
+        source: 'market',
+        providerTs: '2026-12-17T00:00:00Z',
+        staleAtSave: true,
+      },
+      splits: [
+        { memberId: X, share: 334n, owed: 417n },
+        { memberId: Y, share: 333n, owed: 417n },
+        { memberId: Z, share: 333n, owed: 416n },
+      ],
+    })
+  })
+
+  it('kept at an earlier epoch: the composed total over the stored debts, payer first', () => {
+    // 1250 × 0.5 × 2.5 = 1562.5 → 1562 (the server's round, once).
+    const row = confirmedExpense(
+      preview,
+      { ...answer, effective_group_amount_minor: '1562' },
+      group(2),
+    )!
+    expect(row.groupAmount).toBe(1562n)
+    // 1562 × 417/1250 = 521.08…, × 416/1250 = 519.83…: the leftover cent
+    // goes to the larger remainder (Z).
+    expect(row.splits.map((s) => s.owed)).toEqual([521n, 521n, 520n])
+    expect(row.splits.reduce((a, s) => a + s.owed, 0n)).toBe(1562n)
+  })
+
+  it('null when the answer can’t rebuild it: an older database, a mismatched share list', () => {
+    const older = { ...answer, fx_epoch: undefined }
+    expect(confirmedExpense(preview, older, group(0))).toBeNull()
+    expect(
+      confirmedExpense(
+        preview,
+        { ...answer, shares: answer.shares.slice(1) },
+        group(0),
+      ),
+    ).toBeNull()
+    expect(confirmedExpense(null, answer, group(0))).toBeNull()
   })
 })

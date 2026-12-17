@@ -85,6 +85,12 @@ export interface ExpenseItem {
   /** #20: the group currency at save time; absent from older reads. */
   fxQuote?: CurrencyCode
   /**
+   * #20: the group's currency epoch at save time (0 before any rebase);
+   * absent from older reads. A row from an earlier epoch is composed on
+   * read even when fxQuote's code matches today's (a round trip).
+   */
+  fxEpoch?: number
+  /**
    * Where the rate came from and how fresh it was when saved (#12).
    * Absent on an optimistic row (#11's overlay): no badge.
    */
@@ -195,6 +201,15 @@ const total = (row: Row, field: string) =>
   parseMinor(text(row, field), 'aggregate')
 const currency = (row: Row, field: string) => parseCurrency(text(row, field))
 
+/** A currency epoch: 0 to the 10-rebase cap. */
+function epoch(row: Row, field: string): number {
+  const v = row[field]
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 10) {
+    fail(field)
+  }
+  return v
+}
+
 const SPLIT_TYPES = ['equal', 'exact', 'percentage', 'shares'] as const
 
 export function parseGroupRow(value: unknown): Group {
@@ -267,6 +282,7 @@ export function parseExpenseRow(value: unknown): ExpenseItem {
     groupAmount: amount(row, 'group_amount_minor'),
     fxRate: text(row, 'fx_rate'),
     ...('fx_quote_ccy' in row && { fxQuote: currency(row, 'fx_quote_ccy') }),
+    ...('fx_epoch' in row && { fxEpoch: epoch(row, 'fx_epoch') }),
     fx: rowFx(row),
     splitType: splitType as ExpenseItem['splitType'],
     recurring: optionalText(row, 'recurring_badge'),

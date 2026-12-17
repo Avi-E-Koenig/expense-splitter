@@ -8,7 +8,7 @@ import {
   rateLabel,
   savedSourceText,
 } from '@/lib/fx/display'
-import type { KeptRate, RateView } from '@/lib/fx/quote'
+import { keptIsDirect, type KeptRate, type RateView } from '@/lib/fx/quote'
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '@/lib/money/currencies'
 import { formatMoney } from '@/lib/money/format'
 
@@ -65,7 +65,11 @@ function keptText(kept: KeptRate, to: CurrencyCode, locale: string): string {
     'Saved rate kept',
     kept.quote === kept.currency ? null : savedSourceText(kept, locale),
     kept.staleAtSave ? 'outdated when saved' : null,
-    kept.quote === to ? null : `converted to ${to} after a currency change`,
+    // Saved at an earlier epoch: composed on read, even when the code
+    // matches today's (a round trip, #20).
+    keptIsDirect(kept, to)
+      ? null
+      : `converted to ${to} after a currency change`,
   ]
     .filter(Boolean)
     .join(' · ')

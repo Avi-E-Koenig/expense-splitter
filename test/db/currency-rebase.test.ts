@@ -26,6 +26,7 @@ import {
   waitsOnAdvisoryLock,
 } from './ledger'
 import { pool } from './pool'
+import { allocate } from '@/lib/money/allocate'
 
 const HOUR = 3600_000
 const MAX_TX = 999_999_999_999_999n
@@ -1294,6 +1295,48 @@ describe('editing a row saved before a rebase', () => {
       fx_epoch: 1,
       group_amount_minor: '999',
     })
+    await expectZeroSum(g.id)
+  })
+
+  it('after a nonreciprocal round trip (USD→GBP→USD): composed, and its debts are the stored ones re-allocated (#173)', async () => {
+    const g = await group('USD')
+    await fxSnapshot(HOUR, RATES)
+    const e = await spend(g, '1000', 'EUR') // 1.25 → 1250
+    await rebase(g, 'GBP') // 0.5
+    await fxSnapshot(0, { ...RATES, GBP: '0.4' })
+    await rebase(g, 'USD') // 2.5: the round trip composes 1.25, not 1
+    const renamed = ok<
+      Saved & {
+        shares: { member_id: string; share_minor: string; owed_minor: string }[]
+      }
+    >(await edit(g, e.expense_id, 1, { p_description: 'Renamed' }))
+    // Same codes, not the same epoch: never a direct 1250.
+    expect(renamed).toMatchObject({
+      fx_rate: '1.25',
+      fx_quote_ccy: 'USD',
+      fx_epoch: 0,
+      group_amount_minor: '1250',
+      effective_group_amount_minor: '1562', // 1562.5 → even
+    })
+    // What the editor rebuilds its row from before the refresh: the
+    // stored debts, re-allocated over the composed total, payer first.
+    const order = [g.me, g.b, g.c]
+    const want = allocate(
+      1562n,
+      renamed.shares.map((x) => ({
+        id: x.member_id,
+        order: order.indexOf(x.member_id),
+        weight: BigInt(x.owed_minor),
+      })),
+      g.me,
+    )
+    const s = await snap(g)
+    const got = s.splits.filter((x) => x.expense_id === e.expense_id)
+    expect(got).toHaveLength(3)
+    for (const x of got) {
+      expect(BigInt(x.owed_minor)).toBe(want.get(x.member_id))
+    }
+    expectSplitsSum(s)
     await expectZeroSum(g.id)
   })
 

@@ -9,7 +9,7 @@ import { formatDay, money } from '@/lib/dashboard/present'
 import { amountToString } from '@/lib/money/decimal'
 import { amountMinor, draftCurrency } from '@/lib/expenses/draft'
 import { formatRate } from '@/lib/fx/display'
-import type { KeptRate } from '@/lib/fx/quote'
+import { onwardRate, type KeptRate } from '@/lib/fx/quote'
 import type { CurrencyCode } from '@/lib/money/currencies'
 import {
   splitInputFromSnapshot,
@@ -92,23 +92,36 @@ export function editContext(
  */
 export function keptRate(
   item: ExpenseItem,
-  ctx: Pick<EntryContext, 'currency'>,
+  ctx: Pick<EntryContext, 'currency' | 'currencyEpoch' | 'rebases'>,
 ): KeptRate | undefined {
   if (item.currency === ctx.currency) return undefined
+  const quote = item.fxQuote ?? ctx.currency
+  const current = ctx.currencyEpoch ?? 0
+  // The rebases since its epoch (#20). A read without the epoch is known
+  // only before any rebase.
+  const onward =
+    item.fxEpoch !== undefined
+      ? onwardRate(ctx.rebases ?? [], item.fxEpoch, current)
+      : current === 0 && quote === ctx.currency
+        ? onwardRate([], 0, 0)
+        : null
   return {
     currency: item.currency,
     rate: item.fxRate,
-    quote: item.fxQuote ?? ctx.currency,
+    quote,
     source: item.fx?.source ?? null,
     providerTs: item.fx?.providerTs ?? null,
     staleAtSave: item.fx?.staleAtSave ?? false,
+    onward,
   }
 }
 
 /**
  * The draft an expense opens as (its category found by name), in its own
  * currency with no typed rate: the saved one is kept until the member
- * types another or changes the currency.
+ * types another or changes the currency. The currency is always explicit
+ * (#165): a rebase while the editor is open must not move a group-currency
+ * draft into the new currency.
  */
 export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
   const category = ctx.categories.find((c) => c.name === item.category.name)
@@ -123,10 +136,8 @@ export function draftFromExpense(item: ExpenseItem, ctx: EntryContext): Draft {
     splitType: item.splitType,
     // editBlock refuses an unreadable split before the form opens.
     splitInputs: splitInputsOf(item) ?? {},
-    ...(item.currency !== ctx.currency && {
-      currency: item.currency,
-      manualRate: '',
-    }),
+    currency: item.currency,
+    manualRate: '',
   }
 }
 

@@ -13,6 +13,7 @@
 import {
   convertMinor,
   minorUnitFactor,
+  multiplyRates,
   roundHalfEven,
   type Rational,
 } from '../money/convert'
@@ -147,6 +148,47 @@ export interface KeptRate {
   /** The market snapshot's provider time, for a market rate. */
   providerTs: string | null
   staleAtSave: boolean
+  /**
+   * 1 quote = onward × today's group currency: the rebases since the
+   * expense's epoch, multiplied (#20, docs/fx.md §9). Exactly 1/1 when
+   * saved at the current epoch, which alone allows a direct conversion
+   * (matching currency codes don't: USD→EUR→USD composes). null when it
+   * can't be known (an older read, a rebase missing from the list).
+   */
+  onward: Rational | null
+}
+
+const ONE: Rational = { num: 1n, den: 1n }
+
+/**
+ * The composed rate from `fromEpoch` to `toEpoch` (#20): the product of
+ * each later rebase's rate, exact. 1/1 for the same epoch; null when a
+ * step is missing from `rebases` or malformed.
+ */
+export function onwardRate(
+  rebases: readonly { epoch: number; rate: string }[],
+  fromEpoch: number,
+  toEpoch: number,
+): Rational | null {
+  if (fromEpoch === toEpoch) return ONE
+  if (fromEpoch > toEpoch) return null
+  let rate = ONE
+  for (let e = fromEpoch + 1; e <= toEpoch; e++) {
+    const step = rebases.find((r) => r.epoch === e)
+    if (!step || !isStoredRate(step.rate)) return null
+    rate = multiplyRates(rate, storedRate(step.rate))
+  }
+  return rate
+}
+
+const isOne = (r: Rational | null) => r !== null && r.num === r.den
+
+/**
+ * A kept rate converts straight into today's group currency only when it
+ * was saved at today's epoch.
+ */
+export function keptIsDirect(kept: KeptRate, to: CurrencyCode): boolean {
+  return kept.quote === to && isOne(kept.onward)
 }
 
 /** The rate a foreign entry would use, and how the form should show it. */
@@ -182,8 +224,18 @@ export type RateView =
        * former group currency), else market.
        */
       rate: string | null
-      /** The amount in the group currency at that rate, when both are known. */
+      /**
+       * The amount in today's group currency, when known: at that rate,
+       * or (a kept rate from an earlier epoch) converted at the saved rate,
+       * then composed through the rebases since, rounded once more, as the
+       * server does (docs/fx.md §9).
+       */
       converted: bigint | null
+      /**
+       * A kept rate from an earlier epoch: the amount in its own quote
+       * currency at that epoch (what update_expense stores), else absent.
+       */
+      stored?: bigint | null
     }
 
 /**
@@ -207,20 +259,40 @@ export function rateView(input: {
   const saved = input.kept?.currency === from ? input.kept : undefined
   const kept = input.manualText === '' ? saved : undefined
   if (kept) {
-    // Against a former group currency (#20) there is no rate to the
-    // current one: the server composes it on read.
-    const rate = kept.quote === to ? kept.rate : null
+    if (keptIsDirect(kept, to)) {
+      return {
+        kind: 'foreign',
+        quote,
+        status: 'kept',
+        kept,
+        manual: null,
+        rate: kept.rate,
+        converted:
+          minor !== null ? convertAt(minor, kept.rate, from, to) : null,
+      }
+    }
+    // Saved at an earlier epoch (#20): there is no rate to today's
+    // currency. Stored at the saved rate in its own quote currency, then
+    // composed onward: two roundings, as update_expense and the read do.
+    const stored =
+      minor !== null ? convertAt(minor, kept.rate, from, kept.quote) : null
+    let converted: bigint | null = null
+    if (stored !== null && kept.onward !== null) {
+      try {
+        converted = convertMinor(stored, kept.onward, kept.quote, to)
+      } catch (error) {
+        if (!(error instanceof MoneyInputError)) throw error
+      }
+    }
     return {
       kind: 'foreign',
       quote,
       status: 'kept',
       kept,
       manual: null,
-      rate,
-      converted:
-        rate !== null && minor !== null
-          ? convertAt(minor, rate, from, to)
-          : null,
+      rate: null,
+      converted,
+      stored,
     }
   }
   const status =

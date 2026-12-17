@@ -18,6 +18,7 @@ import {
   type SplitType,
 } from '@/lib/expenses/split-contract'
 import { hasValidFx } from '@/lib/fx/write-contract'
+import { isCurrencyCode } from '@/lib/money/currencies'
 import {
   outcomeOfError,
   UNRECOGNISED_REFUSAL,
@@ -106,8 +107,17 @@ export const RPC = {
 
 // --------------------------------------------------------------- results
 
-/** save_expense's result plus the expense's new version. */
-export type UpdatedExpense = SavedExpense & { version: number }
+/**
+ * save_expense's result plus the expense's new version, and (#20) the
+ * epoch and quote currency it was saved against, with its amount in
+ * today's group currency (absent from an older database).
+ */
+export type UpdatedExpense = SavedExpense & {
+  version: number
+  fx_quote_ccy?: string
+  fx_epoch?: number
+  effective_group_amount_minor?: string
+}
 
 export interface DeletedExpense {
   expense_id: string
@@ -228,6 +238,14 @@ export function isUpdatedExpense(v: unknown): v is UpdatedExpense {
     matches(COUNT, r.group_amount_minor) &&
     hasValidFx(r) &&
     isVersion(r.version) &&
+    (r.fx_quote_ccy === undefined || isCurrencyCode(r.fx_quote_ccy)) &&
+    (r.fx_epoch === undefined ||
+      (typeof r.fx_epoch === 'number' &&
+        Number.isInteger(r.fx_epoch) &&
+        r.fx_epoch >= 0 &&
+        r.fx_epoch <= 10)) &&
+    (r.effective_group_amount_minor === undefined ||
+      matches(COUNT, r.effective_group_amount_minor)) &&
     Array.isArray(r.shares) &&
     r.shares.length > 0 &&
     r.shares.every((s: unknown) => {

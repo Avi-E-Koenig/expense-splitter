@@ -140,6 +140,9 @@ describe('draftFromExpense', () => {
       notes: '',
       splitType: 'equal',
       splitInputs: {},
+      // Explicit, so a rebase can't move it (#165).
+      currency: 'USD',
+      manualRate: '',
     })
   })
 })
@@ -288,7 +291,28 @@ describe('an expense in another currency (#165)', () => {
       source: 'market',
       providerTs: '2024-03-10T00:00:00Z',
       staleAtSave: true,
+      // No epoch on an older read, before any rebase: today's.
+      onward: { num: 1n, den: 1n },
     })
+    // A round trip (USD→EUR→USD): the codes match, the epochs don't.
+    const trip = {
+      ...ctx,
+      currencyEpoch: 2,
+      rebases: [
+        { epoch: 2, from: 'EUR' as const, to: 'USD' as const, rate: '1.2' },
+        { epoch: 1, from: 'USD' as const, to: 'EUR' as const, rate: '0.9' },
+      ],
+    }
+    expect(keptRate({ ...eur, fxEpoch: 0 }, trip)?.onward).toEqual({
+      num: 27n,
+      den: 25n,
+    })
+    expect(keptRate({ ...eur, fxEpoch: 2 }, trip)?.onward).toEqual({
+      num: 1n,
+      den: 1n,
+    })
+    // No epoch on the row after a rebase: unknown, never assumed.
+    expect(keptRate(eur, trip)?.onward).toBeNull()
     // An older read without a quote currency: the group's.
     const { fxQuote: _q, fx: _f, ...bare } = eur
     void _q
@@ -306,7 +330,7 @@ describe('an expense in another currency (#165)', () => {
       currency: 'EUR',
       manualRate: '',
     })
-    expect(draftFromExpense(item, ctx)).not.toHaveProperty('currency')
+    expect(draftFromExpense(item, ctx)).toMatchObject({ currency: 'USD' })
   })
 
   it('conflictChanges: amounts in each one’s currency, and the rate mine would save', () => {

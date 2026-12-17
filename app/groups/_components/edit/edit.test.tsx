@@ -8,7 +8,7 @@ import type {
   Member,
   SettlementItem,
 } from '@/lib/dashboard/rows'
-import type { EntryContext } from '@/lib/expenses/types'
+import type { EntryContext, RebaseStep } from '@/lib/expenses/types'
 import { onLedgerChange } from '@/lib/guest/nudge'
 import { DEFAULT_FILTERS, type DashboardFilters } from '@/lib/dashboard/filters'
 import { ExpenseEntryProvider } from '../add-expense/entry-provider'
@@ -215,6 +215,9 @@ function Page({
   settle = false,
   entryButtons = false,
   addSheet = false,
+  currency = 'USD',
+  epoch = 0,
+  rebases = [],
 }: {
   activity: ActivityItem[]
   revision?: string
@@ -228,12 +231,17 @@ function Page({
   entryButtons?: boolean
   /** With the Add expense sheet, as on the page. */
   addSheet?: boolean
+  /** The group’s currency now, its epoch and rebases (#20, #165). */
+  currency?: EntryContext['currency']
+  epoch?: number
+  rebases?: RebaseStep[]
 }) {
+  const shown = { ...group, currency }
   const balances = balancesOf(activity)
   const settleCtx: SettleContext = {
     userId: ctx.userId,
     groupId: ctx.groupId,
-    currency: 'USD',
+    currency,
     meId: ALEX,
     today: ctx.today,
     members: members.map((m) => ({
@@ -250,7 +258,7 @@ function Page({
       {addSheet && <ExpenseSheet />}
       <LiveBalances
         locale="en-US"
-        group={group}
+        group={shown}
         members={members}
         balances={balances}
         suggestions={settle ? activity : null}
@@ -262,7 +270,7 @@ function Page({
       <AddExpenseButton id="sticky-add" inertWhileOpen />
       <LiveActivityList
         locale="en-US"
-        group={group}
+        group={shown}
         members={members}
         activity={activity}
         filters={filters}
@@ -272,7 +280,13 @@ function Page({
   return (
     <EditLockProvider>
       <ExpenseEntryProvider
-        ctx={splitTypes ? { ...ctx, splitTypes } : ctx}
+        ctx={{
+          ...ctx,
+          ...(splitTypes && { splitTypes }),
+          currency,
+          currencyEpoch: epoch,
+          rebases,
+        }}
         knownExpenseIds={[]}
         ledgerRevision={revision}
       >
@@ -916,19 +930,33 @@ describe('editing an expense', () => {
     'a saved $type edit with a blank zero and a leading zero reopens with its values and version before the snapshot catches up',
     async ({ button, alex, ben, want }) => {
       const user = userEvent.setup()
-      actions.update.mockResolvedValue({
-        status: 'saved',
-        result: {
-          expense_id: exactCab.id,
-          replayed: false,
-          ledger_revision: '6',
-          currency: 'USD',
-          amount_minor: '1000',
-          group_amount_minor: '1000',
-          version: 3,
-          shares: [],
-        },
-      })
+      // The full answer (#165): the row is rebuilt from it, not the preview.
+      actions.update.mockImplementation(
+        async (_user: string, args: { p_participant_ids: string[] }) => ({
+          status: 'saved',
+          result: {
+            expense_id: exactCab.id,
+            replayed: false,
+            ledger_revision: '6',
+            currency: 'USD',
+            amount_minor: '1000',
+            group_amount_minor: '1000',
+            fx_rate: '1',
+            fx_source: 'market',
+            fx_provider_ts: null,
+            fx_stale_at_save: false,
+            fx_quote_ccy: 'USD',
+            fx_epoch: 0,
+            effective_group_amount_minor: '1000',
+            version: 3,
+            shares: args.p_participant_ids.map((member_id) => ({
+              member_id,
+              share_minor: '500',
+              owed_minor: '500',
+            })),
+          },
+        }),
+      )
       nav.search = `edit=${exactCab.id}`
       const { rerender } = render(
         <Page activity={[exactCab]} splitTypes={ALL} />,
@@ -1555,6 +1583,8 @@ describe('review round 2', () => {
   })
 })
 
+const ALL = ['equal', 'exact', 'percentage', 'shares'] as const
+
 describe('editing the currency (#165, stories 86/88)', () => {
   const HOUR = 3_600_000
   /** fx_pair's answer for a fresh pair. */
@@ -1887,5 +1917,569 @@ describe('editing the currency (#165, stories 86/88)', () => {
     )
     expect(sheet()).toHaveTextContent('1 EUR = 1.25 GBP')
     expect(sheet()).not.toHaveTextContent('≈')
+  })
+
+  // ¥3,000 at 0.007 = $21.00 at epoch 0, split 1:2 exactly.
+  const izakaya = (patch: Partial<ExpenseItem> = {}) =>
+    expense(31, 'Izakaya', ALEX, 0n, {
+      currency: 'JPY',
+      amount: 3000n,
+      groupAmount: 2100n,
+      fxRate: '0.007',
+      fxQuote: 'USD',
+      fxEpoch: 0,
+      fx: { source: 'market', providerTs: null, staleAtSave: false },
+      splitType: 'exact',
+      splits: [
+        [ALEX, 1000n, 700n, '1000'],
+        [BEN, 2000n, 1400n, '2000'],
+      ].map(([memberId, share, owed, inputValue]) => ({
+        expenseId: id(31),
+        memberId: memberId as string,
+        share: share as bigint,
+        owed: owed as bigint,
+        inputValue: inputValue as string,
+      })),
+      ...patch,
+    })
+  const answer = (over: Record<string, unknown>) => ({
+    status: 'saved',
+    result: {
+      expense_id: id(31),
+      replayed: false,
+      ledger_revision: '6',
+      currency: 'JPY',
+      amount_minor: '3000',
+      group_amount_minor: '2100',
+      fx_rate: '0.007',
+      fx_source: 'market',
+      fx_provider_ts: null,
+      fx_stale_at_save: false,
+      fx_quote_ccy: 'USD',
+      fx_epoch: 0,
+      effective_group_amount_minor: '2100',
+      version: 3,
+      shares: [
+        { member_id: ALEX, share_minor: '1000', owed_minor: '700' },
+        { member_id: BEN, share_minor: '2000', owed_minor: '1400' },
+      ],
+      ...over,
+    },
+  })
+  const splitField = (name: RegExp) =>
+    within(sheet()).getByLabelText(name, {
+      selector: 'input[type="text"], input:not([type])',
+    })
+
+  it('#173 B: a row from before a round trip (USD→EUR→USD) is composed, not converted directly, though the codes match', async () => {
+    nav.search = `edit=${id(31)}`
+    render(
+      <Page
+        activity={[izakaya({ groupAmount: 2268n })]}
+        splitTypes={ALL}
+        epoch={2}
+        rebases={[
+          { epoch: 2, from: 'EUR', to: 'USD', rate: '1.2' },
+          { epoch: 1, from: 'USD', to: 'EUR', rate: '0.9' },
+        ]}
+      />,
+    )
+    // $21.00 × 0.9 × 1.2 = $22.68, not $21.00.
+    await waitFor(() => expect(sheet()).toHaveTextContent('≈ $22.68'))
+    expect(sheet()).toHaveTextContent(
+      'Saved rate kept · Market rate · converted to USD after a currency change',
+    )
+  })
+
+  it('#173 C+D: reopening before the refresh starts from what the server saved, in the expense’s own scale', async () => {
+    const user = userEvent.setup()
+    // The preview says GBP at 1.25; the server saved it at 1.3 (the
+    // cache moved meanwhile).
+    fx.mockImplementation(async (from: string) =>
+      from === 'GBP' ? pair('1.25') : { status: 'ok', pair: null },
+    )
+    actions.update.mockResolvedValue(
+      answer({
+        currency: 'GBP',
+        amount_minor: '300000',
+        group_amount_minor: '390000',
+        fx_rate: '1.3',
+        effective_group_amount_minor: '390000',
+        shares: [
+          { member_id: ALEX, share_minor: '100000', owed_minor: '130000' },
+          { member_id: BEN, share_minor: '200000', owed_minor: '260000' },
+        ],
+      }),
+    )
+    nav.search = `edit=${id(31)}`
+    const { rerender } = render(
+      <Page activity={[izakaya()]} splitTypes={ALL} />,
+    )
+    await user.selectOptions(currency(), 'GBP')
+    await waitFor(() => expect(sheet()).toHaveTextContent('≈ $3,750.00'))
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+    // The answer's balances: $3,900 paid, $1,300 owed.
+    expect(yourBalance()).toHaveTextContent('$2,600.00')
+    // Reopened before the snapshot has it.
+    nav.search = ''
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    nav.search = `edit=${id(31)}`
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    expect(currency()).toHaveValue('GBP')
+    await waitFor(() =>
+      expect(sheet()).toHaveTextContent('Saved rate kept · Market rate'),
+    )
+    expect(sheet()).toHaveTextContent('1 GBP = 1.3 USD')
+    expect(sheet()).toHaveTextContent('≈ $3,900.00')
+    await user.click(within(sheet()).getByRole('button', { name: /^Split by/ }))
+    expect(splitField(/Alex/)).toHaveValue('1000.00')
+    expect(splitField(/Ben/)).toHaveValue('2000.00')
+  })
+
+  it('#173 C: a foreign exact split reopened before the refresh keeps its own scale (¥1,000 is not 10.00)', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValue(answer({}))
+    nav.search = `edit=${id(31)}`
+    const { rerender } = render(
+      <Page activity={[izakaya()]} splitTypes={ALL} />,
+    )
+    await user.type(within(sheet()).getByLabelText('Description'), '!')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+    nav.search = ''
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    nav.search = `edit=${id(31)}`
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    await user.click(within(sheet()).getByRole('button', { name: /^Split by/ }))
+    expect(splitField(/Alex/)).toHaveValue('1000')
+    expect(splitField(/Ben/)).toHaveValue('2000')
+  })
+
+  it('#173 D: an answer the row can’t be rebuilt from keeps the expense busy until the snapshot has it', async () => {
+    const user = userEvent.setup()
+    // An older database: no epoch, no effective amount.
+    const { result } = answer({})
+    const older: Record<string, unknown> = { ...result }
+    delete older.fx_epoch
+    delete older.effective_group_amount_minor
+    delete older.fx_quote_ccy
+    actions.update.mockResolvedValue({ status: 'saved', result: older })
+    nav.search = `edit=${id(31)}`
+    const { rerender } = render(
+      <Page activity={[izakaya()]} splitTypes={ALL} />,
+    )
+    await user.type(within(sheet()).getByLabelText('Description'), '!')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+    nav.search = ''
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    await openRow(user, 'Izakaya')
+    expect(screen.getByRole('button', { name: 'Edit Izakaya' })).toBeDisabled()
+    // The snapshot catches up: editable again.
+    rerender(
+      <Page
+        activity={[izakaya({ description: 'Izakaya!', version: 3 })]}
+        splitTypes={ALL}
+        revision="6"
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Edit Izakaya!' }),
+      ).toBeEnabled(),
+    )
+  })
+
+  it('#173 A: saved at an epoch the page hasn’t seen (a rebase in another tab): no ≈ in a currency it can’t name, busy until the snapshot has it', async () => {
+    const user = userEvent.setup()
+    fx.mockImplementation(async (from: string) =>
+      from === 'GBP' ? pair('1.25') : { status: 'ok', pair: null },
+    )
+    // Resolved afresh at epoch 1, against EUR the page doesn't know yet.
+    actions.update.mockResolvedValue(
+      answer({
+        currency: 'GBP',
+        amount_minor: '300000',
+        group_amount_minor: '345000',
+        fx_rate: '1.15',
+        fx_quote_ccy: 'EUR',
+        fx_epoch: 1,
+        effective_group_amount_minor: '345000',
+        shares: [
+          { member_id: ALEX, share_minor: '100000', owed_minor: '115000' },
+          { member_id: BEN, share_minor: '200000', owed_minor: '230000' },
+        ],
+      }),
+    )
+    nav.search = `edit=${id(31)}`
+    const { rerender } = render(
+      <Page activity={[izakaya()]} splitTypes={ALL} />,
+    )
+    await user.selectOptions(currency(), 'GBP')
+    await waitFor(() => expect(sheet()).toHaveTextContent('≈ $3,750.00'))
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    await waitFor(() =>
+      expect(
+        document.querySelector('p.sr-only[aria-live="polite"][aria-atomic]'),
+      ).toHaveTextContent(/^Saved changes to Izakaya, £3,000\.00\.$/),
+    )
+    nav.search = ''
+    rerender(<Page activity={[izakaya()]} splitTypes={ALL} />)
+    await openRow(user, 'Izakaya')
+    expect(screen.getByRole('button', { name: 'Edit Izakaya' })).toBeDisabled()
+  })
+
+  it('#173 E: a same-currency rate change by someone else is shown before "Save mine anyway" adopts it', async () => {
+    const user = userEvent.setup()
+    actions.update.mockResolvedValueOnce({
+      status: 'conflict',
+      currentVersion: 3,
+    })
+    nav.search = `edit=${museum.id}`
+    const { rerender } = render(<Page activity={[museum]} />)
+    await user.type(within(sheet()).getByLabelText('Description'), '!')
+    await user.click(
+      within(sheet()).getByRole('button', { name: 'Save changes' }),
+    )
+    const panel = await screen.findByRole('group', {
+      name: 'Conflicting change',
+    })
+    // Still EUR, at their own 1.4 now.
+    const theirs: ExpenseItem = {
+      ...museum,
+      fxRate: '1.4',
+      groupAmount: 2800n,
+      version: 3,
+    }
+    rerender(<Page activity={[theirs]} revision="6" />)
+    await waitFor(() =>
+      expect(panel).toHaveTextContent(
+        'Saving yours keeps their saved rate, 1 EUR = 1.4 USD (≈ $28.00).',
+      ),
+    )
+    let resolve!: (v: unknown) => void
+    actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+    await user.click(
+      within(panel).getByRole('button', { name: 'Save mine anyway' }),
+    )
+    expect(lastArgs()).toMatchObject({ p_expected_version: 3 })
+    expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+    await act(async () =>
+      resolve(
+        saved({
+          amount_minor: '2000',
+          group_amount_minor: '2800',
+          fx_rate: '1.4',
+          fx_quote_ccy: 'USD',
+          fx_epoch: 0,
+          effective_group_amount_minor: '2800',
+          version: 4,
+          shares: [ALEX, BEN].map((member_id) => ({
+            member_id,
+            share_minor: '1000',
+            owed_minor: '1400',
+          })),
+        }),
+      ),
+    )
+    // Compared with what the panel said, not the first preview ($25.00).
+    await waitFor(() =>
+      expect(
+        document.querySelector('p.sr-only[aria-live="polite"][aria-atomic]'),
+      ).toHaveTextContent('Saved changes to Museum!, €20.00 (≈ $28.00).'),
+    )
+  })
+
+  /*
+   * #173 review: the group's currency changing under an open editor, ×
+   * what the draft holds, × the split. Every case asserts the preview, the
+   * optimistic balances (before and after the answer), the announcement
+   * and the wire payload, against values worked out here by hand: the
+   * rebases are USD→EUR at 0.9 and back at 1.2 (nonreciprocal: a round
+   * trip composes 1.08, not 1).
+   */
+  describe('the group currency changing mid-edit (#173)', () => {
+    type Change = 'none' | 'rebase' | 'round trip'
+    type Held =
+      'group currency' | 'own foreign kept' | 'typed rate' | 'switched'
+    type Ccy = 'USD' | 'EUR' | 'JPY' | 'GBP'
+    const TARGET: Record<Change, { ccy: Ccy; epoch: number }> = {
+      none: { ccy: 'USD', epoch: 0 },
+      rebase: { ccy: 'EUR', epoch: 1 },
+      'round trip': { ccy: 'USD', epoch: 2 },
+    }
+    const REBASES: Record<Change, RebaseStep[]> = {
+      none: [],
+      rebase: [{ epoch: 1, from: 'USD', to: 'EUR', rate: '0.9' }],
+      'round trip': [
+        { epoch: 2, from: 'EUR', to: 'USD', rate: '1.2' },
+        { epoch: 1, from: 'USD', to: 'EUR', rate: '0.9' },
+      ],
+    }
+    // The composed rate since epoch 0, as num/den.
+    const ONWARD: Record<Change, [bigint, bigint]> = {
+      none: [1n, 1n],
+      rebase: [9n, 10n],
+      'round trip': [27n, 25n],
+    }
+    const MARKET: Record<string, string> = {
+      'GBP>USD': '1.25',
+      'GBP>EUR': '1.15',
+      'JPY>USD': '0.0068',
+      'JPY>EUR': '0.0062',
+    }
+    const DIGITS: Record<Ccy, number> = { USD: 2, EUR: 2, GBP: 2, JPY: 0 }
+    const fmt = (minor: bigint, c: Ccy) =>
+      new Intl.NumberFormat('en-US', { style: 'currency', currency: c }).format(
+        Number(minor) / 10 ** DIGITS[c],
+      )
+    /** minor × a decimal rate, exact here by construction. */
+    const times = (minor: bigint, rate: string, from: Ccy, to: Ccy) => {
+      const [i, d = ''] = rate.split('.')
+      const num = minor * BigInt(i + d) * 10n ** BigInt(DIGITS[to])
+      const den = 10n ** BigInt(d.length + DIGITS[from])
+      expect(num % den).toBe(0n)
+      return num / den
+    }
+    const split = (total: bigint, w: readonly bigint[]) => {
+      const sum = w.reduce((a, b) => a + b)
+      return w.map((x) => {
+        expect((total * x) % sum).toBe(0n)
+        return (total * x) / sum
+      })
+    }
+
+    function scenario(change: Change, held: Held, type: 'equal' | 'exact') {
+      const target = TARGET[change]
+      const usd = held === 'group currency'
+      const own: Ccy = usd ? 'USD' : held === 'switched' ? 'GBP' : 'JPY'
+      const amount = usd ? 2000n : held === 'switched' ? 300000n : 3000n
+      const weights = type === 'equal' ? [1n, 1n] : usd ? [1n, 3n] : [1n, 2n]
+      // The row as opened: USD $20.00, or ¥3,000 at 0.007 = $21.00, epoch 0.
+      const opened = usd ? 2000n : 2100n
+      const [on, od] = ONWARD[change]
+      // After the rebase, the snapshot composes it (USD in a USD group:
+      // identity, whatever the epoch).
+      const now = usd && target.ccy === 'USD' ? opened : (opened * on) / od
+      // What the save does.
+      const typed =
+        held === 'typed rate'
+          ? change === 'rebase'
+            ? '0.006'
+            : '0.008'
+          : undefined
+      let stored: { g: bigint; quote: Ccy; epoch: number }
+      let g: bigint
+      if (held === 'group currency' && target.ccy === 'USD') {
+        g = amount
+        stored = { g, quote: target.ccy, epoch: target.epoch }
+      } else if (held === 'group currency' || held === 'own foreign kept') {
+        // Unchanged currency, no typed rate: the saved rate and epoch kept.
+        stored = { g: opened, quote: 'USD', epoch: 0 }
+        g = (opened * on) / od
+      } else {
+        const rate = typed ?? MARKET[`GBP>${target.ccy}`]!
+        g = times(amount, rate, own, target.ccy)
+        stored = { g, quote: target.ccy, epoch: target.epoch }
+      }
+      const owed = split(g, weights)
+      const storedOwed = split(stored.g, weights)
+      const inputs =
+        type === 'equal'
+          ? undefined
+          : usd
+            ? ['5.00', '15.00']
+            : ['1000', '2000']
+      const wireValues =
+        type === 'equal'
+          ? undefined
+          : usd
+            ? ['500', '1500']
+            : held === 'switched'
+              ? ['100000', '200000']
+              : ['1000', '2000']
+      const row = (groupAmount: bigint, split: readonly bigint[]) =>
+        expense(30, 'Dinner', ALEX, 0n, {
+          currency: usd ? 'USD' : 'JPY',
+          amount: usd ? 2000n : 3000n,
+          groupAmount,
+          fxRate: usd ? '1' : '0.007',
+          fxQuote: 'USD',
+          fxEpoch: 0,
+          fx: { source: 'market', providerTs: null, staleAtSave: false },
+          splitType: type,
+          splits: [ALEX, BEN].map((memberId, i) => ({
+            expenseId: id(30),
+            memberId,
+            share: split[i]!,
+            owed: split[i]!,
+            ...(inputs && { inputValue: inputs[i]! }),
+          })),
+        })
+      const openedSplit = split(opened, weights)
+      return {
+        target,
+        own,
+        typed,
+        before: row(opened, openedSplit),
+        after: row(now, split(now, weights)),
+        preview: own === target.ccy ? null : `≈ ${fmt(g, target.ccy)}`,
+        balance: fmt(g - owed[0]!, target.ccy),
+        announce:
+          `Saved changes to Dinner!, ${fmt(amount, own)}` +
+          (own === target.ccy ? '.' : ` (≈ ${fmt(g, target.ccy)}).`),
+        wire: {
+          p_currency: own,
+          p_amount_minor: String(amount),
+          p_split_type: type,
+          ...(wireValues && { p_split_values: wireValues }),
+        },
+        result: {
+          expense_id: id(30),
+          replayed: false,
+          ledger_revision: '8',
+          currency: own,
+          amount_minor: String(amount),
+          group_amount_minor: String(stored.g),
+          fx_rate:
+            own === target.ccy && stored.epoch === target.epoch
+              ? '1'
+              : held === 'group currency' || held === 'own foreign kept'
+                ? usd
+                  ? '1'
+                  : '0.007'
+                : (typed ?? MARKET[`GBP>${target.ccy}`]!),
+          fx_source: typed ? 'manual' : 'market',
+          fx_provider_ts: null,
+          fx_stale_at_save: false,
+          fx_quote_ccy: stored.quote,
+          fx_epoch: stored.epoch,
+          effective_group_amount_minor: String(g),
+          version: 3,
+          shares: [ALEX, BEN].map((member_id, i) => ({
+            member_id,
+            share_minor: String(split(amount, weights)[i]),
+            owed_minor: String(storedOwed[i]),
+          })),
+        },
+      }
+    }
+
+    const CASES = (['none', 'rebase', 'round trip'] as const).flatMap(
+      (change) =>
+        (
+          [
+            'group currency',
+            'own foreign kept',
+            'typed rate',
+            'switched',
+          ] as const
+        ).flatMap((held) =>
+          (['equal', 'exact'] as const).map((type) => ({ change, held, type })),
+        ),
+    )
+
+    it.each(CASES)(
+      '$change × $held × $type',
+      async ({ change, held, type }) => {
+        const user = userEvent.setup()
+        const c = scenario(change, held, type)
+        fx.mockImplementation(async (from: string, to: string) => {
+          const rate = MARKET[`${from}>${to}`]
+          return rate ? pair(rate) : { status: 'ok', pair: null }
+        })
+        let resolve!: (v: unknown) => void
+        actions.update.mockReturnValue(new Promise((r) => (resolve = r)))
+        nav.search = `edit=${c.before.id}`
+        const { rerender } = render(
+          <Page activity={[c.before]} splitTypes={ALL} revision="5" />,
+        )
+        await user.type(within(sheet()).getByLabelText('Description'), '!')
+        const typeRate = async (rate: string) => {
+          let shown = true
+          try {
+            expect(rateInput()).toBeVisible()
+          } catch {
+            shown = false
+          }
+          if (!shown) {
+            await user.click(
+              within(sheet()).getByRole('button', { name: 'Edit rate' }),
+            )
+          }
+          await user.clear(rateInput())
+          await user.type(rateInput(), rate)
+        }
+        if (held === 'typed rate') await typeRate('0.008')
+        if (held === 'switched') await user.selectOptions(currency(), 'GBP')
+        if (change !== 'none') {
+          rerender(
+            <Page
+              activity={[c.after]}
+              splitTypes={ALL}
+              revision="6"
+              currency={c.target.ccy}
+              epoch={c.target.epoch}
+              rebases={REBASES[change]}
+            />,
+          )
+          const notice = await screen.findByRole('group', {
+            name: 'Currency changed',
+          })
+          expect(notice).toHaveTextContent(
+            `The group’s currency changed to ${c.target.ccy} while you were editing.`,
+          )
+          // Not saved before the review.
+          await user.click(
+            within(sheet()).getByRole('button', { name: 'Save changes' }),
+          )
+          expect(actions.update).not.toHaveBeenCalled()
+          expect(notice).toHaveFocus()
+          await user.click(
+            within(notice).getByRole('button', { name: 'Continue editing' }),
+          )
+          expect(
+            screen.queryByRole('group', { name: 'Currency changed' }),
+          ).toBeNull()
+          if (held === 'typed rate' && change === 'rebase') {
+            // The USD rate is never reused against EUR.
+            expect(rateInput()).toHaveValue('')
+            await typeRate('0.006')
+          }
+        }
+        if (c.preview) {
+          await waitFor(() => expect(sheet()).toHaveTextContent(c.preview!))
+        } else {
+          expect(sheet()).not.toHaveTextContent('≈')
+        }
+        await user.click(
+          within(sheet()).getByRole('button', { name: 'Save changes' }),
+        )
+        expect(actions.update).toHaveBeenCalledTimes(1)
+        expect(lastArgs()).toMatchObject(c.wire)
+        if (c.typed) expect(lastArgs().p_manual_rate).toBe(c.typed)
+        else expect(lastArgs()).not.toHaveProperty('p_manual_rate')
+        expect(yourBalance()).toHaveTextContent(c.balance)
+        await act(async () => resolve({ status: 'saved', result: c.result }))
+        await waitFor(() =>
+          expect(
+            document.querySelector(
+              'p.sr-only[aria-live="polite"][aria-atomic]',
+            ),
+          ).toHaveTextContent(c.announce),
+        )
+        // The answer's row, not the preview's: the same balances.
+        expect(yourBalance()).toHaveTextContent(c.balance)
+      },
+    )
   })
 })

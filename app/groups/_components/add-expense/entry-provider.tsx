@@ -447,7 +447,15 @@ function EntryState({
         field === 'splitInputs'
       )
         splitDefaulted.current = false
-      setDraft((d) => ({ ...d, [field]: value }))
+      setDraft((d) => ({
+        ...d,
+        [field]: value,
+        // A typed rate is for the group currency it was typed against
+        // (#165): a rebase meanwhile makes it stale, never reused.
+        ...(field === 'manualRate' && {
+          manualRateTo: latestCtx.current.currency,
+        }),
+      }))
       // The confirmation was about the draft as it was.
       setConfirmingNew(false)
       // Another currency (#12): a rate typed for the old one means nothing.

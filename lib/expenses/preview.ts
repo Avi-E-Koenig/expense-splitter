@@ -83,6 +83,37 @@ export function owedPreview(
   return members.map((m) => ({ memberId: m.id, minor: owed.get(m.id)! }))
 }
 
+/**
+ * Debts for a row kept at an earlier epoch (#20, #165): each member's
+ * debt in the stored currency (`stored`, allocated by the split's
+ * weights), then the composed total (`effective`, today's currency)
+ * allocated by those debts, as the read does (docs/fx.md §9 Zero-sum).
+ */
+export function composedOwedPreview(
+  draft: Draft,
+  ctx: EntryContext,
+  stored: bigint,
+  effective: bigint,
+): PreviewShare[] | null {
+  const owed = owedPreview(draft, ctx, stored)
+  if (!owed) return null
+  if (effective === 0n) return owed.map((o) => ({ ...o, minor: 0n }))
+  const order = new Map(ctx.members.map((m) => [m.id, m.order]))
+  const composed = allocate(
+    effective,
+    owed.map((o) => ({
+      id: o.memberId,
+      order: order.get(o.memberId) ?? 0,
+      weight: o.minor,
+    })),
+    draft.payerId,
+  )
+  return owed.map((o) => ({
+    memberId: o.memberId,
+    minor: composed.get(o.memberId)!,
+  }))
+}
+
 export interface ShareDifference {
   memberId: string
   previewed: bigint | null

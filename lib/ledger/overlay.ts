@@ -10,6 +10,9 @@
  * snapshot is at or past that revision.
  */
 import { applyFilters, type DashboardFilters } from '@/lib/dashboard/filters'
+import { allocate } from '@/lib/money/allocate'
+import { AllocationError } from '@/lib/money/types'
+import { isCurrencyCode } from '@/lib/money/currencies'
 import {
   newestFirst,
   type ActivityItem,
@@ -185,7 +188,13 @@ export function editedExpense(
      * the saved rate stays (its provenance with it); otherwise its source
      * is unknown until the server answers (no badge meanwhile).
      */
-    fx: { rate: string; quote: ExpenseItem['currency']; keep: boolean }
+    fx: {
+      rate: string
+      quote: ExpenseItem['currency']
+      /** The epoch the rate is against (#20). */
+      epoch?: number
+      keep: boolean
+    }
     description: string
     payerId: string
     occurredOn: string
@@ -209,6 +218,7 @@ export function editedExpense(
     groupAmount: edit.groupAmount,
     fxRate: edit.fx.rate,
     fxQuote: edit.fx.quote,
+    ...(edit.fx.epoch !== undefined && { fxEpoch: edit.fx.epoch }),
     splitType: edit.splitType,
     notes: edit.notes,
     category: edit.category,
@@ -220,5 +230,117 @@ export function editedExpense(
       inputValue:
         edit.splitType === 'equal' ? null : (edit.inputs[s.memberId] ?? null),
     })),
+  }
+}
+
+/** What confirmedExpense reads of update_expense's answer. */
+export interface ConfirmedEdit {
+  currency: string
+  amount_minor: string
+  group_amount_minor: string
+  fx_rate?: string
+  fx_source?: 'market' | 'manual' | 'seed'
+  fx_provider_ts?: string | null
+  fx_stale_at_save?: boolean
+  fx_quote_ccy?: string
+  fx_epoch?: number
+  effective_group_amount_minor?: string
+  shares: { member_id: string; share_minor: string; owed_minor: string }[]
+}
+
+/**
+ * The row as update_expense saved it (#165), from its answer: the rate,
+ * its provenance, quote currency and epoch, the amount in today's group
+ * currency and every share and debt. It replaces the optimistic row (built
+ * from the form's preview) until the snapshot catches up, so reopening the
+ * editor starts from what was saved. null when the answer can't rebuild
+ * it (an older database without the #20 fields, a share list that doesn't
+ * match): the expense then stays busy until the snapshot has it.
+ *
+ * Debts in today's currency: as saved at today's epoch; for a row kept at
+ * an earlier epoch, the composed total allocated by the stored debts
+ * (largest remainder, the payer, sort order, id), as the read does
+ * (docs/fx.md §9 Zero-sum).
+ */
+export function confirmedExpense(
+  next: ExpenseItem | null,
+  result: ConfirmedEdit,
+  group: {
+    currency: ExpenseItem['currency']
+    epoch: number
+    order: (memberId: string) => number
+  },
+): ExpenseItem | null {
+  if (!next) return null
+  const {
+    fx_rate: rate,
+    fx_source: source,
+    fx_quote_ccy: quote,
+    fx_epoch: epoch,
+    effective_group_amount_minor: effective,
+  } = result
+  if (
+    rate === undefined ||
+    source === undefined ||
+    quote === undefined ||
+    epoch === undefined ||
+    effective === undefined ||
+    !isCurrencyCode(result.currency) ||
+    !isCurrencyCode(quote)
+  ) {
+    return null
+  }
+  const byMember = new Map(result.shares.map((s) => [s.member_id, s]))
+  if (
+    byMember.size !== next.splits.length ||
+    !next.splits.every((s) => byMember.has(s.memberId))
+  ) {
+    return null
+  }
+  const total = BigInt(effective)
+  let owed: Map<string, bigint>
+  if (epoch === group.epoch) {
+    owed = new Map(
+      result.shares.map((s) => [s.member_id, BigInt(s.owed_minor)]),
+    )
+  } else if (total === 0n) {
+    owed = new Map(result.shares.map((s) => [s.member_id, 0n]))
+  } else {
+    try {
+      owed = allocate(
+        total,
+        result.shares.map((s) => ({
+          id: s.member_id,
+          order: group.order(s.member_id),
+          weight: BigInt(s.owed_minor),
+        })),
+        next.payerId,
+      )
+    } catch (error) {
+      if (error instanceof AllocationError) return null
+      throw error
+    }
+  }
+  return {
+    ...next,
+    currency: result.currency,
+    amount: BigInt(result.amount_minor),
+    groupAmount: total,
+    fxRate: rate,
+    fxQuote: quote,
+    fxEpoch: epoch,
+    fx: {
+      source,
+      providerTs: result.fx_provider_ts ?? null,
+      staleAtSave: result.fx_stale_at_save ?? false,
+    },
+    splits: next.splits.map((s) => {
+      const saved = byMember.get(s.memberId)!
+      return {
+        ...s,
+        share: BigInt(saved.share_minor),
+        owed: owed.get(s.memberId) ?? 0n,
+      }
+    }),
   }
 }

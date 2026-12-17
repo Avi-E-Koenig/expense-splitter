@@ -173,3 +173,69 @@ test('a write after the preview: the confirm is refused and the preview redone',
     section(page).getByText('The group’s currency is now EUR.'),
   ).toBeVisible()
 })
+
+test('a rebase under an open editor (#173): reviewed before any save, then composed into the new currency', async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ baseURL })
+  const page = await context.newPage()
+  await signInAs(context, baseURL, rebaser(3))
+  const group = rebaser(3).groups.grp_japan_2024!
+  const row = 'Izakaya dinner in Dotonbori'
+  const editor = page.getByRole('region', { name: 'Edit expense' })
+  await page.goto(`/groups/${group}`)
+  await expect(page).toHaveTitle(/Trip to Japan/)
+  await page.locator('summary', { hasText: row }).click()
+  await page.getByRole('button', { name: `Edit ${row}` }).click()
+  await expect(editor).toBeVisible()
+  await expect(editor.getByText(/Saved rate kept/)).toBeVisible()
+
+  // Meanwhile, in another tab: the group moves to EUR, and someone edits
+  // the same expense.
+  const other = await context.newPage()
+  await other.goto(`/groups/${group}/settings`)
+  await section(other).getByLabel('New currency').selectOption('EUR')
+  await section(other).getByRole('button', { name: 'Preview' }).click()
+  await section(other).getByRole('button', { name: 'Change to EUR' }).click()
+  await expect(
+    section(other).getByText('The group’s currency is now EUR.'),
+  ).toBeVisible()
+  await other.goto(`/groups/${group}`)
+  await other.locator('summary', { hasText: row }).click()
+  await other.getByRole('button', { name: `Edit ${row}` }).click()
+  const otherEditor = other.getByRole('region', { name: 'Edit expense' })
+  await otherEditor.getByLabel(/^Notes/).fill('Theirs')
+  await otherEditor.getByRole('button', { name: 'Save changes' }).click()
+  await expect(otherEditor).toBeHidden()
+  await other.close()
+
+  // Back in the first tab: the save conflicts, the page refreshes, and the
+  // rebase it brings is said before anything can be saved.
+  await editor.getByLabel('Description').fill(`${row}!`)
+  await editor.getByRole('button', { name: 'Save changes' }).click()
+  const notice = editor.getByRole('group', { name: 'Currency changed' })
+  await expect(notice).toBeVisible()
+  await expect(notice).toContainText(
+    'The group’s currency changed to EUR while you were editing.',
+  )
+  const conflict = editor.getByRole('group', { name: 'Conflicting change' })
+  await expect(conflict).toContainText(/Saving yours keeps their saved rate/)
+  await expect(conflict).toContainText(
+    /converted to EUR after a currency change/,
+  )
+  // axe's document-title check flakes while a sheet re-renders (#139).
+  await expect(page).toHaveTitle(/Trip to Japan/)
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+  expect(violations, 'rebase notice and conflict').toEqual([])
+  await conflict.getByRole('button', { name: 'Save mine anyway' }).click()
+  await expect(notice).toBeFocused()
+  await notice.getByRole('button', { name: 'Continue editing' }).click()
+  await expect(notice).toBeHidden()
+  // Composed into EUR: the ≈ preview is in euros.
+  await expect(editor.getByText(/≈ €/).first()).toBeVisible()
+  await conflict.getByRole('button', { name: 'Save mine anyway' }).click()
+  await expect(editor).toBeHidden()
+  await expect(page.locator('summary', { hasText: `${row}!` })).toBeVisible()
+  await context.close()
+})

@@ -10,13 +10,19 @@ import {
   draftFromRequest,
   firstErrorField,
   staleErrorFields,
+  staleManualRate,
   toRequest,
   validateDraft,
   type FieldErrors,
 } from '@/lib/expenses/draft'
-import { draftPreview, owedPreview } from '@/lib/expenses/preview'
+import {
+  composedOwedPreview,
+  draftPreview,
+  owedPreview,
+} from '@/lib/expenses/preview'
 import { rateView, type QuoteState, type RateView } from '@/lib/fx/quote'
 import { formatMoney } from '@/lib/money/format'
+import { formatRate } from '@/lib/fx/display'
 import {
   inputValueOfWire,
   SplitError,
@@ -43,10 +49,10 @@ import {
   keptRate,
   settledSince,
 } from '@/lib/ledger/edit-draft'
-import { editedExpense } from '@/lib/ledger/overlay'
+import { confirmedExpense, editedExpense } from '@/lib/ledger/overlay'
 import { money } from '@/lib/dashboard/present'
 import { useNumberLocale } from '@/lib/money/number-locale'
-import { isCurrencyCode } from '@/lib/money/currencies'
+import { isCurrencyCode, type CurrencyCode } from '@/lib/money/currencies'
 import { EntryApiProvider, type EntryApi } from '../add-expense/entry-provider'
 import { ExpenseForm } from '../add-expense/expense-form'
 import { useFxQuote } from '../fx/use-fx-quote'
@@ -232,7 +238,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     const stored = store.read(api.ctx.userId, api.ctx.groupId)
     if (!stored) return
-    const restored = draftFromRequest(saveArgsOf(stored.args), api.ctx)
+    const args = saveArgsOf(stored.args)
+    // Its own currency, explicit (#165): never the group's of a later day.
+    const restored: Draft = {
+      ...draftFromRequest(args, api.ctx),
+      ...(isCurrencyCode(args.p_currency) && { currency: args.p_currency }),
+    }
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after hydration */
     setSent({ args: stored.args, draft: restored })
     setDraft(restored)
@@ -246,6 +257,23 @@ function EditForm({ item }: { item: ExpenseItem }) {
   useEffect(() => {
     if (conflict) conflictRef.current?.focus()
   }, [conflict])
+
+  // The group’s currency as this draft was last reviewed against (#165).
+  // A rebase landing meanwhile (even a round trip back to the same code:
+  // the epoch moved) changes what every amount and rate means, and it
+  // doesn't bump the expense's version: the user reviews before saving.
+  const groupNow = {
+    currency: api.ctx.currency,
+    epoch: api.ctx.currencyEpoch ?? 0,
+  }
+  const [reviewed, setReviewed] = useState(groupNow)
+  const rebased =
+    reviewed.currency !== groupNow.currency || reviewed.epoch !== groupNow.epoch
+  const rebaseRef = useRef<HTMLDivElement>(null)
+  const [rebaseFocus, setRebaseFocus] = useState(0)
+  useEffect(() => {
+    if (rebaseFocus > 0) rebaseRef.current?.focus()
+  }, [rebaseFocus])
   useSheetRoom(ref, true)
 
   const latest = api.find(item.id)
@@ -285,17 +313,28 @@ function EditForm({ item }: { item: ExpenseItem }) {
     ) {
       return null
     }
-    // In the group currency (#165): the amount itself, or converted at the
-    // rate the form shows. Without one (the market pair not read yet, a
-    // saved rate against a former group currency) nothing is shown early.
+    // In today's group currency (#165): the amount itself, or converted
+    // as the form shows (a kept rate from an earlier epoch: composed).
+    // Without a conversion (the market pair not read yet) nothing is
+    // shown early.
     const foreign = view.kind === 'foreign'
     const amount = BigInt(args.p_amount_minor)
     const groupAmount = foreign ? view.converted : amount
-    if (groupAmount === null || (foreign && view.rate === null)) return null
-    const owed = foreign ? owedPreview(draft, ctx, groupAmount) : shares
+    if (groupAmount === null) return null
+    const composed =
+      foreign && view.status === 'kept' && view.rate === null
+        ? (view.stored ?? null)
+        : null
+    if (foreign && view.rate === null && composed === null) return null
+    const owed = !foreign
+      ? shares
+      : composed !== null
+        ? composedOwedPreview(draft, ctx, composed, groupAmount)
+        : owedPreview(draft, ctx, groupAmount)
     if (!owed || owed.some((o, i) => o.memberId !== shares[i]!.memberId)) {
       return null
     }
+    const kept = foreign && view.status === 'kept' ? view.kept : undefined
     const category = ctx.categories.find((c) => c.id === draft.categoryId)
     // From the values SENT (normalized: a blank went as 0, exact in minor
     // units), as the snapshot's input_value will hold them.
@@ -305,7 +344,12 @@ function EditForm({ item }: { item: ExpenseItem }) {
       const values = args.p_split_values ?? []
       try {
         args.p_participant_ids.forEach((id, i) => {
-          inputs[id] = inputValueOfWire(type, values[i] ?? '', ctx.currency)
+          // In the expense's own currency's scale (#165: JPY 500 is 500).
+          inputs[id] = inputValueOfWire(
+            type,
+            values[i] ?? '',
+            isCurrencyCode(args.p_currency) ? args.p_currency : ctx.currency,
+          )
         })
       } catch (error) {
         if (error instanceof SplitError) return null
@@ -316,16 +360,18 @@ function EditForm({ item }: { item: ExpenseItem }) {
       currency: draftCurrency(draft, ctx),
       amount,
       groupAmount,
-      fx: foreign
+      fx: kept
         ? {
-            rate: view.rate!,
-            quote: ctx.currency,
-            keep: view.status === 'kept',
+            rate: kept.rate,
+            quote: kept.quote,
+            ...(base.fxEpoch !== undefined && { epoch: base.fxEpoch }),
+            keep: true,
           }
         : {
-            rate: '1',
+            rate: foreign ? view.rate! : '1',
             quote: ctx.currency,
-            keep: base.currency === ctx.currency,
+            epoch: ctx.currencyEpoch ?? 0,
+            keep: !foreign && base.currency === ctx.currency,
           },
       description: args.p_description,
       payerId: args.p_payer_member_id,
@@ -363,14 +409,16 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setConflict(null)
     setSent({ args, draft })
     store.write({ userId: ctx.userId, args, sentAt: new Date().toISOString() })
-    api.applyEdit(args.p_request_id, item.id, optimisticRow(args, view))
-    // What the preview converted to, against the group's currency now (a
-    // saved rate against a former one has none, nor has the retry of a
-    // stored request: nothing to compare).
-    const previewed =
-      !retry && view.kind === 'foreign' && view.rate !== null
-        ? view.converted
-        : null
+    const next = optimisticRow(args, view)
+    api.applyEdit(args.p_request_id, item.id, next)
+    // What the preview converted to in today's group currency (the retry
+    // of a stored request has none: nothing to compare).
+    const previewed = !retry && view.kind === 'foreign' ? view.converted : null
+    const group = {
+      currency: ctx.currency,
+      epoch: ctx.currencyEpoch ?? 0,
+      order: (id: string) => ctx.members.find((m) => m.id === id)?.order ?? 0,
+    }
     api.announce('Saving changes…')
     let outcome: Awaited<ReturnType<typeof updateExpenseAction>>
     try {
@@ -387,10 +435,21 @@ function EditForm({ item }: { item: ExpenseItem }) {
     if (settled) store.clear(ctx.userId, ctx.groupId, args.p_request_id)
     // The row and the balances: the saved change stays until the snapshot
     // has it; any failure goes back to the server's.
+    // A save replaces the preview's row with the one the server answered
+    // (#165): its rate, debts and amounts, not the preview's.
     api.settle(
       args.p_request_id,
       outcome.status === 'saved' ? outcome.result.ledger_revision : null,
       outcome.status === 'saved' ? outcome.result.version : undefined,
+      ...(outcome.status === 'saved'
+        ? [
+            // Saved at an epoch this page hasn't seen (a rebase in another
+            // tab): its amounts are in a currency the page can't name yet.
+            unseenEpoch(outcome.result)
+              ? null
+              : confirmedExpense(next, outcome.result, group),
+          ]
+        : []),
     )
     // Closed, or another editor opened meanwhile: this one is done. The
     // answer is announced; nothing is closed or focused from here.
@@ -449,26 +508,76 @@ function EditForm({ item }: { item: ExpenseItem }) {
    * currency, and, as when adding (docs/fx.md §7, story 73), what the
    * conversion came to when it differs from the preview.
    */
+  /** The answer is at a later epoch than this page's snapshot (#173). */
+  function unseenEpoch(result: { fx_epoch?: number }): boolean {
+    return (
+      result.fx_epoch !== undefined &&
+      result.fx_epoch > (ctx.currencyEpoch ?? 0)
+    )
+  }
+
   function savedText(
     args: UpdateExpenseArgs,
-    result: { amount_minor: string; group_amount_minor: string },
+    result: {
+      amount_minor: string
+      group_amount_minor: string
+      effective_group_amount_minor?: string
+      fx_quote_ccy?: string
+      fx_epoch?: number
+    },
     previewed: bigint | null,
   ): string {
     const own = isCurrencyCode(args.p_currency) ? args.p_currency : ctx.currency
     const original = money(BigInt(result.amount_minor), own, locale)
-    if (own === ctx.currency || previewed === null) {
+    // In today's group currency: the answer's effective amount (#20); an
+    // older database's stored one only when it is against today's.
+    const current = unseenEpoch(result)
+      ? null
+      : (result.effective_group_amount_minor ??
+        ((result.fx_quote_ccy ?? ctx.currency) === ctx.currency
+          ? result.group_amount_minor
+          : null))
+    if (own === ctx.currency || current === null) {
       return `Saved changes to ${args.p_description}, ${original}.`
     }
-    const saved = BigInt(result.group_amount_minor)
+    const saved = BigInt(current)
     const converted = formatMoney(saved, ctx.currency, locale)
     const text = `Saved changes to ${args.p_description}, ${original} (≈ ${converted}).`
-    return saved === previewed
+    return previewed === null || saved === previewed
       ? text
       : `${text} Saved at the current rate: ${converted} (the preview said ${formatMoney(previewed, ctx.currency, locale)}).`
   }
 
+  /** The group’s currency moved under the draft: review it first. */
+  function holdForReview(): boolean {
+    if (!rebased) return false
+    setRebaseFocus((n) => n + 1)
+    api.announce(`Not saved. ${rebaseText(groupNow.currency)}`)
+    return true
+  }
+
+  /**
+   * "Review done": the draft now reads against today's currency. A typed
+   * rate for the old one is dropped (never reused against the new), and
+   * the version being edited is re-read: a rebase moves its converted
+   * amounts without bumping its version.
+   */
+  function reviewRebase() {
+    if (inFlight.current) return
+    setReviewed(groupNow)
+    setDraft((d) =>
+      staleManualRate(d, api.ctx)
+        ? { ...d, manualRate: '', manualRateTo: undefined }
+        : d,
+    )
+    setErrors((e) => (e.rate ? { ...e, rate: undefined } : e))
+    if (latest && latest.version === base.version) setBase(latest)
+    setFocusRequest((r) => ({ field: 'amount', seq: (r?.seq ?? 0) + 1 }))
+  }
+
   function submit() {
     if (inFlight.current) return
+    if (holdForReview()) return
     // Pick a side of the conflict first: the panel says what each does.
     if (conflict) {
       conflictRef.current?.focus()
@@ -497,6 +606,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
 
   function saveMineAnyway() {
     if (!refreshed || !latest || inFlight.current) return
+    if (holdForReview()) return
     setBase(latest)
     setExpected(latest.version)
     // Saved over THEIR version: its rate is what an unchanged currency
@@ -549,11 +659,19 @@ function EditForm({ item }: { item: ExpenseItem }) {
     setField: (field, value) => {
       if (inFlight.current) return
       // Another currency (#165): a rate typed for the old one means
-      // nothing, and the saved one is kept only for its own currency.
+      // nothing, and the saved one is kept only for its own currency. The
+      // currency stays explicit (the form says "none" for the group's),
+      // so a rebase can't move it; a typed rate is bound to the group
+      // currency it was typed against.
       setDraft((d) => ({
         ...d,
         [field]: value,
-        ...(field === 'currency' && { manualRate: '' }),
+        ...(field === 'currency' && {
+          currency: (value as Draft['currency']) ?? ctx.currency,
+          manualRate: '',
+          manualRateTo: undefined,
+        }),
+        ...(field === 'manualRate' && { manualRateTo: ctx.currency }),
       }))
       const stale = staleErrorFields(field)
       setErrors((e) =>
@@ -600,6 +718,18 @@ function EditForm({ item }: { item: ExpenseItem }) {
   }
 
   const later = settledSince(base, api.snapshot)
+  // What "Save mine anyway" will apply over THEIR version (#165): with no
+  // typed rate in the same currency, their saved rate, which the table
+  // can't show as a difference.
+  const applied =
+    refreshed && latest
+      ? appliedRateText(
+          editRateView(draft, ctx, latest, quote),
+          draftCurrency(draft, ctx),
+          ctx.currency,
+          locale,
+        )
+      : null
   const changes =
     refreshed && latest ? conflictChanges(latest, draft, api.ctx, locale) : []
 
@@ -637,6 +767,25 @@ function EditForm({ item }: { item: ExpenseItem }) {
           recorded after this expense. Saving changes recomputes balances, so
           they may no longer square things up.
         </p>
+      )}
+      {rebased && (
+        <div
+          ref={rebaseRef}
+          tabIndex={-1}
+          role="group"
+          aria-label="Currency changed"
+          className="mb-4 space-y-3 rounded-md border border-warning p-3 text-sm"
+        >
+          <p>{rebaseText(groupNow.currency)}</p>
+          <button
+            type="button"
+            onClick={reviewRebase}
+            disabled={saving}
+            className="min-h-11 rounded-md border border-border px-4 font-semibold"
+          >
+            Continue editing
+          </button>
+        </div>
       )}
       {conflict && (
         <div
@@ -705,6 +854,7 @@ function EditForm({ item }: { item: ExpenseItem }) {
               ) : (
                 <p>Their version already matches yours.</p>
               )}
+              {applied && <p data-applied-rate>{applied}</p>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -746,4 +896,48 @@ function iconFor(
     if (a.category?.name === name) return a.category.icon
   }
   return 'ellipsis'
+}
+
+/** The review notice after a rebase landed under an open editor (#165). */
+function rebaseText(currency: string): string {
+  return `The group’s currency changed to ${currency} while you were editing. Check the amount and the rate before saving.`
+}
+
+/**
+ * The rate saving would apply, and the amount it comes to, said before a
+ * conflict's "Save mine anyway" (#165). null for the group's currency.
+ */
+function appliedRateText(
+  view: RateView,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  locale: string,
+): string | null {
+  if (view.kind === 'identity') return null
+  const rate = (r: string, quote: CurrencyCode) => {
+    try {
+      return formatRate(from, quote, r, locale)
+    } catch {
+      return `1 ${from} = ${r} ${quote}`
+    }
+  }
+  const about =
+    view.converted !== null
+      ? ` (≈ ${formatMoney(view.converted, to, locale)})`
+      : ''
+  if (view.status === 'kept' && view.kept) {
+    const k = view.kept
+    const onward =
+      view.rate === null ? `, converted to ${to} after a currency change` : ''
+    return `Saving yours keeps their saved rate, ${rate(k.rate, k.quote)}${onward}${about}.`
+  }
+  if (view.manual?.canonical) {
+    return `Saving yours uses your rate, ${rate(view.manual.canonical, to)}${about}.`
+  }
+  if (view.rate !== null) {
+    return `Saving yours uses the market rate, ${rate(view.rate, to)}${about}.`
+  }
+  return view.status === 'missing'
+    ? 'There is no market rate for this currency: enter a rate before saving yours.'
+    : 'Saving yours uses the market rate when it saves.'
 }

@@ -72,7 +72,7 @@ const SPLITTERS = 3
 /** One per test in dashboard-fx.spec.ts (#12). */
 const FXERS = 10
 /** #20's currency-change spec: each test rebases its own guest's group. */
-const REBASERS = 3
+const REBASERS = 4
 
 const fill = (prefix: string, length: number) =>
   (prefix + ' ' + 'W'.repeat(length)).slice(0, length)
