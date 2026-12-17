@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { obj, recordOf, str, unknownValue, valid, type Check } from '../body'
+import { authSession, recordOf, unknownValue, valid, type Check } from '../body'
 import { assertLocalApiUrl } from './local-url'
 
 /**
@@ -50,12 +50,10 @@ function describe(res: ApiResult): string {
   return `HTTP ${res.status}, ${String(b?.error_code ?? b?.code ?? 'no error code')}`
 }
 
-const isSession = obj({ access_token: str, user: obj({ id: str }) })
-
 function session(res: ApiResult, anonymous: boolean): User {
   if (res.status !== 200) throw new Error(`no session: ${describe(res)}`)
   // valid() names the field, never its value: this body holds tokens.
-  const b = valid('session', res.body, isSession)
+  const b = valid('session', res.body, authSession)
   return { id: b.user.id, token: b.access_token, anonymous }
 }
 

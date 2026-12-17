@@ -1,4 +1,14 @@
-import { arrayOf, body, nullable, num, obj, optional, str, valid } from './body'
+import {
+  arrayOf,
+  authSession,
+  body,
+  nullable,
+  num,
+  obj,
+  optional,
+  str,
+  valid,
+} from './body'
 
 const preview = obj({
   rate: str,
@@ -56,8 +66,42 @@ describe('body', () => {
   it('rejects an unexpected status before looking at the body', () => {
     const res = { status: 400, body: { code: 'P0001', message: 'no' } }
     expect(() => body('ok', res, preview)).toThrow(
-      'ok: HTTP 400, expected 200: {"code":"P0001","message":"no"}',
+      new Error('ok: HTTP 400, expected 200: P0001 no'),
     )
+  })
+
+  it('an unexpected status shows only a string code and message', () => {
+    const secret = 'eyJ-secret-token'
+    for (const b of [
+      { code: 'P0001', access_token: secret, details: secret },
+      { code: 7, message: { token: secret } },
+      secret,
+      [secret],
+      null,
+    ]) {
+      const res = { status: 500, body: b }
+      let message = ''
+      try {
+        body('ok', res, preview)
+      } catch (e) {
+        message = (e as Error).message
+      }
+      expect(message).toMatch(/^ok: HTTP 500, expected 200/)
+      expect(message).not.toContain(secret)
+    }
+  })
+
+  it('authSession needs a non-empty token and user id', () => {
+    const ok = { access_token: 't', user: { id: 'u' } }
+    expect(authSession(ok)).toBe(true)
+    for (const [bad, problem] of [
+      [{ ...ok, access_token: '' }, 'body.access_token is an empty string'],
+      [{ ...ok, user: { id: '' } }, 'body.user.id is an empty string'],
+    ] as const) {
+      expect(() => valid('session', bad, authSession)).toThrow(
+        new Error(`session: malformed response: ${problem}`),
+      )
+    }
   })
 
   it('valid() narrows a bare value', () => {

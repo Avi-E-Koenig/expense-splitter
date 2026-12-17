@@ -46,6 +46,11 @@ export const str = primitive<string>('string')
 export const num = primitive<number>('number')
 export const bool = primitive<boolean>('boolean')
 
+/** A string with something in it (ids, tokens). */
+export const nonEmptyStr = check<string>((value, path) =>
+  value === '' ? `${path} is an empty string` : str.problem(value, path),
+)
+
 /** Any JSON value; for fields a test only passes along or compares whole. */
 export const unknownValue = check<unknown>(() => null)
 
@@ -129,9 +134,10 @@ export function both<A, B>(a: Check<A>, b: Check<B>): Check<A & B> {
 
 /**
  * The body of a response `helper` received, checked against `shape`.
- * Throws, naming `helper`, if the status isn't `status` (the body is shown:
- * these are RPC bodies, not auth responses) or if the body doesn't match
- * (only the path and type are shown).
+ * Throws, naming `helper`, if the status isn't `status` (with only the
+ * error's string `code` and `message`, as PostgREST sends them) or if the
+ * body doesn't match (only the path and type). No other part of a body is
+ * ever shown: some hold tokens.
  */
 export function body<T>(
   helper: string,
@@ -140,11 +146,23 @@ export function body<T>(
   status = 200,
 ): T {
   if (res.status !== status) {
+    const error = errorText(res.body)
     throw new Error(
-      `${helper}: HTTP ${res.status}, expected ${status}: ${JSON.stringify(res.body)}`,
+      `${helper}: HTTP ${res.status}, expected ${status}${error ? `: ${error}` : ''}`,
     )
   }
   return valid(helper, res.body, shape)
+}
+
+/** A Postgres error's string `code` and `message`; nothing else. */
+function errorText(value: unknown): string {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return ''
+  }
+  return ['code', 'message']
+    .map((k) => (value as Record<string, unknown>)[k])
+    .filter((v): v is string => typeof v === 'string')
+    .join(' ')
 }
 
 /** `value` checked against `shape`, or an error naming `helper`. */
@@ -171,6 +189,12 @@ export const recordedSettlement = obj({ settlement_id: str })
 
 /** create_category: the category's id. */
 export const createdCategory = obj({ category_id: str })
+
+/** A GoTrue session (sign-up, token): only what test/db/api.ts reads. */
+export const authSession = obj({
+  access_token: nonEmptyStr,
+  user: obj({ id: nonEmptyStr }),
+})
 
 /** seed_guest: one row per FM sample group. */
 export const seededGroups = arrayOf(obj({ group_id: str, sample_id: str }))
