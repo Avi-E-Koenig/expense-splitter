@@ -102,7 +102,24 @@ async function call(
       return rebaseOutcomeOfError({ message: 'SESSION_CHANGED' }, 409)
     }
     const { data, error, status } = await supabase.rpc(rpc, args as never)
-    if (error) return rebaseOutcomeOfError(error, status)
+    if (error) {
+      const outcome = rebaseOutcomeOfError(error, status)
+      if (outcome.status === 'rejected' && rpc === 'preview_currency_rebase') {
+        // The group as it is now (RLS: members only), so the form asks
+        // for a rate from the current currency, not the page's.
+        const { data: g } = await supabase
+          .from('groups')
+          .select('default_currency')
+          .eq('id', groupId)
+          .maybeSingle()
+        const from = (g as { default_currency?: unknown } | null)
+          ?.default_currency
+        if (typeof from === 'string' && isCurrencyCode(from)) {
+          return { ...outcome, from }
+        }
+      }
+      return outcome
+    }
     const plan = parseRebasePlan(data)
     if (!plan) return { status: 'unknown' }
     if (rpc === 'rebase_group_currency') {

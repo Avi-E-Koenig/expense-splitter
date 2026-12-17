@@ -21,6 +21,10 @@ function signed(n: bigint, currency: CurrencyCode, locale: string): string {
   return `${sign}${money(n, currency, locale)}`
 }
 
+type ManualRate = { from: CurrencyCode; to: CurrencyCode; text: string }
+type OpenRequest = { id: string; key: string; epoch: number }
+type FocusTarget = 'rate' | 'preview' | 'done' | 'error'
+
 /**
  * The owner's currency change once the group has money (#20, docs/fx.md
  * §9): pick a currency, preview (one rate, every member's balance now and
@@ -54,12 +58,23 @@ export function CurrencyRebase({
   const id = useId()
   const fid = (f: string) => `${id}-${f}`
   const router = useRouter()
-  const choices = SUPPORTED_CURRENCIES.filter((c) => c !== currency)
+  // The group's currency as last known: the page's, or newer from the
+  // server (a preview, or a refusal that read the group again).
+  const [source, setSource] = useState<CurrencyCode>(currency)
+  const [seenProp, setSeenProp] = useState(currency)
+  if (seenProp !== currency) {
+    setSeenProp(currency)
+    setSource(currency)
+  }
+  const choices = SUPPORTED_CURRENCIES.filter((c) => c !== source)
   const [picked, setPicked] = useState<CurrencyCode>(choices[0]!)
   // After a change the group's currency may be the one still picked.
-  const target = picked === currency ? choices[0]! : picked
-  const [manual, setManual] = useState('')
-  const [manualOpen, setManualOpen] = useState(false)
+  const target = picked === source ? choices[0]! : picked
+  // A typed rate belongs to one pair: it is dropped whenever the group's
+  // currency or the target is no longer that pair (GPT #150, item 1).
+  const [typed, setTyped] = useState<ManualRate | null>(null)
+  const manual =
+    typed && typed.from === source && typed.to === target ? typed : null
   const [manualRequired, setManualRequired] = useState(false)
   const [plan, setPlan] = useState<{ plan: RebasePlan; at: Date } | null>(null)
   const [busy, setBusy] = useState<'preview' | 'confirm' | null>(null)
@@ -67,15 +82,30 @@ export function CurrencyRebase({
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [announce, setAnnounce] = useState('')
   const [done, setDone] = useState<string | null>(null)
-  const openRequest = useRef<string | null>(null)
+  // An unconfirmed confirm: its id, the exact arguments it carried and the
+  // epoch it was for. Only an identical retry reuses the id; any other
+  // confirm needs a preview made since, which tells whether it landed.
+  const openRequest = useRef<OpenRequest | null>(null)
   const rateInput = useRef<HTMLInputElement>(null)
-  const confirmButton = useRef<HTMLButtonElement>(null)
-  // Focus the rate input once it is rendered (it may appear with the
-  // refusal that asks for it).
-  const [focusRate, setFocusRate] = useState(0)
+  const previewHeading = useRef<HTMLHeadingElement>(null)
+  const doneLine = useRef<HTMLParagraphElement>(null)
+  const errorLine = useRef<HTMLParagraphElement>(null)
+  // Focus moves after the render that shows its target.
+  const [focus, setFocus] = useState<{ to: FocusTarget; n: number } | null>(
+    null,
+  )
+  const moveFocus = (to: FocusTarget) =>
+    setFocus((f) => ({ to, n: (f?.n ?? 0) + 1 }))
   useEffect(() => {
-    if (focusRate > 0) rateInput.current?.focus()
-  }, [focusRate])
+    if (!focus) return
+    const el = {
+      rate: rateInput,
+      preview: previewHeading,
+      done: doneLine,
+      error: errorLine,
+    }[focus.to].current
+    el?.focus()
+  }, [focus])
 
   const exhausted = rebasesUsed >= REBASE_CAP
   const name = (memberId: string) =>
@@ -88,21 +118,26 @@ export function CurrencyRebase({
     setAnnounce('')
   }
 
-  async function preview(opts: { manual?: string | null; note?: string } = {}) {
-    const typed =
-      opts.manual !== undefined
-        ? opts.manual
-        : manualOpen
-          ? manual.trim()
-          : null
-    if (manualOpen && typed === '') {
-      setRefusal({
+  function openRate(from: CurrencyCode, to: CurrencyCode) {
+    setTyped({ from, to, text: '' })
+  }
+
+  function refuse(outcome: RebaseRejection) {
+    setRefusal(outcome)
+    moveFocus(outcome.rateField ? 'rate' : 'error')
+  }
+
+  async function preview(
+    opts: { manual?: null; note?: string; focusPreview?: boolean } = {},
+  ): Promise<void> {
+    const rate = opts.manual === null ? null : manual
+    if (rate && rate.text.trim() === '') {
+      refuse({
         status: 'rejected',
         code: 'RATE_EMPTY',
         rateField: true,
         message: 'Enter a rate.',
       })
-      rateInput.current?.focus()
       return
     }
     setBusy('preview')
@@ -113,7 +148,7 @@ export function CurrencyRebase({
       outcome = await previewRebaseAction(userId, {
         p_group_id: groupId,
         p_currency: target,
-        p_manual_rate: typed || null,
+        p_manual_rate: rate ? rate.text.trim() : null,
       })
     } catch {
       outcome = { status: 'unknown' }
@@ -121,24 +156,48 @@ export function CurrencyRebase({
     setBusy(null)
     if (outcome.status === 'ok') {
       const p = outcome.plan
+      if (p.from !== source) setSource(p.from)
+      if (rate && p.from !== rate.from) {
+        // The group moved since the rate was typed: it was for another
+        // pair. Ask again, for the group's currency now.
+        setPlan(null)
+        setTyped({ from: p.from, to: p.to, text: '' })
+        refuse({
+          status: 'rejected',
+          code: 'RATE_FOR_OTHER_PAIR',
+          rateField: true,
+          message: `The group’s currency is now ${p.from}. Enter the rate from ${p.from} again.`,
+        })
+        return
+      }
+      const open = openRequest.current
+      if (open) {
+        // A preview after an unconfirmed confirm settles it: a later epoch
+        // means it landed; the same one means it did not (and if it still
+        // lands, this preview's revision makes the next confirm stale).
+        openRequest.current = null
+        if (p.epoch > open.epoch) {
+          setDone(
+            `Your earlier change went through: the group’s currency is ${p.from}.`,
+          )
+          router.refresh()
+        }
+      }
       setPlan({ plan: p, at: new Date() })
-      const reopened = p.balances.filter((b) => b.reopened).length
       setAnnounce(
         [
           opts.note,
           `Preview ready: ${formatRate(p.from, p.to, p.rate, locale)}.`,
-          reopened > 0
-            ? `Rounding reopens ${reopened} settled ${reopened === 1 ? 'balance' : 'balances'}.`
-            : '',
         ]
           .filter(Boolean)
           .join(' '),
       )
+      if (opts.focusPreview) moveFocus('preview')
       return
     }
     setPlan(null)
     if (outcome.status === 'unknown') {
-      setRefusal({
+      refuse({
         status: 'rejected',
         code: 'UNKNOWN',
         message:
@@ -146,31 +205,51 @@ export function CurrencyRebase({
       })
       return
     }
+    const from = outcome.from ?? source
+    if (from !== source) setSource(from)
+    if (outcome.code === 'MANUAL_RATE_NOT_ALLOWED') {
+      // A fresh market rate exists now: drop the typed one and show it.
+      setTyped(null)
+      setManualRequired(false)
+      return preview({
+        manual: null,
+        note: outcome.message,
+        focusPreview: true,
+      })
+    }
     if (outcome.code === 'FX_RATE_REQUIRED') {
       setManualRequired(true)
-      setManualOpen(true)
-      setFocusRate((n) => n + 1)
+      if (!rate || rate.from !== from) openRate(from, target)
     }
-    setRefusal(outcome)
+    refuse(outcome)
   }
 
   async function confirm() {
     if (!plan) return
     const p = plan.plan
-    const requestId = openRequest.current ?? crypto.randomUUID()
-    openRequest.current = requestId
+    const args = {
+      p_group_id: groupId,
+      p_currency: p.to,
+      p_expected_revision: p.ledgerRevision,
+      p_snapshot_id: p.source === 'market' ? p.snapshotId : null,
+      p_manual_rate: p.source === 'manual' ? p.rate : null,
+    }
+    const key = JSON.stringify(args)
+    const open = openRequest.current
+    if (open && open.key !== key) {
+      // Not the unconfirmed confirm: find out what became of it first.
+      return preview({ focusPreview: true })
+    }
+    const requestId = open?.id ?? crypto.randomUUID()
+    openRequest.current = { id: requestId, key, epoch: p.epoch }
     setBusy('confirm')
     setRefusal(null)
     setUnconfirmed(false)
     let outcome: RebaseOutcome
     try {
       outcome = await confirmRebaseAction(userId, {
-        p_group_id: groupId,
+        ...args,
         p_request_id: requestId,
-        p_currency: p.to,
-        p_expected_revision: p.ledgerRevision,
-        p_snapshot_id: p.source === 'market' ? p.snapshotId : null,
-        p_manual_rate: p.source === 'manual' ? p.rate : null,
       })
     } catch {
       outcome = { status: 'unknown' }
@@ -179,30 +258,36 @@ export function CurrencyRebase({
     if (rebaseSettles(outcome)) openRequest.current = null
     if (outcome.status === 'ok') {
       setPlan(null)
-      setManual('')
-      setManualOpen(false)
+      setTyped(null)
       setManualRequired(false)
       setAnnounce('')
+      setSource(p.to)
       setDone(`The group’s currency is now ${p.to}.`)
+      moveFocus('done')
       router.refresh()
       return
     }
     if (outcome.status === 'unknown') {
       setUnconfirmed(true)
+      moveFocus('error')
       return
     }
-    if (outcome.code === 'REBASE_PREVIEW_STALE') {
-      await preview({ note: outcome.message })
-      return
-    }
-    if (outcome.code === 'MANUAL_RATE_NOT_ALLOWED') {
-      setManual('')
-      setManualOpen(false)
+    if (
+      outcome.code === 'REBASE_PREVIEW_STALE' ||
+      outcome.code === 'MANUAL_RATE_NOT_ALLOWED'
+    ) {
+      // Re-read the group and preview the market rate; a typed rate was
+      // for the pair as it was and is not sent again.
+      setTyped(null)
       setManualRequired(false)
-      await preview({ manual: null, note: outcome.message })
-      return
+      router.refresh()
+      return preview({
+        manual: null,
+        note: outcome.message,
+        focusPreview: true,
+      })
     }
-    setRefusal(outcome)
+    refuse(outcome)
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -214,8 +299,13 @@ export function CurrencyRebase({
   const reopened = p ? p.balances.filter((b) => b.reopened) : []
   const rateError = refusal?.rateField ? refusal.message : undefined
   const formError = refusal && !refusal.rateField ? refusal.message : undefined
+  const manualOpen = manual !== null
   const canTypeRate =
     manualRequired || manualOpen || (p?.source === 'market' && p.stale)
+  const reopenedText =
+    p && reopened.length > 0
+      ? `Rounding reopens ${reopened.length} settled ${reopened.length === 1 ? 'balance' : 'balances'}: ${reopened.map((b) => name(b.memberId)).join(', ')}. They will owe or be owed a small amount after the change. You can still change the currency.`
+      : ''
 
   return (
     <section aria-labelledby={fid('title')} className={card}>
@@ -244,8 +334,7 @@ export function CurrencyRebase({
               disabled={busy !== null}
               onChange={(e) => {
                 setPicked(e.target.value as CurrencyCode)
-                setManual('')
-                setManualOpen(false)
+                setTyped(null)
                 setManualRequired(false)
                 changed()
               }}
@@ -263,15 +352,15 @@ export function CurrencyRebase({
             </select>
           </div>
 
-          {canTypeRate && manualOpen && (
+          {canTypeRate && manual && (
             <div className="flex flex-col gap-1.5">
               <label htmlFor={fid('rate')} className="text-sm font-semibold">
                 <span aria-hidden="true">
-                  1 {currency} = … {target}
+                  1 {manual.from} = … {manual.to}
                 </span>
                 <span className="sr-only">
-                  Rate: 1 {currencyName(currency, locale)} equals how many{' '}
-                  {currencyName(target, locale)}
+                  Rate: 1 {currencyName(manual.from, locale)} equals how many{' '}
+                  {currencyName(manual.to, locale)}
                 </span>
               </label>
               <input
@@ -280,11 +369,11 @@ export function CurrencyRebase({
                 name="rate"
                 inputMode="decimal"
                 autoComplete="off"
-                value={manual}
+                value={manual.text}
                 disabled={busy !== null}
                 required={manualRequired}
                 onChange={(e) => {
-                  setManual(e.target.value)
+                  setTyped({ ...manual, text: e.target.value })
                   changed()
                 }}
                 className={input}
@@ -319,9 +408,9 @@ export function CurrencyRebase({
                 className={secondary}
                 disabled={busy !== null}
                 onClick={() => {
-                  setManualOpen(true)
+                  openRate(source, target)
                   changed()
-                  setFocusRate((n) => n + 1)
+                  moveFocus('rate')
                 }}
               >
                 Enter a rate
@@ -337,7 +426,12 @@ export function CurrencyRebase({
           aria-labelledby={fid('preview')}
           role="group"
         >
-          <h3 id={fid('preview')} className="font-semibold">
+          <h3
+            ref={previewHeading}
+            tabIndex={-1}
+            id={fid('preview')}
+            className="font-semibold"
+          >
             Preview: {p.from} to {p.to}
           </h3>
           <p className="font-mono text-sm">
@@ -408,32 +502,35 @@ export function CurrencyRebase({
               </tbody>
             </table>
           </div>
-          {reopened.length > 0 && (
-            <p
-              id={fid('reopened')}
-              className="rounded-md border border-warning p-3 text-sm"
-            >
-              Rounding reopens {reopened.length} settled{' '}
-              {reopened.length === 1 ? 'balance' : 'balances'}:{' '}
-              {reopened.map((b) => name(b.memberId)).join(', ')}. They will owe
-              or be owed a small amount after the change. You can still change
-              the currency.
-            </p>
-          )}
+        </div>
+      )}
+
+      {/* Mounted before any preview, so the warning is announced when it
+          fills; it also describes the confirm. */}
+      <p
+        role="alert"
+        id={fid('reopened')}
+        className={
+          reopenedText
+            ? 'rounded-md border border-warning p-3 text-sm'
+            : 'sr-only'
+        }
+      >
+        {reopenedText}
+      </p>
+
+      {p && plan && (
+        <div className="space-y-3">
           <p id={fid('left')} className="text-sm text-text-secondary">
             {p.rebasesLeft === 0
               ? 'This will be the group’s last currency change.'
               : `You can change the currency ${p.rebasesLeft} more ${p.rebasesLeft === 1 ? 'time' : 'times'} after this.`}
           </p>
           <button
-            ref={confirmButton}
             type="button"
             className={primary}
             disabled={busy !== null}
-            aria-describedby={[
-              reopened.length > 0 ? fid('reopened') : '',
-              fid('left'),
-            ]
+            aria-describedby={[reopenedText ? fid('reopened') : '', fid('left')]
               .filter(Boolean)
               .join(' ')}
             onClick={() => void confirm()}
@@ -443,13 +540,28 @@ export function CurrencyRebase({
         </div>
       )}
 
-      <p role="alert" className="text-sm text-error empty:sr-only">
+      <p
+        ref={errorLine}
+        tabIndex={-1}
+        role="alert"
+        className="text-sm text-error empty:sr-only"
+      >
         {unconfirmed ? UNCONFIRMED : (formError ?? '')}
+      </p>
+      {/* The rate field's error, announced (the visible one under the
+          field only describes it). */}
+      <p role="alert" className="sr-only">
+        {rateError ?? ''}
       </p>
       <p role="status" className="sr-only">
         {announce}
       </p>
-      <p role="status" className="text-sm empty:sr-only">
+      <p
+        ref={doneLine}
+        tabIndex={-1}
+        role="status"
+        className="text-sm empty:sr-only"
+      >
         {done ?? ''}
       </p>
     </section>

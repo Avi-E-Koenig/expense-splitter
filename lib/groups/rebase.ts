@@ -177,6 +177,11 @@ export type RebaseRejection = {
   stale?: 'revision' | 'rate'
   /** The refusal is about the typed rate (focus and describe it). */
   rateField?: boolean
+  /**
+   * A refused preview: the group's currency as read just after (another
+   * tab may have changed it), so a typed rate is asked for the right pair.
+   */
+  from?: CurrencyCode
 }
 export type RebaseOutcome =
   { status: 'ok'; plan: RebasePlan } | RebaseRejection | { status: 'unknown' }
