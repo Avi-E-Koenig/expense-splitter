@@ -61,12 +61,15 @@ export async function landingPath(): Promise<string> {
 
 /**
  * Where a Server Action sends a permanent account that should land on
- * `path`: "/" becomes landingPath() (#130). An action's redirect renders
- * its target in the same response, without the proxy, so the proxy's
- * "/" → /groups would never run for it.
+ * `path`: the landing page ("/" by its normalized pathname, whatever its
+ * query or fragment) becomes landingPath() (#130). An action's redirect
+ * renders its target in the same response, without the proxy, so the
+ * proxy's "/" → /groups would never run for it.
  */
 export async function accountDestination(path: string): Promise<string> {
-  return path === '/' ? landingPath() : path
+  const landing =
+    URL.canParse(path, BASE) && new URL(path, BASE).pathname === '/'
+  return landing ? landingPath() : path
 }
 
 /**

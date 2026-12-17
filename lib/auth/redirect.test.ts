@@ -170,10 +170,19 @@ describe('landingPath', () => {
 })
 
 describe('accountDestination (#130)', () => {
-  it('sends "/" to the account\'s home, anything else as given', async () => {
-    groupsHome.mockResolvedValue('/groups/new')
-    expect(await accountDestination('/')).toBe('/groups/new')
-    expect(await accountDestination('/settings')).toBe('/settings')
-    expect(await accountDestination('/?x=1')).toBe('/?x=1')
-  })
+  it.each(['/', '/?x=1', '/#features', '/?x=1#features', '/./', '/a/..'])(
+    "sends %s (the landing page) to the account's home",
+    async (path) => {
+      groupsHome.mockResolvedValue('/groups/new')
+      expect(await accountDestination(path)).toBe('/groups/new')
+    },
+  )
+
+  it.each(['/settings', '/settings?tab=x', '/groups/abc#top', '/privacy'])(
+    'keeps %s as given',
+    async (path) => {
+      groupsHome.mockResolvedValue('/groups/new')
+      expect(await accountDestination(path)).toBe(path)
+    },
+  )
 })
