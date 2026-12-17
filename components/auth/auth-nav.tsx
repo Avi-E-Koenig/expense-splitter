@@ -62,5 +62,5 @@ function SignOutButton() {
 
 /** Same footprint while the session is read: no layout shift. */
 export function AuthNavPlaceholder() {
-  return <span aria-hidden className="inline-block h-11 w-20" />
+  return <span aria-hidden className="block h-11 w-20" />
 }
