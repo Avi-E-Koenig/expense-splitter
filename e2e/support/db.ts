@@ -150,3 +150,114 @@ export async function bumpRevision(groupId: string) {
     [groupId],
   )
 }
+
+/** Expenses in addPagedGroup's group (and two settlements). */
+export const PAGED_EXPENSES = 64
+
+/** "Paged 01" … "Paged 64": zero-padded, so no name contains another. */
+export const pagedName = (i: number) => `Paged ${String(i).padStart(2, '0')}`
+
+/**
+ * A group with more activity than one page (#166), written directly:
+ * "Paged 64" newest (2024-03-04) down to "Paged 01" (2024-01-01), one a
+ * day, each $10.00 + 2i cents split equally between you and Robin. You
+ * pay the even ones (Food & Drink), Robin the odd ones (Transport). Two
+ * settlements on 2024-01-10 and 2024-01-11: Robin paid you $0.30, you paid
+ * Robin $0.20. Your net over the whole ledger: +$0.22 (the expenses alone
+ * +$0.32); any part of it gives another figure.
+ */
+export async function addPagedGroup(userId: string, name: string) {
+  const client = new pg.Client({
+    connectionString: assertLocalDbUrl(process.env.DB_URL),
+    connectionTimeoutMillis: 5_000,
+    query_timeout: 10_000,
+  })
+  await client.connect()
+  try {
+    await client.query('begin')
+    const { rows } = await client.query<{ id: string }>(
+      `insert into public.groups (name, default_currency, owner_id)
+       values ($1, 'USD', $2) returning id`,
+      [name, userId],
+    )
+    const groupId = rows[0]!.id
+    const { rows: members } = await client.query<{ id: string }>(
+      `insert into public.members
+         (group_id, user_id, display_name, avatar_color, sort_order)
+       values ($1, $2, 'You', '#6366F1', 0), ($1, null, 'Robin', '#F59E0B', 1)
+       returning id`,
+      [groupId, userId],
+    )
+    const [you, robin] = [members[0]!.id, members[1]!.id]
+    await client.query(
+      `with e as (
+         insert into public.expenses
+           (group_id, payer_member_id, description, category_id,
+            occurred_on, amount_minor, currency, fx_rate, fx_quote_ccy,
+            fx_source, group_amount_minor, split_type)
+         select $1, case when i % 2 = 0 then $2::uuid else $3::uuid end,
+                'Paged ' || lpad(i::text, 2, '0'),
+                (select id from public.categories where group_id is null
+                   and name = case when i % 2 = 0 then 'Food & Drink'
+                                   else 'Transport' end),
+                date '2023-12-31' + i, 1000 + 2 * i, 'USD', 1, 'USD', 'seed',
+                1000 + 2 * i, 'equal'
+           from generate_series(1, $4::int) i
+         returning id, amount_minor)
+       insert into public.expense_splits
+         (expense_id, group_id, member_id, share_minor, owed_minor)
+       select e.id, $1, m.id, e.amount_minor / 2, e.amount_minor / 2
+         from e cross join (values ($2::uuid), ($3::uuid)) m(id)`,
+      [groupId, you, robin, PAGED_EXPENSES],
+    )
+    await client.query(
+      `insert into public.settlements
+         (group_id, from_member, to_member, amount_minor, currency, fx_rate,
+          fx_quote_ccy, fx_source, group_amount_minor, occurred_on, note)
+       values ($1, $3, $2, 30, 'USD', 1, 'USD', 'seed', 30, '2024-01-10',
+               'Paged settlement in'),
+              ($1, $2, $3, 20, 'USD', 1, 'USD', 'seed', 20, '2024-01-11',
+               'Paged settlement out')`,
+      [groupId, you, robin],
+    )
+    await client.query('commit')
+    return groupId
+  } catch (error) {
+    await client.query('rollback')
+    throw error
+  } finally {
+    await client.end()
+  }
+}
+
+/**
+ * Someone else's expense in an addPagedGroup group, written directly (as
+ * another member's write would land): $1.00 that Robin paid for Robin
+ * alone, so no balance moves. Bumps the ledger revision as a write does.
+ */
+export async function addOtherExpense(
+  groupId: string,
+  description: string,
+  occurredOn: string,
+) {
+  await query(
+    `with robin as (
+       select id from public.members where group_id = $1 and user_id is null),
+     e as (
+       insert into public.expenses
+         (group_id, payer_member_id, description, category_id, occurred_on,
+          amount_minor, currency, fx_rate, fx_quote_ccy, fx_source,
+          group_amount_minor, split_type)
+       select $1, robin.id, $2,
+              (select id from public.categories where group_id is null
+                 and name = 'Other'),
+              $3::date, 100, 'USD', 1, 'USD', 'seed', 100, 'equal'
+         from robin
+       returning id, payer_member_id)
+     insert into public.expense_splits
+       (expense_id, group_id, member_id, share_minor, owed_minor)
+     select e.id, $1, e.payer_member_id, 100, 100 from e`,
+    [groupId, description, occurredOn],
+  )
+  await bumpRevision(groupId)
+}

@@ -29,6 +29,8 @@ export interface DashboardGuests {
   /** The multi-currency spec (#12): one per test. */
   fxers: Guest[]
   rebasers: Guest[]
+  /** The paging spec (#166): one per test. */
+  pagers: Guest[]
 }
 
 /** Written by dashboard.setup.ts, read by the dashboard specs. */
