@@ -18,7 +18,7 @@ It runs 3 times per page, on Playwright's Chromium, and reports the median score
 
 The child process gets an allow-listed environment only: `PATH`, `LANG`, `CHROME_PATH`, and `HOME` pointed at the temp folder. None of the calling shell's other variables, credentials included, reach npx or Chrome. The temp folder, raw reports included, is removed at the end, even on failure; `--keep` keeps it.
 
-The checks are anonymous page navigation of `/`, `/guest` and `/privacy`: no form is submitted and no demo is created. Loading `/guest` renders the Turnstile widget, which may fetch a token on its own, and the pages may set cookies; incognito only keeps them from outlasting the run.
+The checks are anonymous page navigation of `/`, `/guest` and `/privacy`. Since #167, loading `/guest` with nobody signed in starts a demo as soon as Turnstile issues a token, so a run against production creates a guest (and its five sample groups) per `/guest` load. Production uses the real Turnstile keys, which may stop a headless run before that. The pages may set cookies; incognito only keeps them from outlasting the run.
 
 ## Results
 
