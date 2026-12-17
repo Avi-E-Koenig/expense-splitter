@@ -168,3 +168,30 @@ test('the full date hides while its focused row is scrolled out of view', async 
   await expect(tip(time)).toBeVisible()
   await expect.poll(() => fullyShown(time)).toBe(true)
 })
+
+// Escape dismisses the full date of the focused row; moving the pointer
+// over something unrelated must not bring it back (only that row's own
+// hover or focus does, placed and followed again).
+test('after Escape, unrelated pointer movement keeps the full date hidden', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await openJapan(page, baseURL)
+  const row = await focusRow(page, 2)
+  const time = row.locator('time')
+  await time.evaluate((t) => t.scrollIntoView({ block: 'center' }))
+  await expect(tip(time)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(tip(time)).toBeHidden()
+  await page.getByRole('heading', { name: 'Activity' }).hover()
+  await page.mouse.move(5, 5, { steps: 5 })
+  await expect(row).toBeFocused()
+  await expect(tip(time)).toBeHidden()
+  // Its own date's hover brings it back, placed whole and followed.
+  await time.hover()
+  await expect(tip(time)).toBeVisible()
+  await expect.poll(() => fullyShown(time)).toBe(true)
+  await page.mouse.wheel(0, 60)
+  await expect.poll(() => fullyShown(time)).toBe(true)
+})

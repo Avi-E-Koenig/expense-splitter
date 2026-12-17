@@ -157,12 +157,14 @@ function stopFollowing() {
   document.removeEventListener('scroll', replace, { capture: true })
 }
 
-/** Places the full dates a hover or a focus just showed, and follows them. */
-function showWithin(target: EventTarget | null, selector: string) {
-  if (!(target instanceof Element)) return
-  const host = target.closest(selector)
-  if (!host) return
+/**
+ * Places the full dates a hover or a focus just showed, and follows them.
+ * That trigger also undoes an Escape on them (only theirs: 1.4.13 brings
+ * content back on its own trigger, not on any pointer movement).
+ */
+function showWithin(host: Element) {
   for (const tip of host.querySelectorAll<HTMLElement>('[data-full-day]')) {
+    delete tip.dataset.dismissed
     if (!isShown(tip)) continue
     place(tip)
     shownTips.add(tip)
@@ -176,25 +178,32 @@ function pruneSoon() {
 }
 
 /**
- * WCAG 1.4.13: the full date covers the line under it, so Escape hides it
- * without moving focus or the pointer. It comes back on the next focus
- * or hover change. One set of listeners for every row (counted mounts),
- * which also places each full date as it appears.
+ * WCAG 1.4.13: the full date covers the line under it, so Escape hides
+ * the ones shown (dismissible) without moving focus or the pointer. Each
+ * comes back on its own trigger: the pointer entering its date, or focus
+ * coming to its row. One set of listeners for every row (counted mounts).
  */
-const DISMISSED = 'dayTipsDismissed'
 let tipRows = 0
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
-  document.documentElement.dataset[DISMISSED] = ''
+  for (const tip of shownTips) tip.dataset.dismissed = ''
   pruneSoon()
 }
 function onFocus(e: FocusEvent) {
-  delete document.documentElement.dataset[DISMISSED]
-  showWithin(e.target, `.${CSS.escape(DAY_HOST)}`)
+  if (!(e.target instanceof Element)) return
+  const host = e.target.closest(`.${CSS.escape(DAY_HOST)}`)
+  if (host) showWithin(host)
 }
 function onPointer(e: PointerEvent) {
-  delete document.documentElement.dataset[DISMISSED]
-  showWithin(e.target, 'time[data-relative-day]')
+  if (!(e.target instanceof Element)) return
+  const time = e.target.closest('time[data-relative-day]')
+  // Entering the date, not moving between its own parts.
+  if (
+    !time ||
+    (e.relatedTarget instanceof Node && time.contains(e.relatedTarget))
+  )
+    return
+  showWithin(time)
 }
 function useDayTips() {
   useEffect(() => {
@@ -212,7 +221,6 @@ function useDayTips() {
         document.removeEventListener('pointerover', onPointer)
         document.removeEventListener('focusout', pruneSoon)
         document.removeEventListener('pointerout', pruneSoon)
-        delete document.documentElement.dataset[DISMISSED]
         shownTips.clear()
         stopFollowing()
       }
@@ -261,7 +269,7 @@ export function RelativeDay({ day }: { day: string }) {
       <span
         aria-hidden="true"
         data-full-day
-        className="fixed top-0 left-0 z-50 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden! data-below:pt-1 data-below:pb-0 data-offscreen:invisible"
+        className="fixed top-0 left-0 z-50 hidden w-max pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block data-below:pt-1 data-below:pb-0 data-dismissed:hidden! data-offscreen:invisible"
       >
         <span className="block rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow">
           {full}

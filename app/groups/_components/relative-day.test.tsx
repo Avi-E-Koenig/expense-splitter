@@ -77,22 +77,28 @@ describe('RelativeDay (#88)', () => {
     expect(shown(container)).toBe('Yesterday')
   })
 
-  it('Escape dismisses the full date until focus or hover moves (1.4.13)', () => {
-    const { unmount } = render(<RelativeDay day="2026-12-15" />)
-    const root = document.documentElement
+  it('Escape dismisses the shown full date; only its own date or row brings it back (1.4.13)', () => {
+    const { container } = render(<RelativeDay day="2026-12-15" />)
+    const time = container.querySelector('time')!
+    const tip = container.querySelector<HTMLElement>('[data-full-day]')!
+    const pointerover = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new Event('pointerover', { bubbles: true }))
+      })
+    pointerover(time)
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
-    expect(root).toHaveAttribute('data-day-tips-dismissed')
+    expect(tip).toHaveAttribute('data-dismissed')
+    // Unrelated pointer movement and focus elsewhere change nothing.
+    pointerover(document.body)
     act(() => {
-      document.dispatchEvent(new FocusEvent('focusin'))
+      document.body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
-    expect(root).not.toHaveAttribute('data-day-tips-dismissed')
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    })
-    unmount()
-    expect(root).not.toHaveAttribute('data-day-tips-dismissed')
+    expect(tip).toHaveAttribute('data-dismissed')
+    // The pointer entering its own date does.
+    pointerover(time)
+    expect(tip).not.toHaveAttribute('data-dismissed')
   })
 
   it('rolls Today over to Yesterday at local midnight in a visible tab', () => {
