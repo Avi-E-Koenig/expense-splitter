@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import {
   createContext,
   useCallback,
@@ -12,25 +13,36 @@ import {
   type ReactNode,
 } from 'react'
 import { loadActivityAction } from '@/app/groups/[id]/activity-actions'
-import { cursorOf, type ActivityTotals } from '@/lib/dashboard/activity-page'
+import {
+  ACTIVITY_PAGE_SIZE,
+  cursorOf,
+  type ActivityTotals,
+} from '@/lib/dashboard/activity-page'
 import type { ActivityItem } from '@/lib/dashboard/rows'
 import { ACTIVITY_HEADING_ID, LedgerEditProvider } from './edit/ledger-edit'
 
 /**
  * The activity list's pages (#166, story 92). The server renders the
  * first page; "Load more" adds the next one (a keyset page after the last
- * row shown). Everything the list shows comes from one ledger revision:
+ * row shown).
  *
- * - more rows read at the same revision are appended;
- * - more rows read at another (the ledger changed in between) can't be
- *   joined to the ones shown, so every row through the new last one is
- *   read again, in one read;
- * - when the page itself moves on (a write here, router.refresh) while
- *   more than the first page is shown, the rows shown are read again the
- *   same way, so the list keeps its length and the user's place. Until
- *   that read lands the list stays as it was, at its own revision, which
- *   the overlay and the pending rows wait for (`revision`).
+ * The rows shown are only ever installed at the PAGE's revision, the one
+ * its balances and summary are from:
  *
+ * - more rows read at that revision are appended;
+ * - more rows read at a newer one (the ledger changed in between) can't
+ *   be joined to the ones shown, nor shown beside older balances: the page
+ *   is refreshed, then every row through the new last one is read again
+ *   at the page's new revision;
+ * - when the page itself moves on (a write here, a refresh) while more
+ *   than its first page is shown, the rows shown are read again the same
+ *   way, so the list keeps its length and the user's place. Until then the
+ *   list stays at its own revision, and the edit provider shows the
+ *   balances that go with it (ledger-edit.tsx), never a mix.
+ *
+ * A re-read that comes back with fewer than a page of rows while more
+ * remain (concurrent writes removed or moved the rows shown) falls back to
+ * the server's first page, so "Load more" always has a row to follow.
  * Other filters start again from their first page.
  */
 
@@ -46,14 +58,19 @@ interface Pages {
   revision: string
 }
 
+/** Where focus goes once a "Load more" has finished. */
+export interface FocusRequest {
+  /** The first row it added (kind:id), or null when it added none. */
+  row: string | null
+}
+
 interface ActivityPagesApi extends Pages {
   status: Status
   loadMore: () => void
   /** What "Load more" last did, for the live region. */
   announcement: string
-  /** Set by loadMore: the row (kind:id) to focus once it renders. */
-  focusRow: string | null
-  /** LoadMore has moved focus there. */
+  /** Set when a "Load more" finishes; LoadMore moves focus and clears it. */
+  focusRequest: FocusRequest | null
   focused: () => void
 }
 
@@ -67,9 +84,20 @@ export function useActivityPages(): ActivityPagesApi | null {
 interface Loaded extends Pages {
   /** The filters these rows are for (the page's `search`). */
   search: string
-  /** The page revision they were last read against. */
-  base: string
 }
+
+/** A read of every row through `through`, to land at the page's revision. */
+interface Want {
+  through: ActivityItem
+  /** "Load more"'s: the rows shown before it; null for a re-read after a refresh. */
+  before: ActivityItem[] | null
+  /** Waiting for the page to reach this revision (a refresh is on its way). */
+  awaiting: bigint | null
+  attempts: number
+}
+
+/** Reads that keep landing on another revision give up after this many. */
+const MAX_ATTEMPTS = 3
 
 export function ActivityPagesProvider({
   userId,
@@ -92,19 +120,31 @@ export function ActivityPagesProvider({
   ledgerRevision: string
   children: ReactNode
 }) {
+  // In a ref: the reads below must not restart when the router object does.
+  const router = useRouter()
+  const routerRef = useRef(router)
+  useEffect(() => {
+    routerRef.current = router
+  }, [router])
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [want, setWant] = useState<Want | null>(null)
   const [status, setStatus] = useState<Status>('idle')
   const [announcement, setAnnouncement] = useState('')
-  const [focusRow, setFocusRow] = useState<string | null>(null)
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null)
   // Each request's number: an answer to an older one is dropped.
   const request = useRef(0)
   const current = loaded?.search === search ? loaded : null
 
-  const pages: Pages = useMemo(
-    () =>
-      current ?? { items: first, hasMore, totals, revision: ledgerRevision },
-    [current, first, hasMore, totals, ledgerRevision],
+  const serverPages: Pages = useMemo(
+    () => ({ items: first, hasMore, totals, revision: ledgerRevision }),
+    [first, hasMore, totals, ledgerRevision],
   )
+  const pages: Pages = current ?? serverPages
+  // The server's latest, for an answer that falls back to its first page.
+  const latest = useRef(serverPages)
+  useEffect(() => {
+    latest.current = serverPages
+  }, [serverPages])
 
   const announce = useCallback((text: string) => {
     // Cleared first: the same text twice is still announced.
@@ -112,63 +152,123 @@ export function ActivityPagesProvider({
     requestAnimationFrame(() => setAnnouncement(text))
   }, [])
 
+  /**
+   * Show `next` (null: the server's first page). For a "Load more"
+   * (`before`), say what it added and ask for focus on its first new row,
+   * or, when it added none, on what remains.
+   */
+  const finish = useCallback(
+    (next: Loaded | null, before: ActivityItem[] | null) => {
+      setLoaded(next)
+      setWant(null)
+      setStatus('idle')
+      if (!before) return
+      const shown = next ?? latest.current
+      const keys = new Set(before.map(keyOf))
+      const added = shown.items.filter((item) => !keys.has(keyOf(item)))
+      setFocusRequest({ row: added[0] ? keyOf(added[0]) : null })
+      const total = shown.totals.expenses + shown.totals.settlements
+      const showing = `Showing ${shown.items.length} of ${total}.`
+      announce(
+        added.length > 0
+          ? `${added.length} more loaded. ${showing}`
+          : `Nothing more to load. ${showing}`,
+      )
+    },
+    [announce],
+  )
+
+  const fail = useCallback(
+    (failed: Want) => {
+      setWant(null)
+      if (failed.before) {
+        // "Load more" failed: the rows shown stay, and it can be tried again.
+        setStatus('error')
+        announce(LOAD_FAILED)
+      } else {
+        // The rows shown couldn't be read again: the server's first page,
+        // rather than rows that don't match the balances.
+        setLoaded(null)
+        setStatus('idle')
+      }
+    },
+    [announce],
+  )
+
   // Other filters: start from their first page, and drop any answer for
   // the old ones.
   useEffect(() => {
     request.current++
     /* eslint-disable react-hooks/set-state-in-effect -- the filters are the URL's; their first page is the server's */
     setLoaded(null)
+    setWant(null)
     setStatus('idle')
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [search])
 
-  /** Every row through `last`, read again at one revision. */
-  const reload = useCallback(
-    async (last: ActivityItem, base: string): Promise<Loaded | null> => {
-      const outcome = await loadActivityAction(userId, groupId, search, {
-        through: cursorOf(last),
-      }).catch(() => null)
-      if (outcome?.status !== 'ok') return null
-      return {
-        search,
-        base,
-        items: outcome.items,
-        hasMore: outcome.hasMore,
-        totals: outcome.totals,
-        revision: outcome.ledgerRevision,
-      }
-    },
-    [userId, groupId, search],
-  )
-
-  // The page moved on (a write, a refresh) while more than its first page
-  // is shown: read the rows shown again, so the list keeps its place.
+  // The page moved on while more than its first page is shown: read the
+  // rows shown again, at the page's new revision.
   useEffect(() => {
-    if (!loaded || loaded.search !== search || loaded.base === ledgerRevision) {
-      return
-    }
-    const last = loaded.items.at(-1)
+    if (!current || current.revision === ledgerRevision || want) return
+    const last = current.items.at(-1)
+    /* eslint-disable react-hooks/set-state-in-effect -- the server's data moved on */
+    if (!last) setLoaded(null)
+    else setWant({ through: last, before: null, awaiting: null, attempts: 0 })
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [current, ledgerRevision, want])
+
+  // A wanted read: once the page is at the revision it waits for, read
+  // every row through `through`; install it only at the page's revision.
+  useEffect(() => {
+    if (!want) return
+    const page = BigInt(ledgerRevision)
+    if (want.awaiting !== null && page < want.awaiting) return
     const token = ++request.current
-    if (!last) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- nothing to keep
-      setLoaded(null)
-      return
-    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a read starts
     setStatus('loading')
-    void reload(last, ledgerRevision).then((next) => {
-      if (token !== request.current) return
-      // Unread: back to the server's first page rather than rows from an
-      // older ledger.
-      setLoaded(next)
-      setStatus('idle')
+    void loadActivityAction(userId, groupId, search, {
+      through: cursorOf(want.through),
     })
-  }, [loaded, search, ledgerRevision, reload])
+      .catch(() => null)
+      .then((outcome) => {
+        if (token !== request.current) return
+        if (outcome?.status !== 'ok') return fail(want)
+        const at = BigInt(outcome.ledgerRevision)
+        if (at !== page) {
+          if (want.attempts + 1 >= MAX_ATTEMPTS) return fail(want)
+          // Newer: refresh the balances and summary to it, then read
+          // again. (Older can't be shown either: read again.)
+          if (at > page) routerRef.current.refresh()
+          setWant({
+            ...want,
+            awaiting: at > page ? at : null,
+            attempts: want.attempts + 1,
+          })
+          return
+        }
+        if (outcome.hasMore && outcome.items.length < ACTIVITY_PAGE_SIZE) {
+          // The rows shown went (deleted or moved past the cursor): a
+          // fresh first page, so "Load more" has a row to follow.
+          return finish(null, want.before)
+        }
+        finish(
+          {
+            search,
+            items: outcome.items,
+            hasMore: outcome.hasMore,
+            totals: outcome.totals,
+            revision: outcome.ledgerRevision,
+          },
+          want.before,
+        )
+      })
+  }, [want, ledgerRevision, userId, groupId, search, finish, fail])
 
   const loadMore = useCallback(() => {
-    if (status === 'loading' || !pages.hasMore) return
+    if (status === 'loading' || want || !pages.hasMore) return
     const last = pages.items.at(-1)
     if (!last) return
-    const shown = pages.items
+    const before = pages.items
     const token = ++request.current
     setStatus('loading')
     void (async () => {
@@ -181,43 +281,50 @@ export function ActivityPagesProvider({
         announce(LOAD_FAILED)
         return
       }
-      let next: Loaded | null
-      if (outcome.ledgerRevision === pages.revision) {
-        next = {
-          search,
-          base: ledgerRevision,
-          items: [...shown, ...outcome.items],
-          hasMore: outcome.hasMore,
-          totals: outcome.totals,
-          revision: outcome.ledgerRevision,
-        }
-      } else {
-        // The ledger changed since the rows shown were read: these can't
-        // be joined to them. Read everything through the new last row.
-        next = await reload(outcome.items.at(-1) ?? last, ledgerRevision)
-        if (token !== request.current) return
-        if (!next) {
-          setStatus('error')
-          announce(LOAD_FAILED)
-          return
-        }
+      if (
+        outcome.ledgerRevision === pages.revision &&
+        pages.revision === ledgerRevision
+      ) {
+        finish(
+          {
+            search,
+            items: [...before, ...outcome.items],
+            hasMore: outcome.hasMore,
+            totals: outcome.totals,
+            revision: outcome.ledgerRevision,
+          },
+          before,
+        )
+        return
       }
-      const before = new Set(shown.map(keyOf))
-      const added = next.items.filter((item) => !before.has(keyOf(item)))
-      setFocusRow(added[0] ? keyOf(added[0]) : null)
-      setLoaded(next)
-      setStatus('idle')
-      const total = next.totals.expenses + next.totals.settlements
-      announce(
-        `${added.length} more loaded. Showing ${next.items.length} of ${total}.`,
-      )
+      // The ledger changed since the rows shown were read: refresh the
+      // page to it, then read every row through the new last one there.
+      const at = BigInt(outcome.ledgerRevision)
+      const newer = at > BigInt(ledgerRevision)
+      if (newer) routerRef.current.refresh()
+      setWant({
+        through: outcome.items.at(-1) ?? last,
+        before,
+        awaiting: newer ? at : null,
+        attempts: 0,
+      })
     })()
-  }, [status, pages, userId, groupId, search, ledgerRevision, reload, announce])
+  }, [
+    status,
+    want,
+    pages,
+    userId,
+    groupId,
+    search,
+    ledgerRevision,
+    finish,
+    announce,
+  ])
 
-  const focused = useCallback(() => setFocusRow(null), [])
+  const focused = useCallback(() => setFocusRequest(null), [])
   const api = useMemo<ActivityPagesApi>(
-    () => ({ ...pages, status, loadMore, announcement, focusRow, focused }),
-    [pages, status, loadMore, announcement, focusRow, focused],
+    () => ({ ...pages, status, loadMore, announcement, focusRequest, focused }),
+    [pages, status, loadMore, announcement, focusRequest, focused],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
@@ -230,7 +337,8 @@ const keyOf = (item: ActivityItem) => `${item.kind}:${item.id}`
  * Below the list: how much of it is shown, and "Load more" while there is
  * more. The live region stays mounted (an empty one is still exposed).
  * After a load, focus moves to the first row added, so the next Tab
- * continues through the new rows.
+ * continues through the new rows; with none added, to the button if it is
+ * still there, else to the Activity heading.
  */
 export function LoadMore({
   shown,
@@ -243,23 +351,30 @@ export function LoadMore({
 }) {
   const pages = useActivityPages()
   const button = useRef<HTMLButtonElement>(null)
-  const key = pages?.focusRow ?? null
+  const request = pages?.focusRequest ?? null
   const focused = pages?.focused
   useEffect(() => {
-    if (!key || !focused) return
+    if (!request || !focused) return
     focused()
-    const row = document.querySelector(`[data-row="${CSS.escape(key)}"]`)
+    const row = request.row
+      ? document.querySelector(`[data-row="${CSS.escape(request.row)}"]`)
+      : null
     const target =
       row?.querySelector<HTMLElement>('[data-row-focus]') ??
       row?.querySelector<HTMLElement>('button, a[href]') ??
       button.current ??
       document.getElementById(ACTIVITY_HEADING_ID)
     target?.focus()
-  }, [key, focused])
+  }, [request, focused])
   if (!pages) return null
   const loading = pages.status === 'loading'
+  // Only the live region (sr-only) when there is nothing to show: no
+  // margin then, so a list that fits on one page is as tall as before.
+  const visible = pages.hasMore || pages.status === 'error'
   return (
-    <div className="mt-3 flex flex-col items-center gap-2 text-sm">
+    <div
+      className={`flex flex-col items-center gap-2 text-sm ${visible ? 'mt-3' : ''}`}
+    >
       {pages.hasMore && (
         <>
           <p className="font-mono text-xs text-text-secondary">

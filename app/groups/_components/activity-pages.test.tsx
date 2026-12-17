@@ -12,6 +12,10 @@ import {
   useActivityPages,
 } from './activity-pages'
 
+const nav = vi.hoisted(() => ({ refresh: vi.fn() }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: nav.refresh }),
+}))
 const action = vi.hoisted(() =>
   vi.fn<(...a: unknown[]) => Promise<ActivityPageOutcome>>(),
 )
@@ -120,7 +124,10 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-beforeEach(() => action.mockReset())
+beforeEach(() => {
+  action.mockReset()
+  nav.refresh.mockReset()
+})
 
 describe('ActivityPagesProvider', () => {
   it('Load more appends the next keyset page, announces it and focuses the first new row', async () => {
@@ -154,13 +161,18 @@ describe('ActivityPagesProvider', () => {
     expect(screen.getByRole('button', { name: 'Row 26' })).toHaveFocus()
   })
 
-  it('rows read at another revision are not appended: every row through the new last one is read again', async () => {
+  it('rows read at a newer revision are not shown beside older balances: the page is refreshed, then every row through the new last one is read there', async () => {
     const moved = [row(0), ...rows(1, 50)]
     action
       .mockResolvedValueOnce(ok(rows(26, 50), true, '6'))
       .mockResolvedValueOnce(ok(moved, true, '6'))
-    render(<Page />)
+    const { rerender } = render(<Page />)
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalledTimes(1))
+    // Nothing is read or installed until the page is at revision 6.
+    expect(action).toHaveBeenCalledTimes(1)
+    expect(items()).toHaveLength(25)
+    rerender(<Page revision="6" first={moved.slice(0, 25)} />)
     await waitFor(() => expect(items()).toHaveLength(51))
     expect(action.mock.calls[1]![3]).toEqual({
       through: {
@@ -172,6 +184,43 @@ describe('ActivityPagesProvider', () => {
     expect(items()[0]).toBe('Row 0')
     // 26 rows weren't there before: focus on the first of them.
     expect(screen.getByRole('button', { name: 'Row 0' })).toHaveFocus()
+  })
+
+  it('a re-read with fewer than a page left while more remain falls back to the first page (no dead end)', async () => {
+    action.mockResolvedValueOnce(ok(rows(26, 50), true, '5'))
+    const { rerender } = render(<Page />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(items()).toHaveLength(50))
+    // Everything shown moved past the cursor: the prefix comes back empty.
+    action.mockResolvedValueOnce(ok([], true, '6'))
+    const fresh = rows(51, 75)
+    rerender(<Page revision="6" first={fresh} />)
+    await waitFor(() =>
+      expect(items()).toEqual(fresh.map((r) => r.description)),
+    )
+    action.mockResolvedValueOnce(ok(rows(76, 80), false, '6'))
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(items()).toHaveLength(30))
+  })
+
+  it('a Load more that adds nothing (the rest deleted meanwhile) focuses the Activity heading', async () => {
+    action
+      .mockResolvedValueOnce(ok([], false, '6'))
+      .mockResolvedValueOnce(ok(rows(1, 25), false, '6'))
+    const { rerender } = render(<Page />)
+    screen.getByRole('button', { name: 'Load more' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(nav.refresh).toHaveBeenCalled())
+    rerender(<Page revision="6" />)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(live()).toHaveTextContent(
+        'Nothing more to load. Showing 25 of 60.',
+      ),
+    )
+    expect(screen.getByRole('heading', { name: 'Activity' })).toHaveFocus()
   })
 
   it('a failed load says so, keeps the rows and the button, and can be tried again', async () => {

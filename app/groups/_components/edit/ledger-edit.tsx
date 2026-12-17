@@ -131,9 +131,9 @@ const newId = () => crypto.randomUUID()
 export function LedgerEditProvider({
   enabled,
   activity,
-  ledger,
+  ledger: pageLedger,
   pinned = null,
-  balances,
+  balances: pageBalances,
   ledgerRevision,
   listRevision = ledgerRevision,
   children,
@@ -152,7 +152,10 @@ export function LedgerEditProvider({
   balances: Map<string, Balance> | null
   /** The revision `balances` and `ledger` are at. */
   ledgerRevision: string
-  /** The revision `activity` is at. */
+  /**
+   * The revision `activity` is at: behind the page's while the list
+   * re-reads its pages, never ahead (activity-pages.tsx).
+   */
   listRevision?: string
   children: ReactNode
 }) {
@@ -180,29 +183,34 @@ export function LedgerEditProvider({
     paramsRef.current = params
   }, [params])
 
-  const revision = /^\d+$/.test(ledgerRevision) ? BigInt(ledgerRevision) : null
-  const rowsRevision = /^\d+$/.test(listRevision) ? BigInt(listRevision) : null
-  // A mutation leaves once BOTH the balances and the list have it.
-  const oldest =
-    revision === null || rowsRevision === null
-      ? null
-      : revision < rowsRevision
-        ? revision
-        : rowsRevision
+  // One revision for everything shown (#166): while the list re-reads its
+  // pages after the page moved on, the balances and summary stay the ones
+  // that went with it, so a pending change is never taken out of totals
+  // that don't hold its row (or put into ones that already do).
+  const inStep = listRevision === ledgerRevision
+  const [held, setHeld] = useState({
+    balances: pageBalances,
+    ledger: pageLedger,
+  })
+  if (
+    inStep &&
+    (held.balances !== pageBalances || held.ledger !== pageLedger)
+  ) {
+    setHeld({ balances: pageBalances, ledger: pageLedger })
+  }
+  const balances = inStep ? pageBalances : held.balances
+  const ledger = inStep ? pageLedger : held.ledger
+  const revision = /^\d+$/.test(listRevision) ? BigInt(listRevision) : null
   const live = useMemo(
-    () => mutations.filter((m) => !caughtUp(m, oldest)),
-    [mutations, oldest],
-  )
-  // What the balances' snapshot doesn't have yet.
-  const liveBalances = useMemo(
     () => mutations.filter((m) => !caughtUp(m, revision)),
     [mutations, revision],
   )
+  const liveBalances = live
   useEffect(() => {
     if (live.length === mutations.length) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- prune what the server's data now has
-    setMutations((ms) => ms.filter((m) => !caughtUp(m, oldest)))
-  }, [live, mutations, oldest])
+    setMutations((ms) => ms.filter((m) => !caughtUp(m, revision)))
+  }, [live, mutations, revision])
   // The loaded rows plus a ?edit= target from beyond them: where an
   // expense is looked up and a mutation's original is found.
   const known = useMemo(
