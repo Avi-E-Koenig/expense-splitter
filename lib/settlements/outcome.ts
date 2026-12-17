@@ -12,6 +12,7 @@ import {
   CONVERTS_TO_ZERO_MESSAGE,
   FX_RATE_NOT_ALLOWED_MESSAGE,
   FX_RATE_REQUIRED_MESSAGE,
+  invalidAmountMessage,
   type RpcError,
 } from '@/lib/expenses/outcome'
 import { manualRateMessage } from '@/lib/fx/quote'
@@ -31,7 +32,6 @@ type Rejection = Extract<SettleOutcome, { status: 'rejected' }>
 const CHANGED = 'Balances changed since this page loaded. Refresh to see them.'
 
 const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
-  INVALID_AMOUNT: { field: 'amount', message: 'Enter an amount like 12.50.' },
   UNSUPPORTED_CURRENCY: {
     field: 'amount',
     message: "This group's currency isn't supported.",
@@ -85,7 +85,7 @@ const MESSAGES: Record<string, Omit<Rejection, 'status' | 'code'>> = {
 
 /**
  * `status` is the HTTP status (0 when there was no response); `currency`
- * the request's, to state the new cap as money.
+ * the request's, to state the new cap as money and INVALID_AMOUNT's example.
  */
 export function settleOutcomeOfError(
   error: RpcError | null | undefined,
@@ -101,6 +101,14 @@ export function settleOutcomeOfError(
       code,
       field: 'rate',
       message: manualRateMessage(error.details),
+    }
+  }
+  if (code === 'INVALID_AMOUNT') {
+    return {
+      status: 'rejected',
+      code,
+      field: 'amount',
+      message: invalidAmountMessage(currency),
     }
   }
   if (code === 'NO_PAYMENT_FITS') {

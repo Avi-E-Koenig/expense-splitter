@@ -74,7 +74,7 @@ export async function updateExpenseAction(
       RPC.updateExpense,
       args,
     )
-    if (error) return editOutcomeOfError(error, status)
+    if (error) return editOutcomeOfError(error, status, args.p_currency)
     if (!isUpdatedExpense(data) || data.expense_id !== args.p_expense_id) {
       return { status: 'unknown' }
     }
