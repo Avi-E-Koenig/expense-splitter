@@ -114,6 +114,10 @@ export const DAY_HOST = 'group/dayhost'
  * The short date always takes its place in the grid (invisible under a
  * relative label), so the swap after mount never changes the cell's width:
  * no layout shift for the badges after it.
+ *
+ * The full date's wrapper reaches the date with transparent padding (no
+ * margin gap), so the pointer can move onto it without leaving the hover
+ * (1.4.13 hoverable).
  */
 export function RelativeDay({ day }: { day: string }) {
   const today = useViewerToday()
@@ -142,9 +146,11 @@ export function RelativeDay({ day }: { day: string }) {
       <span
         aria-hidden="true"
         data-full-day
-        className="absolute bottom-full left-0 z-10 mb-1 hidden w-max max-w-[70vw] rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden!"
+        className="absolute bottom-full left-0 z-10 hidden w-max max-w-[70vw] pb-1 group-hover/day:block group-focus-visible/dayhost:block group-has-[:focus-visible]/dayhost:block in-data-day-tips-dismissed:hidden!"
       >
-        {full}
+        <span className="block rounded-sm bg-text-primary px-1.5 py-0.5 font-sans text-xs text-bg-primary shadow">
+          {full}
+        </span>
       </span>
     </time>
   )
