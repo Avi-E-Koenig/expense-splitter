@@ -1,6 +1,8 @@
 # M7 production checklist (#22)
 
-The M7 exit checklist from [spec #1](https://github.com/Avi-E-Koenig/expense-splitter/issues/1), run by hand on production. Every item already passes automatically on the local stack in CI, and the account half also passes against hosted Auth on staging in every release: see [acceptance.md](acceptance.md#22s-own-checklists). This run is what automation can't do: production has Turnstile on, and its only real inbox is Avi's.
+The M7 exit checklist from [spec #1](https://github.com/Avi-E-Koenig/expense-splitter/issues/1), run by hand on production, because production has Turnstile on and its only real inbox is Avi's.
+
+What already runs automatically, and where, is in [acceptance.md](acceptance.md#22s-own-checklists). In short: every item has a local-stack test in CI; sign-up, confirmation and reset also run against hosted Auth on staging in every release; Google is covered only with a mocked Auth client, since the local stack and staging have no Google. **Two things have never run anywhere but by hand:** the real Google round trip (steps 6–8) and the consent-screen publication (step 5). Everything else here repeats an automated path on production.
 
 **Who runs it:** Avi, in a private browser window, at https://split.avi-koenig.dev. The inbox is `owner@avi-koenig.dev`. Steps 1–4 need no Google; steps 5–8 do, after the consent screen is published.
 
