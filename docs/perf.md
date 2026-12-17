@@ -71,7 +71,7 @@ The signed-in dashboard can't be reached anonymously, so Lighthouse doesn't cove
 | Before #97, first attempt | **0.7432**                 | 0.7432      | 396–456 ms       |
 | Before #97, one retry     | 0.0377                     | 0.0377      | 440 ms           |
 | After #97, 3 runs         | **0.0029**, 0.0029, 0.0029 | 0.0029      | 460, 424, 488 ms |
-| After #22, CI             | **0**                      | 0           | 416 ms           |
+| After #22, CI, 3 runs     | **0**, 0, 0                | 0           | 416, 396, 544 ms |
 
 **Before #97:**
 
@@ -105,10 +105,12 @@ Spec 130 asks for the group page in under 3 s. `e2e/dashboard-perf.spec.ts › "
 | run (#22, CI) | LCP     | dashboard | FCP     | TTFB   | CLS    |
 | ------------- | ------- | --------- | ------- | ------ | ------ |
 | 1             | 1748 ms | 1825 ms   | 1748 ms | 565 ms | 0.1784 |
+| 2             | 1996 ms | 1972 ms   | 1584 ms | 564 ms | 0.0614 |
+| 3             | 2168 ms | 2149 ms   | 1636 ms | 564 ms | 0.0626 |
 
-**Under 3 s in every run, with more than 1 s to spare.** This is a CI runner with simulated throttling, not a phone, so it's indicative. TTFB is one throttled round trip on a local server: a hosted deployment adds its own server time.
+**Under 3 s in every run, with at least 0.8 s to spare.** This is a CI runner with simulated throttling, not a phone, so it's indicative. TTFB is one throttled round trip on a local server: a hosted deployment adds its own server time.
 
-**The throttled CLS isn't asserted**, and it depends on the machine's fonts. The unthrottled test above is the layout-shift guard. Throttled, the web font arrives about when the dashboard paints. Next's fallback for Manrope is metric-adjusted Arial (`local(Arial)`), and a Linux machine without Arial falls back to the wider DejaVu Sans instead. In that font, a guest's header ("Expense Splitter", "Save your demo" and the theme toggle) doesn't fit 375px and wraps to two lines. When Manrope arrives it fits on one again, and the page below moves up about 33px: CLS 0.1784 on CI's Ubuntu runner and 0.18 locally. A device with Arial (Windows, macOS, iOS) gets the adjusted fallback and no wrap. Android has no Arial either, and its fallback is Roboto, which is narrower than DejaVu Sans; whether its header wraps at 375px wasn't measured. Until #22, a second shift added to this one: the header's account placeholder sat about 8px taller than the link that replaced it (fixed in #22).
+**The throttled CLS isn't asserted**, and it depends on the machine's fonts. The unthrottled test above is the layout-shift guard. Throttled, the web font arrives about when the dashboard paints. Next's fallback for Manrope is metric-adjusted Arial (`local(Arial)`), and a Linux machine without Arial falls back to the wider DejaVu Sans instead. In that font, a guest's header ("Expense Splitter", "Save your demo" and the theme toggle) doesn't fit 375px and wraps to two lines. When Manrope arrives it fits on one again, and the page below moves up about 33px: CLS 0.06 to 0.18 across the three CI runs on Ubuntu, and 0.18 locally, depending on how far apart the font and the dashboard paint. A device with Arial (Windows, macOS, iOS) gets the adjusted fallback and no wrap. Android has no Arial either, and its fallback is Roboto, which is narrower than DejaVu Sans; whether its header wraps at 375px wasn't measured. Until #22, a second shift added to this one: the header's account placeholder sat about 8px taller than the link that replaced it (fixed in #22).
 
 ### Entry to confirmation
 
@@ -123,8 +125,10 @@ It asserts shown < 1 s, FM's target. The balance waits for the server's refresh,
 | run (#22, CI) | shown | balance | saved  |
 | ------------- | ----- | ------- | ------ |
 | 1             | 37 ms | 347 ms  | 222 ms |
+| 2             | 41 ms | 252 ms  | 139 ms |
+| 3             | 59 ms | 408 ms  | 213 ms |
 
-The balance follows the server's answer (the page refreshes from the database), not the optimistic row, so it comes after "saved". On CI's local stack it was inside 500 ms. A hosted deployment adds its own round trip.
+The balance follows the server's answer (the page refreshes from the database), not the optimistic row, so it comes after "saved". On CI's local stack it was inside 500 ms in all three runs, by 92 ms at the closest. A hosted deployment adds its own round trip.
 
 ## Bundle size
 
