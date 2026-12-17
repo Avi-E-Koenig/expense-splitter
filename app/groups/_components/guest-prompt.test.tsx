@@ -111,6 +111,23 @@ describe('GuestNudge', () => {
     expect(nudge()).not.toBeNull()
   })
 
+  // GPT review on #145: Safari doesn't focus a button on mouse click, so
+  // a local dismissal can't count on focus being in the banner.
+  it('dismissed by a click that never focused the button: focus goes to the heading', () => {
+    localStorage.setItem(nudgeKey(ME), '{"changes":3,"dismissed":false}')
+    render(<Page />)
+    const add = screen.getByRole('button', { name: 'Add expense' })
+    add.focus()
+    const dismiss = screen.getByRole('button', {
+      name: 'Dismiss the reminder to save your demo',
+    })
+    act(() => {
+      dismiss.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(nudge()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Trip to Japan' })).toHaveFocus()
+  })
+
   const dismissElsewhere = () =>
     act(() => {
       localStorage.setItem(nudgeKey(ME), '{"changes":3,"dismissed":true}')

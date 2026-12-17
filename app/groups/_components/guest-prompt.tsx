@@ -65,6 +65,9 @@ export function GuestNudge({ userId }: { userId: string }) {
   // Whether focus is in the banner, kept as it moves (a blur toward
   // nothing, e.g. to another tab or window, keeps it).
   const focusInside = useRef(false)
+  // Set by this tab's Dismiss button: focus moves to the heading whether
+  // or not the click focused the button (Safari doesn't, on a mouse click).
+  const dismissedHere = useRef(false)
   const wasDue = useRef(due)
 
   // Announce only a change seen while mounted: not hydration, not a load.
@@ -78,16 +81,21 @@ export function GuestNudge({ userId }: { userId: string }) {
     })
   }, [userId])
 
-  // The banner went (dismissed here or in another tab) while focus was in
-  // it: focus fell to <body>, so it moves to the page heading. Focus that
-  // was anywhere else is left alone.
+  // The banner went. Dismissed here: focus moves to the page heading (the
+  // button is gone). Dismissed in another tab: only if focus was in the
+  // banner and fell to <body>; focus anywhere else is left alone.
   useEffect(() => {
     const went = wasDue.current && !due
     wasDue.current = due
-    if (!went || !focusInside.current) return
+    if (!went) return
+    const here = dismissedHere.current
+    const inside = focusInside.current
+    dismissedHere.current = false
     focusInside.current = false
-    const active = document.activeElement
-    if (active && active !== document.body) return
+    if (!here) {
+      const active = document.activeElement
+      if (!inside || (active && active !== document.body)) return
+    }
     const heading = live.current
       ?.closest('main')
       ?.querySelector<HTMLElement>('h1')
@@ -125,7 +133,10 @@ export function GuestNudge({ userId }: { userId: string }) {
           </div>
           <button
             type="button"
-            onClick={() => dismissNudge(userId)}
+            onClick={() => {
+              dismissedHere.current = true
+              dismissNudge(userId)
+            }}
             aria-label="Dismiss the reminder to save your demo"
             className="-m-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
           >
