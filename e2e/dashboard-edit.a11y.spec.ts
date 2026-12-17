@@ -115,22 +115,27 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog')).toBeHidden()
 
-      // A row that can't be edited here: Edit disabled, with its reason.
-      // (Its summary, not its text: at 320px/200% the long converted
-      // amount squeezes the description's column to 0 width.)
+      // A row in another currency (#165): the editor keeps its saved
+      // rate, and its rate field opens. (Its summary, not its text: at
+      // 320px/200% the long converted amount squeezes the description's
+      // column to 0 width.)
       await activity
         .locator('summary', { hasText: 'Izakaya dinner in Dotonbori' })
         .click()
-      const edit = page.getByRole('button', {
-        name: 'Edit Izakaya dinner in Dotonbori',
-      })
-      await expect(edit).toBeDisabled()
-      await expect(edit).toHaveAccessibleDescription(/in JPY/)
-      await expect(
-        page.getByRole('button', {
-          name: 'Delete Izakaya dinner in Dotonbori',
-        }),
-      ).toBeEnabled()
+      await page
+        .getByRole('button', { name: 'Edit Izakaya dinner in Dotonbori' })
+        .click()
+      const sheet = page.getByRole('region', { name: 'Edit expense' })
+      await expect(sheet.getByText(/^Saved rate kept/)).toBeVisible()
+      await expect(page).toHaveTitle(/Trip to Japan/)
+      await noOverflow(page)
+      ;({ violations } = await new AxeBuilder({ page })
+        .withTags(TAGS)
+        .analyze())
+      expect(violations).toEqual([])
+      await sheet.getByRole('button', { name: 'Edit rate' }).click()
+      await expect(sheet.getByLabel(/^Exchange rate/)).toBeVisible()
+      await expect(page).toHaveTitle(/Trip to Japan/)
       await noOverflow(page)
       ;({ violations } = await new AxeBuilder({ page })
         .withTags(TAGS)

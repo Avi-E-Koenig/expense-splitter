@@ -70,7 +70,7 @@ const SETTLERS = 4
 /** One per test in dashboard-split.spec.ts. */
 const SPLITTERS = 3
 /** One per test in dashboard-fx.spec.ts (#12). */
-const FXERS = 8
+const FXERS = 10
 /** #20's currency-change spec: each test rebases its own guest's group. */
 const REBASERS = 3
 
